@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -43,6 +44,7 @@ public class AssistantSettingService {
     private final AssistantProperties properties;
     private final AesGcmCipher cipher;
     private final AnthropicKeyChecker keyChecker;
+    private final Clock clock;
 
     @Transactional(readOnly = true)
     public Status status(Long userRowId) {
@@ -53,6 +55,7 @@ public class AssistantSettingService {
             access.isAvailableFor(userRowId),
             setting.map(UserAssistantSetting::isOn).orElse(false),
             setting.map(UserAssistantSetting::getConsentAt).orElse(null),
+            setting.map(UserAssistantSetting::needsConsent).orElse(true),
             custom != null ? custom : properties.effectiveDailyCostDefault(),
             custom != null,
             AssistantProperties.DAILY_COST_MAX,
@@ -64,12 +67,16 @@ public class AssistantSettingService {
     /**
      * 설정을 바꾼다. 끄기만 하는 요청은 관문을 보지 않는다. 켜기 · 상한 바꾸기는 관문을 지나야 하고, 처음 켤 때는
      * 동의({@code consent=true})가 같이 와야 한다(ASSIST_004) — 그 시각을 남긴다.
+     *
+     * <p>동의의 판(H9): 판이 낮은 사람이 켜려면 다시 동의가 와야 한다(ASSIST_004). 이미 켜 둔 사람은 {@code consent=true}
+     * 하나만 보내 다시 동의할 수 있다(그 시각 · 판을 새로 남긴다). 동의 시각은 [UTC] 다(서비스 시계).
      */
     @Transactional
     public Status updateSettings(Long userRowId, SettingsCommand command) {
         boolean turningOn = Boolean.TRUE.equals(command.enabled());
         boolean touchingLimit = command.dailyCostLimit() != null || command.resetDailyCostLimit();
-        if (turningOn || touchingLimit) {
+        boolean consenting = Boolean.TRUE.equals(command.consent());
+        if (turningOn || touchingLimit || consenting) {
             access.requireUsable();
             access.requireOpen(userRowId);
         }
@@ -81,11 +88,15 @@ public class AssistantSettingService {
         UserAssistantSetting setting = settingRepository.findByUserRowId(userRowId)
             .orElseGet(() -> settingRepository.save(UserAssistantSetting.off(userRowId)));
 
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (consenting && setting.needsConsent()) {
+            setting.consent(now);
+        }
         if (turningOn) {
-            if (!setting.hasConsent() && !Boolean.TRUE.equals(command.consent())) {
+            if (setting.needsConsent()) {
                 throw new BusinessException(DeskErrorCode.ASSISTANT_CONSENT_REQUIRED);
             }
-            setting.enable(LocalDateTime.now());
+            setting.enable(now);
         } else if (Boolean.FALSE.equals(command.enabled())) {
             setting.disable();
         }
@@ -146,6 +157,10 @@ public class AssistantSettingService {
         UserAssistantSetting setting = settingRepository.findByUserRowId(userRowId)
             .filter(UserAssistantSetting::isOn)
             .orElseThrow(() -> new BusinessException(DeskErrorCode.ASSISTANT_NOT_ENABLED));
+        if (setting.needsConsent()) {
+            // 이력 저장을 알리기 전의 판에 동의한 사람 — 알림 한 장에 다시 동의한 뒤에 묻는다(H9)
+            throw new BusinessException(DeskErrorCode.ASSISTANT_CONSENT_OUTDATED);
+        }
         UserAssistantCredential credential = credentialRepository.findByUserRowId(userRowId)
             .orElseThrow(() -> new BusinessException(DeskErrorCode.ASSISTANT_KEY_MISSING));
         if (!credential.isUsable()) {

@@ -63,7 +63,8 @@ class AssistantSettingServiceTest {
         app.getSecurity().setEncryptionKey(Base64.getEncoder().encodeToString(key));
         cipher = new AesGcmCipher(app);
         checker = mock(AnthropicKeyChecker.class);
-        sut = new AssistantSettingService(settingRepository, credentialRepository, access, properties, cipher, checker);
+        sut = new AssistantSettingService(settingRepository, credentialRepository, access, properties, cipher, checker,
+            java.time.Clock.systemUTC());
         given(settingRepository.findByUserRowId(USER)).willReturn(Optional.empty());
         given(credentialRepository.findByUserRowId(USER)).willReturn(Optional.empty());
         given(settingRepository.save(any())).willAnswer(inv -> inv.getArgument(0));

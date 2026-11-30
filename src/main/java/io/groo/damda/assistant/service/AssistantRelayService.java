@@ -6,6 +6,8 @@ import io.groo.damda.assistant.client.AgentContract;
 import io.groo.damda.assistant.client.AgentRelayClient;
 import io.groo.damda.assistant.client.AgentRelayClient.UpstreamStream;
 import io.groo.damda.assistant.config.AssistantProperties;
+import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Thread;
+import io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnRecord;
 import io.groo.damda.assistant.service.dto.AssistantServiceDto.RelayGrant;
 import io.groo.damda.assistant.service.dto.ChatAnswer;
 import io.groo.damda.assistant.service.dto.OutgoingCall;
@@ -28,20 +30,27 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Locale;
 
 /**
  * 챗봇 중계(담다 챗봇 13-②) — 손님은 백엔드만 부르고, 백엔드가 확인한 뒤 안쪽 망의 챗봇을 부른다(사용자 결정 1).
  *
  * <p><b>중계 전에 차례로</b>(각각 닫힌 코드 하나): 로그인(필터 — 그리고 여기서 세션이 있는 access 토큰만) →
- * 기능 켜짐(ASSIST_001) → 게이트(ASSIST_002) → 사람의 스위치와 동의(ASSIST_003) → 키 있음(key_missing ·
- * 거절된 키는 key_invalid) → 본문 모양(not_json · too_large · bad_json · unknown_field · bad_question ·
- * bad_conversation) → 동시 자리(ASSIST_011). 그 뒤에야 대리 표를 만들고 키를 풀어 챗봇을 부른다.
+ * 기능 켜짐(ASSIST_001) → 게이트(ASSIST_002) → 사람의 스위치와 동의(ASSIST_003) → 동의의 판(ASSIST_012) → 키 있음
+ * (key_missing · 거절된 키는 key_invalid) → 본문 모양(not_json · too_large · bad_json · unknown_field · bad_question ·
+ * bad_conversation) → 이어 묻는 대화(unknown_conversation · 닫힘 ASSIST_013) → 동시 자리(ASSIST_011). 그 뒤에야 대리
+ * 표를 만들고 키를 풀어 챗봇을 부른다.
+ *
+ * <p><b>대화 이력(13-④-h)</b>: 손님 ↔ 백엔드의 {@code conversation} 은 백엔드의 대화 표시다. 백엔드가 그것을 챗봇의 대화
+ * id 로 바꿔 넘기고, 답의 {@code conversation} 도 백엔드의 것으로 바꿔 돌려준다(흘려보내기는 answer 이벤트 안의 그
+ * 값만 바꾼다). 챗봇 ↔ 백엔드의 약속은 그대로다. 답이 온 턴은 {@link AssistantHistoryService} 가 적는다 — 한 번에 답하는
+ * 문과 흘려보내기가 같은 {@link #keep} 을 지나고, 저장 실패는 답을 막지 않는다(예외 이름만 로그).
+ * 챗봇이 저장된 대화를 더 잇지 못한다고 하면(unknown_conversation · conversation_full) 그 대화를 닫고 ASSIST_013.
  *
  * <p><b>대리 표로 대리 표를 만들 수 없다</b> — 이 문들은 access 토큰만 받는다(임베드 · 대리 표 · API 토큰 거절).
- * 필터가 대리 표를 GET 일곱 밖에서 인증하지 않으니 여기까지 오지도 않지만, 한 번 더 본다.
  *
- * <p>대리 표 · 키 · 사람 표는 요청 하나에만 쓰고 쥐고 있지 않는다. 로그 · 예외 · 응답에 싣지 않는다.
+ * <p>대리 표 · 키 · 사람 표 · 챗봇 대화 id · 질문 · 답은 요청 하나에만 쓰고 쥐고 있지 않는다. 로그 · 예외 · 응답에 싣지 않는다.
  */
 @Slf4j
 @Service
@@ -58,6 +67,7 @@ public class AssistantRelayService {
 
     private final AssistantAccessService access;
     private final AssistantSettingService settings;
+    private final AssistantHistoryService history;
     private final AssistantCallerIds callerIds;
     private final AgentRelayClient client;
     private final JwtTokenProvider tokens;
@@ -65,14 +75,17 @@ public class AssistantRelayService {
     private final RelaySlots slots;
     private final AssistantProperties properties;
     private final SseRelay sseRelay;
+    private final ObjectMapper objectMapper;
     private final Clock clock;
 
     public AssistantRelayService(AssistantAccessService access, AssistantSettingService settings,
-                                 AssistantCallerIds callerIds, AgentRelayClient client, JwtTokenProvider tokens,
-                                 UserClock userClock, RelaySlots slots, AssistantProperties properties,
-                                 ObjectMapper objectMapper, Clock clock) {
+                                 AssistantHistoryService history, AssistantCallerIds callerIds,
+                                 AgentRelayClient client, JwtTokenProvider tokens, UserClock userClock,
+                                 RelaySlots slots, AssistantProperties properties, ObjectMapper objectMapper,
+                                 Clock clock) {
         this.access = access;
         this.settings = settings;
+        this.history = history;
         this.callerIds = callerIds;
         this.client = client;
         this.tokens = tokens;
@@ -80,19 +93,24 @@ public class AssistantRelayService {
         this.slots = slots;
         this.properties = properties;
         this.sseRelay = new SseRelay(objectMapper, clock);
+        this.objectMapper = objectMapper;
         this.clock = clock;
     }
 
-    /** 묻기 — 한 번에 답. */
+    /** 묻기 — 한 번에 답. 돌려주는 conversation 은 백엔드의 대화 표시다. */
     public ChatAnswer chat(JwtClaimsPrincipal principal, String contentType, InputStream body) {
         Prepared prepared = prepare(principal, contentType, body);
         Long userRowId = principal.userRowId();
         acquire(userRowId);
+        ChatAnswer answer;
         try {
-            return client.ask(prepared.call(), () -> markRejected(userRowId));
+            answer = closingOn(prepared, () -> client.ask(prepared.call(), () -> markRejected(userRowId)));
         } finally {
             slots.release(userRowId);
         }
+        String publicId = prepared.publicId();
+        keep(prepared, answer.answer(), answer.outcome(), answer.conversation());
+        return new ChatAnswer(answer.answer(), answer.outcome(), publicId);
     }
 
     /** 흘려 묻기를 연다. 시작 전의 거절은 묻기와 같은 닫힌 코드. 연 것은 반드시 닫는다(try-with-resources). */
@@ -101,8 +119,9 @@ public class AssistantRelayService {
         Long userRowId = principal.userRowId();
         acquire(userRowId);
         try {
-            UpstreamStream upstream = client.openStream(prepared.call(), () -> markRejected(userRowId));
-            return new OpenedRelay(upstream, userRowId, clock.instant().plus(properties.getRequestTimeout()));
+            UpstreamStream upstream = closingOn(prepared,
+                () -> client.openStream(prepared.call(), () -> markRejected(userRowId)));
+            return new OpenedRelay(upstream, prepared, clock.instant().plus(properties.getRequestTimeout()));
         } catch (RuntimeException e) {
             slots.release(userRowId);
             throw e;
@@ -116,7 +135,7 @@ public class AssistantRelayService {
                 if ("key_invalid".equals(code)) {
                     markRejected(opened.userRowId());
                 }
-            });
+            }, new Tap(opened.prepared()));
             if (end != SseRelay.End.FINISHED) {
                 log.info("챗봇 흘려보내기가 끝났다: end={}", end);
             }
@@ -126,19 +145,56 @@ public class AssistantRelayService {
         }
     }
 
-    /** 대화 지우기 — 챗봇은 언제나 204. 스위치 · 키는 보지 않는다(꺼진 뒤에도 지울 수 있게). */
-    public void forget(JwtClaimsPrincipal principal, String conversation) {
+    /**
+     * 대화 하나를 지운다(13-④-h) — 백엔드 행을 지우고, 챗봇 기억이 살아 있을 수 있으면 챗봇의 지우기도 부른다.
+     * 챗봇이 죽어 있어도 백엔드 지우기는 된다(챗봇 기억은 30분 뒤 스스로 사라진다). 없든 남의 것이든 같은 결과.
+     */
+    public void deleteConversation(JwtClaimsPrincipal principal, String publicId) {
         requireAccessToken(principal);
         access.requireUsable();
-        if (conversation == null || !AgentContract.CONVERSATION_SHAPE.matcher(conversation).matches()) {
-            throw new BusinessException(DeskErrorCode.ASSISTANT_BAD_CONVERSATION);
+        Long userRowId = principal.userRowId();
+        String live = history.delete(userRowId, publicId);
+        if (live != null) {
+            forgetQuietly(userRowId, live);
         }
-        client.forget(callerIds.of(principal.userRowId()), conversation);
+    }
+
+    /** 대화를 전부 지운다. 챗봇 기억이 살아 있을 수 있는 대화마다 챗봇의 지우기를 부른다(실패해도 백엔드 쪽은 지운다). */
+    public void deleteAllConversations(JwtClaimsPrincipal principal) {
+        requireAccessToken(principal);
+        access.requireUsable();
+        Long userRowId = principal.userRowId();
+        List<String> live = history.deleteAll(userRowId);
+        live.forEach(agentId -> forgetQuietly(userRowId, agentId));
+    }
+
+    /** 이력 읽기의 차례 — 로그인(세션이 있는 access 토큰) → 기능 켜짐. 스위치 · 동의의 판 · 게이트와 무관하다(H8 · H9). */
+    public Long historyReader(JwtClaimsPrincipal principal) {
+        requireAccessToken(principal);
+        access.requireUsable();
+        return principal.userRowId();
     }
 
     // ── 준비 ──
 
-    record Prepared(OutgoingCall call) {
+    /**
+     * 요청 하나의 재료. thread 가 null 이면 새 대화이고, publicId 는 그때 미리 만든 표시다(답과 함께 손님에게 간다).
+     * {@code toString} 은 값을 내지 않는다(질문 · 대화 표시가 로그에 실리지 않게).
+     */
+    record Prepared(OutgoingCall call, Long userRowId, String question, Thread thread, String publicId,
+                    String language) {
+        @Override
+        public String toString() {
+            return "Prepared[hidden]";
+        }
+    }
+
+    /** 손님의 본문 두 칸 — 질문과 (있으면) 백엔드의 대화 표시. */
+    record Body(String question, String conversation) {
+        @Override
+        public String toString() {
+            return "Body[hidden]";
+        }
     }
 
     private Prepared prepare(JwtClaimsPrincipal principal, String contentType, InputStream body) {
@@ -147,17 +203,112 @@ public class AssistantRelayService {
         access.requireUsable();
         access.requireOpen(userRowId);
         RelayGrant grant = settings.grantFor(userRowId);
-        byte[] rebuilt = rebuildBody(contentType, body);
+        Body parsed = readBody(contentType, body);
+        Thread thread = history.resolve(userRowId, parsed.conversation());
+        String publicId = thread != null ? thread.publicId() : history.newPublicId();
+        String language = AgentContract.languageOf(LocaleContextHolder.getLocale());
         OutgoingCall call = new OutgoingCall(
             callerIds.of(userRowId),
             zoneOf(userRowId),
             // 답의 언어 — 화면이 보낸 Accept-Language 를 core 의 리졸버가 고른 것(손님의 X-Damda-Language 는 옮기지 않는다)
-            AgentContract.languageOf(LocaleContextHolder.getLocale()),
+            language,
             tokens.createAgentToken(principal),
             grant.key(),
             grant.dailyCostLimit(),
-            rebuilt);
-        return new Prepared(call);
+            agentBody(parsed.question(), thread == null ? null : thread.agentId()));
+        return new Prepared(call, userRowId, parsed.question(), thread, publicId, language);
+    }
+
+    /** 챗봇의 거절 가운데 "그 대화를 더 잇지 못한다" 를 닫힘으로 바꾼다(저장된 대화일 때만). */
+    private <T> T closingOn(Prepared prepared, java.util.function.Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (BusinessException e) {
+            if (prepared.thread() != null && (e.getErrorCode() == DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION
+                    || e.getErrorCode() == DeskErrorCode.ASSISTANT_CONVERSATION_FULL)) {
+                try {
+                    history.close(prepared.userRowId(), prepared.thread());
+                } catch (RuntimeException closeFailed) {
+                    log.error("대화를 닫힘으로 적지 못했다: {}", closeFailed.getClass().getSimpleName());
+                }
+                throw new BusinessException(DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * 답이 온 턴을 적는다 — 두 문이 같은 길. 실패해도 답은 이미 나갔거나 나간다(예외 이름만 로그). 걸린 시간은 debug 로만.
+     */
+    void keep(Prepared prepared, String answer, String outcome, String agentId) {
+        long started = System.nanoTime();
+        try {
+            String result = history.record(prepared.userRowId(), prepared.thread(), prepared.publicId(),
+                new TurnRecord(prepared.question(), answer, outcome, agentId, prepared.language()));
+            if (!"kept".equals(result)) {
+                log.info("챗봇 턴을 이력에 남기지 않았다: why={}", result);
+            }
+        } catch (RuntimeException e) {
+            log.error("챗봇 턴을 이력에 적지 못했다: {}", e.getClass().getSimpleName());
+        } finally {
+            log.debug("챗봇 턴 저장 {}µs", (System.nanoTime() - started) / 1_000);
+        }
+    }
+
+    /** 흘려보내기의 answer 이벤트를 쥐는 손 — 표시를 바꿔 넘기고, 넘긴 뒤에 적는다. */
+    private final class Tap implements SseRelay.AnswerTap {
+        private final Prepared prepared;
+        private String answer;
+        private String outcome;
+        private String agentId;
+
+        Tap(Prepared prepared) {
+            this.prepared = prepared;
+        }
+
+        @Override
+        public byte[] rewrite(byte[] event, String data) {
+            JsonNode node;
+            try {
+                node = objectMapper.readTree(data);
+            } catch (RuntimeException e) {
+                return null;
+            }
+            JsonNode a = node == null ? null : node.get("answer");
+            JsonNode o = node == null ? null : node.get("outcome");
+            JsonNode c = node == null ? null : node.get("conversation");
+            if (a == null || !a.isString() || o == null || !o.isString()
+                    || !AgentContract.OUTCOMES.contains(o.asString())
+                    || c == null || !c.isString() || !AgentContract.CONVERSATION_SHAPE.matcher(c.asString()).matches()) {
+                log.warn("챗봇 answer 이벤트의 모양이 어긋나 넘기지 않았다");
+                return null;
+            }
+            byte[] rewritten = SseRelay.rewriteConversation(event, c.asString(), prepared.publicId());
+            if (rewritten == null) {
+                log.warn("챗봇 answer 이벤트의 대화 id 를 바꾸지 못해 넘기지 않았다");
+                return null;
+            }
+            this.answer = a.asString();
+            this.outcome = o.asString();
+            this.agentId = c.asString();
+            return rewritten;
+        }
+
+        @Override
+        public void kept() {
+            if (answer != null) {
+                keep(prepared, answer, outcome, agentId);
+                answer = null;
+            }
+        }
+    }
+
+    private void forgetQuietly(Long userRowId, String agentId) {
+        try {
+            client.forget(callerIds.of(userRowId), agentId);
+        } catch (RuntimeException e) {
+            log.warn("챗봇 대화 기억을 지우지 못했다(백엔드 이력은 지웠다): {}", e.getClass().getSimpleName());
+        }
     }
 
     /** 키를 "확인 안 됨"으로 — 실패해도 중계의 답(닫힌 코드 · 흘려보내기)을 가리지 않는다. 원인 글은 싣지 않는다. */
@@ -191,10 +342,10 @@ public class AssistantRelayService {
     }
 
     /**
-     * 손님의 본문을 읽어 약속의 두 칸만으로 <b>다시 짓는다</b>. 모양이 어긋나면 챗봇과 같은 코드로 거절한다.
-     * 받은 값 · 칸 이름은 예외에 싣지 않는다.
+     * 손님의 본문을 읽는다 — 약속의 두 칸(question · conversation)만. 모양이 어긋나면 챗봇과 같은 코드로 거절한다.
+     * conversation 은 백엔드의 대화 표시(모양은 이력 서비스가 본다). 받은 값 · 칸 이름은 예외에 싣지 않는다.
      */
-    static byte[] rebuildBody(String contentType, InputStream body) {
+    static Body readBody(String contentType, InputStream body) {
         if (!isJson(contentType)) {
             throw new BusinessException(DeskErrorCode.ASSISTANT_NOT_JSON);
         }
@@ -225,14 +376,24 @@ public class AssistantRelayService {
         if (question == null || !question.isString() || question.asString().isBlank()) {
             throw new BusinessException(DeskErrorCode.ASSISTANT_BAD_QUESTION);
         }
-        ObjectNode out = STRICT.createObjectNode();
-        out.put("question", question.asString());
         JsonNode conversation = node.get("conversation");
+        String publicId = null;
         if (conversation != null && !conversation.isNull()) {
-            if (!conversation.isString() || !AgentContract.CONVERSATION_SHAPE.matcher(conversation.asString()).matches()) {
+            if (!conversation.isString()
+                    || !AssistantHistoryService.PUBLIC_ID_SHAPE.matcher(conversation.asString()).matches()) {
                 throw new BusinessException(DeskErrorCode.ASSISTANT_BAD_CONVERSATION);
             }
-            out.put("conversation", conversation.asString());
+            publicId = conversation.asString();
+        }
+        return new Body(question.asString(), publicId);
+    }
+
+    /** 챗봇에 보낼 본문 — 두 칸만 새로 짓는다. conversation 은 챗봇의 대화 id(이어 물을 때만). */
+    static byte[] agentBody(String question, String agentConversationId) {
+        ObjectNode out = STRICT.createObjectNode();
+        out.put("question", question);
+        if (agentConversationId != null) {
+            out.put("conversation", agentConversationId);
         }
         return STRICT.writeValueAsBytes(out);
     }
@@ -258,13 +419,13 @@ public class AssistantRelayService {
     /** 열린 흘려보내기 하나 — 닫으면 위쪽 연결을 끊고 자리를 돌려준다(여러 번 닫아도 한 번). */
     public final class OpenedRelay implements AutoCloseable {
         private final UpstreamStream upstream;
-        private final Long userRowId;
+        private final Prepared prepared;
         private final Instant deadline;
         private boolean closed;
 
-        OpenedRelay(UpstreamStream upstream, Long userRowId, Instant deadline) {
+        OpenedRelay(UpstreamStream upstream, Prepared prepared, Instant deadline) {
             this.upstream = upstream;
-            this.userRowId = userRowId;
+            this.prepared = prepared;
             this.deadline = deadline;
         }
 
@@ -272,8 +433,12 @@ public class AssistantRelayService {
             return upstream;
         }
 
+        Prepared prepared() {
+            return prepared;
+        }
+
         Long userRowId() {
-            return userRowId;
+            return prepared.userRowId();
         }
 
         Instant deadline() {
@@ -289,7 +454,7 @@ public class AssistantRelayService {
             try {
                 upstream.close();
             } finally {
-                slots.release(userRowId);
+                slots.release(prepared.userRowId());
             }
         }
     }

@@ -46,12 +46,15 @@ class AssistantDisabledBootTest {
     }
 
     @Test
-    @DisplayName("설정이 없어도 뜬다 — 중계 · 켜기 · 키 넣기 · 지우기 문은 ASSIST_001(503)")
+    @DisplayName("설정이 없어도 뜬다 — 중계 · 켜기 · 키 넣기 · 대화 이력(목록 · 읽기 · 지우기) 문은 ASSIST_001(503)")
     void closedWithoutConfig() throws Exception {
         for (String[] door : new String[][]{
             {"POST", "/api/v1/assistant/chat", "{\"question\":\"q\"}"},
             {"POST", "/api/v1/assistant/chat/stream", "{\"question\":\"q\"}"},
-            {"DELETE", "/api/v1/assistant/chat/" + "c".repeat(32), null},
+            {"GET", "/api/v1/assistant/conversations", null},
+            {"GET", "/api/v1/assistant/conversations/" + "z".repeat(24), null},
+            {"DELETE", "/api/v1/assistant/conversations/" + "z".repeat(24), null},
+            {"DELETE", "/api/v1/assistant/conversations", null},
             {"PUT", "/api/v1/users/me/assistant/settings", "{\"enabled\":true,\"consent\":true}"},
             {"PUT", "/api/v1/users/me/assistant/key", "{\"apiKey\":\"sk-ant-" + "k".repeat(30) + "\"}"}}) {
             HttpResponse<String> response = send(door[0], door[1], door[2]);

@@ -1,0 +1,123 @@
+# 담다 챗봇 — 화면 ↔ 백엔드 약속
+
+웹 · 앱의 챗봇 화면(13-④-a 설정 · 13-④-b 대화)이 이 문서만 보고 만들 수 있게 적는다. 코드와 어긋나면 코드가 맞다 — 이 문서를 고친다
+(`io.groo.damda.assistant` · 코드 표 `DeskErrorCode` · 문장 `message/messages*.properties`). 백엔드 ↔ 챗봇의 약속은 챗봇 레포
+`notes/13-contract.md` 이고, 화면은 그쪽을 몰라도 된다.
+
+## 0. 공통
+
+- 모든 문은 로그인 쿠키(access 토큰 · 세션 있음)로 부른다. 대리 표 · 임베드 · API 토큰은 `AUTH_003`.
+- 응답 봉투는 담다 공통(`{"success", "code", "message", "data"}`). 실패하면 `code` 가 아래 표의 낱말이고 `message` 는 서버가 고른 문장
+  (요청의 `Accept-Language` — ko · en, 기본 ko). **화면은 `code` 로 문장을 고른다**(화면 문장은 i18n 몫, 서버 문장은 참고).
+- 시각 칸은 전부 `[UTC]` 이고 오프셋 없이 나간다(`2026-11-30T01:05:00`) — 웹 `shared/lib/date.ts` · 앱 `core/format/date.dart` 의
+  `parseServerUtc` 로 읽는다.
+- 금액(달러)은 **글자**다(`"0.30"` · `"1.00"`, 소수 둘째 자리까지). 보낼 때도 글자로 보낸다(숫자도 받는다).
+- **답의 언어는 요청의 `Accept-Language` 를 따른다**(화면의 언어 설정 — ko · en, 그 밖은 ko). 웹은 axios 가 이미 싣는다.
+  **흘려보내기를 `fetch` 로 읽을 때는 `Accept-Language` 를 직접 붙인다** — 붙이지 않으면 브라우저 언어가 간다. 앱은 Dio 의
+  `LangInterceptor` 가 흐름 요청에도 싣는다. 한 대화 안에서 언어를 바꾸면 그다음 답부터 새 언어다(앞 턴은 그때 언어 그대로).
+
+## 1. 문 목록
+
+| 문 | 본문 | 응답 `data` | 차례(앞에서 걸리면 그 코드) |
+|---|---|---|---|
+| `GET /api/v1/users/me/assistant` | — | 상태(아래 2) | 로그인만 — 기능이 꺼져 있어도 된다 |
+| `PUT /api/v1/users/me/assistant/settings` | `{enabled?, consent?, dailyCostLimit?, resetDailyCostLimit?}` | 상태 | 켜기 · 상한 · 동의는 `ASSIST_001` → `ASSIST_002`. 끄기만은 언제나 |
+| `PUT /api/v1/users/me/assistant/key` | `{"apiKey": "sk-ant-…"}` 한 칸 | 상태 | `ASSIST_001` → `ASSIST_002` → `ASSIST_005` → `ASSIST_006`/`ASSIST_007` |
+| `DELETE /api/v1/users/me/assistant/key` | — | 상태 | 언제나 |
+| `POST /api/v1/assistant/chat` | `{"question": 글, "conversation"?: 대화 표시}` 두 칸만 | `{answer, outcome, conversation}` | 아래 3 |
+| `POST /api/v1/assistant/chat/stream` | 같다 | `text/event-stream`(아래 4) · 시작 전 거절은 JSON 봉투 | 아래 3 |
+| `GET /api/v1/assistant/conversations?page=0&size=20` | — | 쪽(아래 5) | 로그인 → `ASSIST_001`. 스위치 · 게이트 · 동의의 판과 무관 |
+| `GET /api/v1/assistant/conversations/{id}` | — | 대화 하나(아래 5) | 같다 · 없음/남의 것 `unknown_conversation` 404 |
+| `DELETE /api/v1/assistant/conversations/{id}` | — | 없음 · **언제나 같은 성공** | 로그인 → `ASSIST_001` |
+| `DELETE /api/v1/assistant/conversations` | — | 없음 · 전부 지우기 | 같다 |
+
+## 2. 상태
+
+```json
+{"available": true, "enabled": true, "consentAt": "2026-11-30T01:05:00", "consentRequired": false,
+ "dailyCostLimit": "0.30", "dailyCostCustom": false, "dailyCostMax": "1.00",
+ "keyRegistered": true, "keyRegisteredAt": "2026-11-30T01:06:00"}
+```
+
+- `available` 이 거짓이면 메뉴를 숨긴다(기능 꺼짐 · 이 계정에 안 열림).
+- **`consentRequired` 가 참이면 묻기 전에 알림 한 장을 띄운다**(동의가 없거나 낮은 판). 동의하면 `PUT settings {"consent": true}`
+  (처음 켤 때는 `{"enabled": true, "consent": true}`). 지금 판은 **2** — "대화가 담다에 90일 보관되고 목록에서 지울 수 있다"를 더한 판이다.
+  판 1 에 동의했던 사람은 다음 묻기가 `ASSIST_012` 로 거절된다 — 알림을 다시 보이고 동의를 받는다. 이력 보기 · 지우기는 동의와 무관하다.
+- 상한은 `0.01` ~ `dailyCostMax`, 소수 둘째 자리까지(`ASSIST_008`). `resetDailyCostLimit: true` 면 기본값(0.30)으로.
+
+## 3. 묻기 · 이어 묻기
+
+- 처음엔 `conversation` 없이 보낸다. 응답의 `conversation`(**백엔드의 대화 표시 — 무작위 24글자**)을 다음 턴에 그대로 보낸다.
+  표시는 추측할 수 없는 불투명 값이고, 챗봇이 만든 id 는 화면에 오지 않는다.
+- 차례: `ASSIST_001` 기능 → `ASSIST_002` 게이트 → `ASSIST_003` 스위치 · 동의 → `ASSIST_012` 동의의 판 → `key_missing` · `key_invalid` →
+  본문(`not_json` · `too_large` · `bad_json` · `unknown_field` · `bad_question` · `bad_conversation`) → 대화(`unknown_conversation` ·
+  `ASSIST_013`) → `ASSIST_011` 동시 자리 → 챗봇의 코드(아래 6).
+- **닫힌 대화(`ASSIST_013` 409)**: 챗봇이 그 대화를 더 잇지 못한다(마지막 턴 뒤 30분 · 챗봇 재시작 · 20턴). 그 대화는 닫힌 것으로 남아
+  보기 · 지우기만 된다. 화면은 입력 줄 자리에 [이 주제로 새 대화]를 띄우고, 누르면 `conversation` 없이 보낸다(앞 내용은 이어지지 않는다).
+  대화 읽기의 `canContinue` 가 거짓이면 처음부터 그렇게 그려도 된다(어림이다 — 참이어도 묻는 순간 `ASSIST_013` 일 수 있다).
+- `unknown_conversation`(404): 그런 표시가 없다(지웠다 · 90일이 지났다 · 남의 것). 새 대화로.
+- 답이 온 턴은 전부 저장된다(outcome 과 같이 — `blocked` · `refused` 도). 오류 · 끊김으로 답이 오지 않은 턴은 저장되지 않는다.
+  흐름 도중 손님이 끊어도, 답 이벤트까지 백엔드에 왔으면 저장된다(목록을 다시 받으면 보인다).
+- 자동으로 다시 묻지 않는다(같은 질문에 요금이 두 번 든다 — 화면 결정).
+
+## 4. 흘려보내기 읽는 법
+
+이벤트는 넷: `progress {"step"}`(닫힌 일곱: check · think · write · docs · my_data · tool · review) → `answer {"answer","outcome","conversation"}`
+(한 번, 판정 뒤) → `done {}`. 시작 뒤 실패는 `error {"error","message"}` 하나로 끝. 조용하면 10초마다 주석 줄 `: keep-alive`.
+
+- `answer` 의 `conversation` 은 백엔드의 대화 표시다(위 3 과 같은 값).
+- 웹: `fetch(…, {credentials: "include", headers: {"Accept-Language": 화면 언어}, signal})` + `TextDecoderStream`, 빈 줄로 이벤트를 가른다.
+  200 이 아니면 JSON 봉투의 `code`. 멈춤 시계 25초. 화면을 떠나면 `abort()`.
+- 앱: Dio `ResponseType.stream` + `CancelToken`. 오류 상태의 본문도 흐름으로 온다 — 다 읽어 JSON 으로 푼다.
+
+## 5. 대화 이력
+
+목록(최근 순 · 담다 공통 쪽 모양 `{content, meta}`):
+
+```json
+{"content": [{"id": "Q2xhdWRlQ29kZTEyMzQ1Njc4", "title": "지난달 식비 얼마 썼어?", "turnCount": 3,
+              "lastTurnAt": "2026-11-30T01:05:00", "closed": false}],
+ "meta": {"page": 0, "size": 20, "totalElements": 1, "totalPages": 1, …}}
+```
+
+대화 하나:
+
+```json
+{"id": "…", "title": "…", "closed": false, "canContinue": true, "lastTurnAt": "2026-11-30T01:05:00",
+ "turns": [{"turnNo": 1, "question": "지난달 식비 얼마 썼어?", "answer": "…", "outcome": "answered",
+            "language": "ko", "answeredAt": "2026-11-30T01:05:00"}]}
+```
+
+- 제목은 첫 질문의 앞 40글자(줄바꿈은 빈칸 하나, 잘렸으면 끝에 `…`). 이름 바꾸기는 없다.
+- 답 글은 판정 뒤의 글 그대로다(정해 둔 거절 문장은 그때의 언어). 화면은 지금 답 블록과 같은 해석기로 그린다.
+- 보관: **마지막 턴 뒤 90일**에 자동으로 지운다(매일 한 번). 사람은 하나 · 전부 지울 수 있다. 지우면 되살릴 수 없다(행째 지운다).
+- 스위치를 끄거나 키를 지워도 이력은 남는다. 해지(탈퇴)하면 같이 지워진다.
+- 지운 거래 · 일정의 금액 · 이름이 옛 답에 남을 수 있다 — 이력은 "그때의 답"이다.
+
+## 6. 코드 표
+
+| 코드 | 상태 | 뜻 | 화면이 할 일(권고) |
+|---|---|---|---|
+| `ASSIST_001` | 503 | 기능이 꺼져 있다 | 메뉴 숨김 · 들어왔으면 "쓸 수 없어요" |
+| `ASSIST_002` | 403 | 이 계정에 안 열림 | 같다 |
+| `ASSIST_003` | 403 | 스위치가 꺼져 있다 · 동의 없음 | 켜기 안내(Result Section) |
+| `ASSIST_004` | 400 | 켜려면 동의가 같이 와야 한다 | 알림 한 장 |
+| `ASSIST_005` | 400 | 키 모양 | 칸 아래 오류 |
+| `ASSIST_006` | 400 | Anthropic 이 키를 거절 | 키 다시 확인 |
+| `ASSIST_007` | 503 | 키를 확인하지 못함 | 잠시 뒤 |
+| `ASSIST_008` | 400 | 상한 범위 밖 | 칸 아래 오류 |
+| `ASSIST_009` | 502 | 챗봇과 연결 못 함(속은 접었다) | 잠시 뒤 |
+| `ASSIST_010` | 504 | 챗봇이 제때 답하지 못함 | 잠시 뒤 |
+| `ASSIST_011` | 429 | 열린 대화가 많다(사람당 · 전체) | 잠시 뒤 |
+| **`ASSIST_012`** | 403 | **동의가 낮은 판** — 이력 저장 전의 알림 | 알림 한 장 → `PUT settings {"consent": true}` |
+| **`ASSIST_013`** | 409 | **닫힌 대화** — 30분 · 재시작 · 20턴 | [이 주제로 새 대화] |
+| `bad_json` · `unknown_field` · `bad_question` · `bad_conversation` · `not_json` · `too_large` | 400 · 415 · 413 | 본문 모양 | 일반 오류(화면 버그) |
+| `key_missing` | 400 | 키 없음 | 설정의 키 넣기로 |
+| `key_invalid` | 403 | 모델 서버가 키를 거절 — 키가 "확인 안 됨"이 된다 | 상태를 다시 받고 키 넣기로 |
+| `key_limited` | 429 | Anthropic 쪽 한도 · 잔액 | 안내 |
+| `model_busy` · `server_error` · `timeout` | 503 · 500 · 504 | 잠시 뒤 | Callout + [다시 묻기](요금 안내) |
+| `daily_cost` · `daily_calls` | 429 | 하루 상한(UTC 자정 = 한국 오전 9시에 풀림) | 상한 바꾸기로 |
+| `too_many` · `busy` · `conversation_busy` | 429 | 분당 · 서버 동시 · 같은 대화 겹침 | 잠시 뒤 |
+| `unknown_conversation` | 404 | 그런 대화 표시가 없다 | 새 대화 |
+
+`conversation_full`(409)은 이제 화면에 오지 않는다 — 저장된 대화면 `ASSIST_013` 으로 바뀐다.

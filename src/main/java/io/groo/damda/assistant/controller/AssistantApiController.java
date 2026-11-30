@@ -1,10 +1,15 @@
 package io.groo.damda.assistant.controller;
 
 import io.groo.core.controller.ApiResponse;
+import io.groo.core.controller.dto.PageRequest;
+import io.groo.core.controller.dto.PageResponse;
 import io.groo.core.exception.BusinessException;
 import io.groo.damda.assistant.controller.dto.AssistantApiDto.ChatResponse;
+import io.groo.damda.assistant.controller.dto.AssistantApiDto.ConversationResponse;
+import io.groo.damda.assistant.controller.dto.AssistantApiDto.ConversationSummaryResponse;
 import io.groo.damda.assistant.controller.dto.AssistantApiDto.SettingsRequest;
 import io.groo.damda.assistant.controller.dto.AssistantApiDto.StatusResponse;
+import io.groo.damda.assistant.service.AssistantHistoryService;
 import io.groo.damda.assistant.service.AssistantRelayService;
 import io.groo.damda.assistant.service.AssistantSettingService;
 import io.groo.damda.assistant.service.dto.ModelKey;
@@ -38,7 +43,9 @@ import java.nio.charset.StandardCharsets;
  * <ul>
  *   <li>{@code POST /api/v1/assistant/chat} — 한 번에 답</li>
  *   <li>{@code POST /api/v1/assistant/chat/stream} — 흘려보내기(SSE 를 바이트 그대로 중계)</li>
- *   <li>{@code DELETE /api/v1/assistant/chat/{conversation}} — 대화 지우기(언제나 같은 성공)</li>
+ *   <li>{@code GET /api/v1/assistant/conversations} — 대화 목록(13-④-h · 최근 순 · 페이지)</li>
+ *   <li>{@code GET /api/v1/assistant/conversations/{id}} — 대화 하나(턴들)</li>
+ *   <li>{@code DELETE /api/v1/assistant/conversations/{id}} · {@code DELETE …/conversations} — 하나 · 전부 지우기(언제나 같은 성공)</li>
  *   <li>{@code GET /api/v1/users/me/assistant} — 상태(키는 등록 여부 · 시각만)</li>
  *   <li>{@code PUT /api/v1/users/me/assistant/settings} — 켜기(첫 켜기는 동의와 같이) · 끄기 · 하루 상한</li>
  *   <li>{@code PUT /api/v1/users/me/assistant/key} · {@code DELETE …/key} — 키 넣기(확인 뒤 저장) · 지우기</li>
@@ -65,6 +72,7 @@ public class AssistantApiController {
 
     private final AssistantRelayService relayService;
     private final AssistantSettingService settingService;
+    private final AssistantHistoryService historyService;
 
     @PostMapping("/assistant/chat")
     public ApiResponse<ChatResponse> chat(HttpServletRequest request) throws IOException {
@@ -90,9 +98,30 @@ public class AssistantApiController {
         }
     }
 
-    @DeleteMapping("/assistant/chat/{conversation}")
-    public ApiResponse<Void> forget(@PathVariable String conversation) {
-        relayService.forget(caller(), conversation);
+    // ── 대화 이력(13-④-h). 로그인 → 기능 켜짐(ASSIST_001)만 본다 — 스위치 · 동의의 판 · 게이트와 무관하다(H8 · H9) ──
+
+    @GetMapping("/assistant/conversations")
+    public ApiResponse<PageResponse<ConversationSummaryResponse>> conversations(PageRequest pageRequest) {
+        Long userRowId = relayService.historyReader(caller());
+        return ApiResponse.success(PageResponse.of(
+            historyService.list(userRowId, pageRequest.toPageable()), ConversationSummaryResponse::from));
+    }
+
+    @GetMapping("/assistant/conversations/{id}")
+    public ApiResponse<ConversationResponse> conversation(@PathVariable String id) {
+        Long userRowId = relayService.historyReader(caller());
+        return ApiResponse.success(ConversationResponse.from(historyService.read(userRowId, id)));
+    }
+
+    @DeleteMapping("/assistant/conversations/{id}")
+    public ApiResponse<Void> deleteConversation(@PathVariable String id) {
+        relayService.deleteConversation(caller(), id);
+        return ApiResponse.success();
+    }
+
+    @DeleteMapping("/assistant/conversations")
+    public ApiResponse<Void> deleteAllConversations() {
+        relayService.deleteAllConversations(caller());
         return ApiResponse.success();
     }
 

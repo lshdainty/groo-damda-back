@@ -368,6 +368,10 @@ public enum DeskErrorCode implements ErrorCodeProvider {
     ASSISTANT_RELAY_FAILED("ASSIST_009", "error.assistant.relay.failed", HttpStatus.BAD_GATEWAY),
     ASSISTANT_RELAY_TIMEOUT("ASSIST_010", "error.assistant.relay.timeout", HttpStatus.GATEWAY_TIMEOUT),
     ASSISTANT_TOO_MANY_RELAYS("ASSIST_011", "error.assistant.too.many.relays", HttpStatus.TOO_MANY_REQUESTS),
+    // 이력 저장(13-④-h). 동의가 이력 저장을 알리기 전의 판이다 — 알림 한 장에 다시 동의한 뒤에 묻는다(H9)
+    ASSISTANT_CONSENT_OUTDATED("ASSIST_012", "error.assistant.consent.outdated", HttpStatus.FORBIDDEN),
+    // 저장된 대화를 챗봇이 더 잇지 못한다(30분 · 재시작 · 20턴) — 보기 · 지우기만 된다. 화면은 "이 주제로 새 대화"(H4)
+    ASSISTANT_CONVERSATION_CLOSED("ASSIST_013", "error.assistant.conversation.closed", HttpStatus.CONFLICT),
 
     // 담다 챗봇 — 챗봇의 닫힌 코드를 그대로 옮긴 것(notes/13-contract.md §3). 코드 · 상태값이 챗봇과 글자까지 같아야 한다
     // (화면은 한 벌의 코드로 가른다). 본문 모양(bad_json … too_large)은 백엔드가 먼저 보고 같은 코드로 답한다.
