@@ -149,6 +149,9 @@ pipeline {
                     # 개발과 운영은 서로 다른 모니터링 망에 붙는다 — 한 망에 같이 두면 개발 백엔드가
                     # 운영 백엔드 포트에 nginx 를 거치지 않고 닿는다(보안 점검 INF-6). loki · prometheus 는 두 망에 모두 있다.
                     docker network connect monitoring-dev-network ${CONTAINER_NAME}-dev || true
+                    # 담다 챗봇 중계 망(13-③) — 챗봇(damda-agent-dev)은 이 망에만 문을 연다. 백엔드 · redis-dev · 챗봇만 붙는다.
+                    # 망이 아직 없으면(서버 준비 전) 건너뛴다. 운영에는 붙이지 않는다(챗봇은 dev 까지).
+                    docker network connect agent-dev-network ${CONTAINER_NAME}-dev 2>/dev/null || true
 
                     # 헬스 게이트 — HEALTHCHECK 가 healthy 가 될 때까지 대기, 못 뜨면 배포 실패
                     st=starting
