@@ -68,7 +68,7 @@ class AgentRelayClientTest {
     }
 
     private static OutgoingCall call() {
-        return new OutgoingCall(CALLER, "Asia/Seoul", TOKEN, KEY, new BigDecimal("0.3"),
+        return new OutgoingCall(CALLER, "Asia/Seoul", "ko", TOKEN, KEY, new BigDecimal("0.3"),
             "{\"question\":\"이번 달 식비\"}".getBytes(StandardCharsets.UTF_8));
     }
 
@@ -86,6 +86,7 @@ class AgentRelayClientTest {
         assertThat(seen.header("authorization")).isEqualTo("Bearer " + SECRET);
         assertThat(seen.header("x-damda-caller")).isEqualTo(CALLER);
         assertThat(seen.header("x-damda-timezone")).isEqualTo("Asia/Seoul");
+        assertThat(seen.header("x-damda-language")).isEqualTo("ko");
         assertThat(seen.header("x-damda-data-token")).isEqualTo(TOKEN);
         assertThat(seen.header("x-damda-model-key")).isEqualTo(KEY.reveal());
         assertThat(seen.header("x-damda-daily-cost")).isEqualTo("0.30");
@@ -96,7 +97,8 @@ class AgentRelayClientTest {
         assertThat(seen.headers().keySet())
             .filteredOn(name -> !TRANSPORT.contains(name))
             .containsExactlyInAnyOrder("authorization", "content-type", "accept", "x-damda-caller",
-                "x-damda-timezone", "x-damda-data-token", "x-damda-model-key", "x-damda-daily-cost");
+                "x-damda-timezone", "x-damda-language", "x-damda-data-token", "x-damda-model-key",
+                "x-damda-daily-cost");
         assertThat(seen.headers()).doesNotContainKey("cookie");
         assertThat(answer).isEqualTo(new ChatAnswer("가짜 답", "answered", "c".repeat(32)));
     }
@@ -209,9 +211,13 @@ class AgentRelayClientTest {
     @Test
     @DisplayName("우리가 만든 값이 챗봇의 모양 밖이면 보내지 않는다")
     void outOfShapeValuesAreNotSent() {
-        OutgoingCall bad = new OutgoingCall("short", "Asia/Seoul", TOKEN, KEY, new BigDecimal("0.30"), new byte[0]);
+        OutgoingCall bad = new OutgoingCall("short", "Asia/Seoul", "ko", TOKEN, KEY, new BigDecimal("0.30"), new byte[0]);
+        // 답의 언어도 닫힌 묶음 밖이면 보내지 않는다(챗봇은 bad_caller)
+        OutgoingCall badLanguage = new OutgoingCall(CALLER, "Asia/Seoul", "en-US", TOKEN, KEY,
+            new BigDecimal("0.30"), new byte[0]);
 
         assertCode(() -> client.ask(bad, () -> { }), DeskErrorCode.ASSISTANT_RELAY_FAILED);
+        assertCode(() -> client.ask(badLanguage, () -> { }), DeskErrorCode.ASSISTANT_RELAY_FAILED);
         assertThat(agent.seen()).isEmpty();
     }
 

@@ -52,7 +52,7 @@ class AgentInterlockTest {
     }
 
     private static OutgoingCall call(String body) {
-        return new OutgoingCall("interlock_caller_" + "a".repeat(20), "Asia/Seoul",
+        return new OutgoingCall("interlock_caller_" + "a".repeat(20), "Asia/Seoul", "ko",
             "eyJhbGciOiJIUzI1NiJ9.interlock.signature", KEY, new BigDecimal("0.30"),
             body.getBytes(StandardCharsets.UTF_8));
     }
