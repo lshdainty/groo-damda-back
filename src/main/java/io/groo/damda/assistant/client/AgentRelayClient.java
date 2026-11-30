@@ -127,6 +127,7 @@ public class AgentRelayClient {
             .header("Accept", accept)
             .header(AgentContract.CALLER_HEADER, call.callerId())
             .header(AgentContract.TIMEZONE_HEADER, call.timezone())
+            .header(AgentContract.LANGUAGE_HEADER, call.language())
             .header(AgentContract.DATA_TOKEN_HEADER, call.dataToken())
             .header(AgentContract.MODEL_KEY_HEADER, call.modelKey().reveal())
             .header(AgentContract.DAILY_COST_HEADER, call.dailyCost().setScale(2).toPlainString())
@@ -138,6 +139,7 @@ public class AgentRelayClient {
     private static void requireShape(OutgoingCall call) {
         boolean ok = AgentContract.CALLER_SHAPE.matcher(call.callerId()).matches()
             && AgentContract.TIMEZONE_SHAPE.matcher(call.timezone()).matches()
+            && AgentContract.LANGUAGES.contains(call.language())
             && AgentContract.DATA_TOKEN_SHAPE.matcher(call.dataToken()).matches()
             && AgentContract.MODEL_KEY_SHAPE.matcher(call.modelKey().reveal()).matches()
             && AgentContract.DAILY_COST_SHAPE.matcher(call.dailyCost().setScale(2).toPlainString()).matches();

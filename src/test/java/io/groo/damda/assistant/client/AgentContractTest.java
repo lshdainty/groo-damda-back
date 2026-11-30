@@ -34,7 +34,11 @@ class AgentContractTest {
         "timezone", "x-damda-timezone",
         "data_token", "x-damda-data-token",
         "model_key", "x-damda-model-key",
-        "daily_cost", "x-damda-daily-cost");
+        "daily_cost", "x-damda-daily-cost",
+        "language", "x-damda-language");
+    /** config.LANGUAGES · DEFAULT_LANGUAGE(13-④-L). */
+    static final Set<String> CHATBOT_LANGUAGES = Set.of("ko", "en");
+    static final String CHATBOT_DEFAULT_LANGUAGE = "ko";
     static final String CHATBOT_CALLER = "[A-Za-z0-9_-]{16,128}";
     static final String CHATBOT_TIMEZONE = "[A-Za-z][A-Za-z0-9_+/-]{0,63}";
     static final String CHATBOT_DATA_TOKEN = "[A-Za-z0-9._~+/=-]{16,4096}";
@@ -75,6 +79,20 @@ class AgentContractTest {
         assertThat(AgentContract.DATA_TOKEN_HEADER.toLowerCase(Locale.ROOT)).isEqualTo(CHATBOT_HEADERS.get("data_token"));
         assertThat(AgentContract.MODEL_KEY_HEADER.toLowerCase(Locale.ROOT)).isEqualTo(CHATBOT_HEADERS.get("model_key"));
         assertThat(AgentContract.DAILY_COST_HEADER.toLowerCase(Locale.ROOT)).isEqualTo(CHATBOT_HEADERS.get("daily_cost"));
+        assertThat(AgentContract.LANGUAGE_HEADER.toLowerCase(Locale.ROOT)).isEqualTo(CHATBOT_HEADERS.get("language"));
+    }
+
+    @Test
+    @DisplayName("답의 언어 — 닫힌 묶음이 챗봇과 같고, 요청 로케일은 영어만 en · 나머지는 ko")
+    void languages() {
+        assertThat(AgentContract.LANGUAGES).isEqualTo(CHATBOT_LANGUAGES);
+        assertThat(AgentContract.DEFAULT_LANGUAGE).isEqualTo(CHATBOT_DEFAULT_LANGUAGE);
+        assertThat(AgentContract.languageOf(Locale.ENGLISH)).isEqualTo("en");
+        assertThat(AgentContract.languageOf(Locale.US)).isEqualTo("en");
+        assertThat(AgentContract.languageOf(Locale.KOREAN)).isEqualTo("ko");
+        assertThat(AgentContract.languageOf(Locale.KOREA)).isEqualTo("ko");
+        assertThat(AgentContract.languageOf(Locale.FRENCH)).isEqualTo("ko");
+        assertThat(AgentContract.languageOf(null)).isEqualTo("ko");
     }
 
     @Test

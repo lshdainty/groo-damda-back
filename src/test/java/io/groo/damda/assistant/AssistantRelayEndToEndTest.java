@@ -218,7 +218,8 @@ class AssistantRelayEndToEndTest {
             "X-Damda-Caller", "attacker_caller_" + "a".repeat(20),
             "X-Damda-Data-Token", "attacker.token.value",
             "X-Damda-Daily-Cost", "99",
-            "X-Damda-Timezone", "Pacific/Kiritimati");
+            "X-Damda-Timezone", "Pacific/Kiritimati",
+            "X-Damda-Language", "en");
 
         // 손님이 받은 것 — 셋뿐
         assertThat(response.statusCode()).isEqualTo(200);
@@ -235,6 +236,8 @@ class AssistantRelayEndToEndTest {
         assertThat(seen.header("x-damda-model-key")).isEqualTo(KEY);
         assertThat(seen.header("x-damda-daily-cost")).isEqualTo("0.30");
         assertThat(seen.header("x-damda-timezone")).isEqualTo("Asia/Seoul");
+        // 답의 언어는 요청의 로케일에서(Accept-Language 없음 → ko). 손님이 보낸 X-Damda-Language: en 은 가지 않는다
+        assertThat(seen.header("x-damda-language")).isEqualTo("ko");
         assertThat(seen.headers().values().toString()).doesNotContain("attacker", "Kiritimati", "99");
         assertThat(seen.headers()).doesNotContainKey("cookie").doesNotContainKey("origin");
         assertThat(seen.body()).isEqualTo(json.writeValueAsString(Map.of("question", QUESTION)));
@@ -258,6 +261,32 @@ class AssistantRelayEndToEndTest {
         assertThat(all).contains("/api/v1/assets"); // 본문 로그 필터가 일반 경로는 적고 있다
         assertThat(all).doesNotContain("MARK", KEY, agentToken, SERVICE_SECRET, callerIds.of(USER), "attacker",
             "/api/v1/assistant/chat |", "/api/v1/users/me/assistant/key |");
+        assertThat(slots.inUse()).isZero();
+    }
+
+    @Test
+    @DisplayName("답의 언어 — 화면의 Accept-Language 를 리졸버가 고른 것만 X-Damda-Language 로(en-US → en · fr → ko), 흘려보내기도 같다")
+    void languageFollowsAcceptLanguage() throws Exception {
+        String[][] cases = {
+            {"en-US,en;q=0.9", "en"}, {"en", "en"}, {"ko-KR,ko;q=0.9", "ko"}, {"fr-FR", "ko"},
+        };
+        for (String[] each : cases) {
+            AGENT.replyChat(FakeAgentServer.Reply.json(200, "{\"answer\":\"" + ANSWER + "\",\"outcome\":\"answered\","
+                + "\"conversation\":\"" + CONVERSATION + "\"}"));
+            HttpResponse<String> response = send("POST", "/api/v1/assistant/chat",
+                json.writeValueAsString(Map.of("question", QUESTION)), cookie,
+                "Accept-Language", each[0], "X-Damda-Language", "fr");
+            assertThat(response.statusCode()).as(each[0]).isEqualTo(200);
+            Seen seen = AGENT.seen().stream().filter(s -> "/chat".equals(s.path())).reduce((a, b) -> b).orElseThrow();
+            assertThat(seen.header("x-damda-language")).as(each[0]).isEqualTo(each[1]);
+        }
+        AGENT.streamScript(List.of("event: answer\ndata: {\"answer\":\"a\",\"outcome\":\"answered\",\"conversation\":\""
+            + CONVERSATION + "\"}\n\n", "event: done\ndata: {}\n\n"));
+        HttpResponse<String> streamed = send("POST", "/api/v1/assistant/chat/stream",
+            json.writeValueAsString(Map.of("question", QUESTION)), cookie, "Accept-Language", "en-GB");
+        assertThat(streamed.statusCode()).isEqualTo(200);
+        Seen seen = AGENT.seen().stream().filter(s -> "/chat/stream".equals(s.path())).reduce((a, b) -> b).orElseThrow();
+        assertThat(seen.header("x-damda-language")).isEqualTo("en");
         assertThat(slots.inUse()).isZero();
     }
 

@@ -13,6 +13,7 @@ import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.damda.security.jwt.JwtTokenProvider;
 import io.groo.damda.security.principal.JwtClaimsPrincipal;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
@@ -150,6 +151,8 @@ public class AssistantRelayService {
         OutgoingCall call = new OutgoingCall(
             callerIds.of(userRowId),
             zoneOf(userRowId),
+            // 답의 언어 — 화면이 보낸 Accept-Language 를 core 의 리졸버가 고른 것(손님의 X-Damda-Language 는 옮기지 않는다)
+            AgentContract.languageOf(LocaleContextHolder.getLocale()),
             tokens.createAgentToken(principal),
             grant.key(),
             grant.dailyCostLimit(),

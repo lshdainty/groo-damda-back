@@ -36,6 +36,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -107,9 +108,38 @@ class AssistantApiControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.keyRegistered").value(true))
             .andExpect(jsonPath("$.data.enabled").value(true))
-            .andExpect(jsonPath("$.data.dailyCostMax").value(1.00))
+            .andExpect(jsonPath("$.data.dailyCostMax").value("1.00"))
             .andReturn().getResponse().getContentAsString();
         assertThat(body).doesNotContain("apiKey", "Enc", "sk-ant");
+    }
+
+    @Test
+    @DisplayName("상태 — 금액은 소수 둘째 자리 글자, 시각은 [UTC] 선례대로 오프셋 없이(13-④-0)")
+    void statusMoneyIsTextAndTimesFollowTheUtcPrecedent() throws Exception {
+        given(settingService.status(7L)).willReturn(new Status(true, true, LocalDateTime.of(2026, 11, 30, 1, 2),
+            new BigDecimal("0.3"), true, new BigDecimal("1"), true, LocalDateTime.of(2026, 11, 30, 1, 3, 4)));
+
+        String body = mockMvc.perform(get("/api/v1/users/me/assistant"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.dailyCostLimit").value("0.30"))
+            .andExpect(jsonPath("$.data.dailyCostMax").value("1.00"))
+            .andExpect(jsonPath("$.data.consentAt").value("2026-11-30T01:02:00"))
+            .andExpect(jsonPath("$.data.keyRegisteredAt").value("2026-11-30T01:03:04"))
+            .andReturn().getResponse().getContentAsString();
+        assertThat(body).contains("\"dailyCostLimit\":\"0.30\"", "\"dailyCostMax\":\"1.00\"");
+    }
+
+    @Test
+    @DisplayName("상태 — 고른 상한이 없어도(null) 칸은 글자 규칙을 깨지 않는다")
+    void statusWithoutConsent() throws Exception {
+        given(settingService.status(7L)).willReturn(new Status(false, false, null, new BigDecimal("0.30"), false,
+            new BigDecimal("1.00"), false, null));
+
+        mockMvc.perform(get("/api/v1/users/me/assistant"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.dailyCostLimit").value("0.30"))
+            .andExpect(jsonPath("$.data.consentAt").value(nullValue()))
+            .andExpect(jsonPath("$.data.keyRegisteredAt").value(nullValue()));
     }
 
     @Test
@@ -122,6 +152,18 @@ class AssistantApiControllerTest {
             .andExpect(status().isOk());
 
         verify(settingService).updateSettings(7L, new SettingsCommand(true, true, new BigDecimal("0.25"), false));
+    }
+
+    @Test
+    @DisplayName("설정 — 상한은 글자로 받는다(숫자도 계속 받는다)")
+    void settingsTakesTheLimitAsText() throws Exception {
+        given(settingService.updateSettings(eq(7L), any())).willReturn(sampleStatus());
+
+        mockMvc.perform(put("/api/v1/users/me/assistant/settings").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"dailyCostLimit\":\"0.50\"}"))
+            .andExpect(status().isOk());
+
+        verify(settingService).updateSettings(7L, new SettingsCommand(null, null, new BigDecimal("0.50"), false));
     }
 
     @Test

@@ -2,6 +2,7 @@ package io.groo.damda.assistant.client;
 
 import io.groo.damda.common.exception.DeskErrorCode;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -26,6 +27,15 @@ public final class AgentContract {
     public static final String DATA_TOKEN_HEADER = "X-Damda-Data-Token";
     public static final String MODEL_KEY_HEADER = "X-Damda-Model-Key";
     public static final String DAILY_COST_HEADER = "X-Damda-Daily-Cost";
+    /**
+     * 답의 언어(챗봇 13-④-L). 값은 {@link #LANGUAGES} 의 낱말 그대로 — 챗봇은 그 밖(대문자 · {@code en-US} · 빈 값)을
+     * {@code bad_caller} 로 거절한다. 머리말을 모르는 옛 챗봇은 이 머리말을 읽지 않는다(한국어로 답한다).
+     */
+    public static final String LANGUAGE_HEADER = "X-Damda-Language";
+
+    /** 답의 언어 닫힌 묶음(챗봇 {@code config.LANGUAGES}). 화면의 언어 설정(Accept-Language → 리졸버)에서 고른다. */
+    public static final Set<String> LANGUAGES = Set.of("ko", "en");
+    public static final String DEFAULT_LANGUAGE = "ko";
 
     /** 챗봇이 받는 모양 — 우리가 만든 값이 이 안인지 보내기 전에 본다(어긋나면 보내지 않고 접는다). */
     public static final Pattern CALLER_SHAPE = Pattern.compile("[A-Za-z0-9_-]{16,128}");
@@ -36,6 +46,14 @@ public final class AgentContract {
 
     /** 챗봇이 만드는 대화 id(secrets.token_urlsafe(24) → 32자). 지우기 문의 경로에 끼우기 전에 본다. */
     public static final Pattern CONVERSATION_SHAPE = Pattern.compile("[A-Za-z0-9_-]{32}");
+
+    /**
+     * 요청의 로케일 → 답의 언어 낱말. 영어면 {@code en}, 그 밖(한국어 · 지원하지 않는 언어 · 없음)은 {@code ko}.
+     * 로케일은 core 의 {@code AcceptHeaderLocaleResolver}(ko · en, 기본 ko)가 고른 것이라 {@code en-US} 도 영어다.
+     */
+    public static String languageOf(Locale locale) {
+        return locale != null && "en".equals(locale.getLanguage()) ? "en" : DEFAULT_LANGUAGE;
+    }
 
     /** 본문 상한(챗봇 {@code API_BODY_MAX_BYTES}). */
     public static final int BODY_MAX_BYTES = 8 * 1024;
