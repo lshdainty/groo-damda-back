@@ -208,6 +208,30 @@ app:
     # 다르다 — 곧바로 다시 치면 원인을 재현한다. dev 에서 429 가 2~3분 간격으로 반복돼
     # 그보다는 길게, 상류가 풀리면 곧 따라잡게 성공 캐시보다는 짧게 잡았다.
     fx-rate-limit-backoff-seconds: ${NAMU_FX_RATE_LIMIT_BACKOFF:300}
+  # 담다 챗봇 중계(13-②). 기본은 꺼짐이고 값이 하나도 없어도 서버는 뜬다 — 꺼져 있거나 값이 빠지면 새 문들이
+  # ASSIST_001 하나로 답한다. 켜려면 아래 넷(ENABLED · AGENT_URL · SERVICE_SECRET · CALLER_SECRET)과 APP_ENCRYPTION_KEY 가
+  # 다 있어야 한다. 비밀 둘은 32자 이상 · env 로만.
+  assistant:
+    enabled: ${ASSISTANT_ENABLED:false}
+    # 챗봇 주소(안쪽 망). 예: http://damda-agent-dev:8712 — 13-③ 에서 정한다
+    agent-url: ${ASSISTANT_AGENT_URL:}
+    # 백엔드 ↔ 챗봇 서비스 비밀. 챗봇의 DAMDA_AGENT_SERVICE_SECRET 과 같은 값
+    service-secret: ${ASSISTANT_SERVICE_SECRET:}
+    # 사람 표(X-Damda-Caller) HMAC 비밀. 백엔드만 안다. 바꾸면 모든 사람의 대화 · 한도가 끊긴다
+    caller-secret: ${ASSISTANT_CALLER_SECRET:}
+    # 누구에게 여는지: NONE(기본, 아무도) | ENTITLED(구독 기능권한 ASSISTANT) | ALL(모두)
+    audience: ${ASSISTANT_AUDIENCE:NONE}
+    # 사람이 고르지 않았을 때의 하루 요금 상한(달러, 0 초과 ~ 1.00). 챗봇이 위 끝 1.00 으로 다시 묶는다
+    daily-cost-default: ${ASSISTANT_DAILY_COST_DEFAULT:0.30}
+    connect-timeout: ${ASSISTANT_CONNECT_TIMEOUT:2s}
+    # 중계 한 번의 한도. 엣지 > 이 값 > 챗봇 60초
+    request-timeout: ${ASSISTANT_REQUEST_TIMEOUT:90s}
+    # 동시에 열린 중계(묻기 + 흘려보내기) — 하나가 요청 스레드 하나를 끝까지 쥔다(톰캣 기본 200)
+    max-relays-per-user: ${ASSISTANT_MAX_RELAYS_PER_USER:2}
+    max-relays-total: ${ASSISTANT_MAX_RELAYS_TOTAL:20}
+    # 사용자 키 확인(모델 목록 조회). 일부러 env 로 열지 않는다 — 키를 다른 곳으로 보내게 바꿀 수 없게
+    model-check-url: https://api.anthropic.com/v1/models?limit=1
+    model-check-timeout: 5s
   # 대한민국 공휴일 자동 동기화. 1차 소스는 한국천문연구원 특일정보 API, 실패 시 월력요항 기반 정적 소스로 폴백.
   holiday:
     kasi:

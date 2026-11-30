@@ -1,0 +1,83 @@
+package io.groo.damda.assistant.client;
+
+import io.groo.damda.common.exception.DeskErrorCode;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * 백엔드 ↔ 챗봇 약속(groo-damda-agent {@code notes/13-contract.md}, 챗봇 main {@code e053d2d})을 코드로 옮긴 것.
+ * 머리말 이름 · 모양 · 경로 · 닫힌 코드 · 이벤트가 여기 한 곳에 있다. 약속이 바뀌면 이 파일과
+ * {@code AgentContractTest}(챗봇 쪽 값을 상수로 옮겨 대조) 를 같이 고친다.
+ */
+public final class AgentContract {
+
+    private AgentContract() {
+    }
+
+    // ── 문(§1) ──
+    public static final String CHAT_PATH = "/chat";
+    public static final String STREAM_PATH = "/chat/stream";
+
+    // ── 머리말(§2) — 백엔드가 채운다. 손님이 보낸 같은 이름의 머리말은 옮기지 않는다(새로 짓는다) ──
+    public static final String CALLER_HEADER = "X-Damda-Caller";
+    public static final String TIMEZONE_HEADER = "X-Damda-Timezone";
+    public static final String DATA_TOKEN_HEADER = "X-Damda-Data-Token";
+    public static final String MODEL_KEY_HEADER = "X-Damda-Model-Key";
+    public static final String DAILY_COST_HEADER = "X-Damda-Daily-Cost";
+
+    /** 챗봇이 받는 모양 — 우리가 만든 값이 이 안인지 보내기 전에 본다(어긋나면 보내지 않고 접는다). */
+    public static final Pattern CALLER_SHAPE = Pattern.compile("[A-Za-z0-9_-]{16,128}");
+    public static final Pattern TIMEZONE_SHAPE = Pattern.compile("[A-Za-z][A-Za-z0-9_+/-]{0,63}");
+    public static final Pattern DATA_TOKEN_SHAPE = Pattern.compile("[A-Za-z0-9._~+/=-]{16,4096}");
+    public static final Pattern MODEL_KEY_SHAPE = Pattern.compile("[A-Za-z0-9_-]{16,256}");
+    public static final Pattern DAILY_COST_SHAPE = Pattern.compile("\\d{1,3}(\\.\\d{1,2})?");
+
+    /** 챗봇이 만드는 대화 id(secrets.token_urlsafe(24) → 32자). 지우기 문의 경로에 끼우기 전에 본다. */
+    public static final Pattern CONVERSATION_SHAPE = Pattern.compile("[A-Za-z0-9_-]{32}");
+
+    /** 본문 상한(챗봇 {@code API_BODY_MAX_BYTES}). */
+    public static final int BODY_MAX_BYTES = 8 * 1024;
+
+    /** 본문이 받는 칸(챗봇 {@code api/reply.py} 의 TAKES). */
+    public static final Set<String> BODY_FIELDS = Set.of("question", "conversation");
+
+    /** 답의 outcome 닫힌 묶음(§1). */
+    public static final Set<String> OUTCOMES =
+        Set.of("answered", "blocked", "refused", "empty", "limit", "error", "cancelled");
+
+    /** 흘려보내기의 이벤트 넷(§4). 이 밖의 이벤트는 손님에게 넘기지 않는다. */
+    public static final Set<String> EVENTS = Set.of("progress", "answer", "done", "error");
+
+    /**
+     * 챗봇의 닫힌 코드 가운데 <b>손님에게 그대로 넘기는 것</b> — 코드 · 상태값을 바꾸지 않는다(§3). 상태값이 표와 다르면
+     * 넘기지 않고 접는다(모양이 어긋난 응답).
+     */
+    public static final Map<String, DeskErrorCode> PASSED_THROUGH = Map.ofEntries(
+        Map.entry("bad_question", DeskErrorCode.ASSISTANT_BAD_QUESTION),
+        Map.entry("bad_conversation", DeskErrorCode.ASSISTANT_BAD_CONVERSATION),
+        Map.entry("key_missing", DeskErrorCode.ASSISTANT_KEY_MISSING),
+        Map.entry("key_invalid", DeskErrorCode.ASSISTANT_KEY_INVALID),
+        Map.entry("key_limited", DeskErrorCode.ASSISTANT_KEY_LIMITED),
+        Map.entry("model_busy", DeskErrorCode.ASSISTANT_MODEL_BUSY),
+        Map.entry("daily_cost", DeskErrorCode.ASSISTANT_DAILY_COST),
+        Map.entry("daily_calls", DeskErrorCode.ASSISTANT_DAILY_CALLS),
+        Map.entry("too_many", DeskErrorCode.ASSISTANT_TOO_MANY),
+        Map.entry("busy", DeskErrorCode.ASSISTANT_BUSY),
+        Map.entry("conversation_busy", DeskErrorCode.ASSISTANT_CONVERSATION_BUSY),
+        Map.entry("unknown_conversation", DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION),
+        Map.entry("conversation_full", DeskErrorCode.ASSISTANT_CONVERSATION_FULL),
+        Map.entry("server_error", DeskErrorCode.ASSISTANT_SERVER_ERROR),
+        Map.entry("timeout", DeskErrorCode.ASSISTANT_TIMEOUT)
+    );
+
+    /**
+     * 백엔드 ↔ 챗봇 사이의 일이라 <b>접는</b> 코드 — 손님에게는 {@code ASSIST_009} 하나로 보인다. 서비스 비밀 틀림
+     * ({@code unauthorized} — 손님을 로그인 화면으로 보내면 안 된다) · 머리말 모양 · 본문 모양(백엔드가 먼저 보므로
+     * 여기 오면 백엔드의 버그다) · 주소 · 방법. 이 밖의 모르는 코드도 접는다.
+     */
+    public static final Set<String> FOLDED = Set.of(
+        "unauthorized", "bad_caller", "bad_host", "bad_json", "unknown_field", "not_json",
+        "too_large", "too_slow", "not_found", "method_not_allowed");
+}

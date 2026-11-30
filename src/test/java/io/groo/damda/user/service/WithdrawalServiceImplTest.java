@@ -3,6 +3,7 @@ package io.groo.damda.user.service;
 import io.groo.core.exception.InvalidValueException;
 import io.groo.core.type.YNType;
 import io.groo.damda.apitoken.service.ApiTokenService;
+import io.groo.damda.assistant.service.AssistantSettingService;
 import io.groo.damda.calendar.domain.UserCalendarMember;
 import io.groo.damda.calendar.repository.UserCalendarMemberRepository;
 import io.groo.damda.calendar.service.UserCalendarService;
@@ -68,6 +69,7 @@ class WithdrawalServiceImplTest {
     @Mock private ApiTokenService apiTokenService;
     @Mock private SsoSessionService ssoSessionService;
     @Mock private SsoOAuth2Client ssoOAuth2Client;
+    @Mock private AssistantSettingService assistantSettingService;
 
     private WithdrawalServiceImpl service;
 
@@ -76,7 +78,8 @@ class WithdrawalServiceImplTest {
         service = new WithdrawalServiceImpl(userRepository, subscriptionRepository,
                 userCalendarService, calendarMemberRepository, dutchPayRepository, todoRepository,
                 recurringTransactionRepository, securitiesCredentialRepository,
-                securitiesCredentialService, apiTokenService, ssoSessionService, ssoOAuth2Client);
+                securitiesCredentialService, apiTokenService, ssoSessionService, ssoOAuth2Client,
+                assistantSettingService);
 
         given(userRepository.findById(USER)).willReturn(Optional.of(user()));
         given(subscriptionRepository.findEntitled(anyLong(), any(), any())).willReturn(List.of());
@@ -158,6 +161,24 @@ class WithdrawalServiceImplTest {
         service.withdraw(USER, null);
 
         verify(apiTokenService).revokeAll(USER);
+    }
+
+    @Test
+    @DisplayName("해지하면 챗봇의 키 · 동의 · 설정을 행째 지운다(담다 챗봇 13-②)")
+    void deletesAssistantKeyAndSettings() {
+        service.withdraw(USER, null);
+
+        verify(assistantSettingService).deleteAllFor(USER);
+    }
+
+    @Test
+    @DisplayName("막힌 해지(구독)는 챗봇 설정을 지우지 않는다")
+    void blockedWithdrawalKeepsAssistant() {
+        given(subscriptionRepository.findEntitled(anyLong(), any(), any())).willReturn(List.of(org.mockito.Mockito.mock(UserSubscription.class)));
+
+        assertThatThrownBy(() -> service.withdraw(USER, null));
+
+        verify(assistantSettingService, never()).deleteAllFor(anyLong());
     }
 
     @Test

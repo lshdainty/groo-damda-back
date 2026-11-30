@@ -160,9 +160,15 @@ public class CalendarEventApiDto {
         String calendarName,
         String calendarColor,
         LocalDateTime createAt,
-        LocalDateTime modifyAt
+        LocalDateTime modifyAt,
+        /**
+         * 이 일정을 부른 사람이 쓴 일정인가(담다 챗봇 13-②). 공유 캘린더에는 남이 쓴 일정이 섞인다 — 챗봇은
+         * 사용자 번호를 모르므로(불투명한 사람 표만 안다) {@code userRowId} 로 가를 수 없어 서버가 미리 가른다.
+         * 더하기만 한 칸이다(기존 칸은 그대로).
+         */
+        boolean isMine
     ) {
-        public static Response from(CalendarEventServiceDto.EventInfo info) {
+        public static Response from(CalendarEventServiceDto.EventInfo info, Long viewerRowId) {
             List<ReminderResponse> reminderResponses = info.reminders() != null
                 ? info.reminders().stream().map(ReminderResponse::from).toList()
                 : List.of();
@@ -188,7 +194,8 @@ public class CalendarEventApiDto {
                 info.calendarName(),
                 info.calendarColor(),
                 info.createAt(),
-                info.modifyAt()
+                info.modifyAt(),
+                viewerRowId != null && viewerRowId.equals(info.userRowId())
             );
         }
     }
@@ -197,9 +204,9 @@ public class CalendarEventApiDto {
     public record ListResponse(
         List<Response> events
     ) {
-        public static ListResponse from(List<CalendarEventServiceDto.EventInfo> infos) {
+        public static ListResponse from(List<CalendarEventServiceDto.EventInfo> infos, Long viewerRowId) {
             List<Response> responses = infos.stream()
-                .map(Response::from)
+                .map(info -> Response.from(info, viewerRowId))
                 .toList();
             return new ListResponse(responses);
         }

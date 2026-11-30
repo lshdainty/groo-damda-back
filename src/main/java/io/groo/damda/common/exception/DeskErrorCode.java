@@ -351,6 +351,45 @@ public enum DeskErrorCode implements ErrorCodeProvider {
     SMS_NOT_RECOGNIZED("SMS_001", "error.sms.not.recognized", HttpStatus.BAD_REQUEST),
     SMS_CANCEL_NOT_SUPPORTED("SMS_002", "error.sms.cancel.not.supported", HttpStatus.BAD_REQUEST),
     SMS_CARD_MAPPING_NOT_FOUND("SMS_003", "error.notfound.sms.card.mapping", HttpStatus.NOT_FOUND),
+
+    // 담다 챗봇(13-②) — 백엔드 자신의 닫힌 코드. 중계 전에 차례로 본다: 기능 켜짐(001) → 게이트(002) →
+    // 사람의 스위치와 동의(003) → 키 있음(key_missing). 화면 문장은 13-④ 몫이고 코드 값은 웹 · 앱이 가르는 열쇠다 — 바꾸지 마라.
+    ASSISTANT_UNAVAILABLE("ASSIST_001", "error.assistant.unavailable", HttpStatus.SERVICE_UNAVAILABLE),
+    ASSISTANT_NOT_OPEN("ASSIST_002", "error.assistant.not.open", HttpStatus.FORBIDDEN),
+    ASSISTANT_NOT_ENABLED("ASSIST_003", "error.assistant.not.enabled", HttpStatus.FORBIDDEN),
+    ASSISTANT_CONSENT_REQUIRED("ASSIST_004", "error.assistant.consent.required", HttpStatus.BAD_REQUEST),
+    ASSISTANT_KEY_FORMAT("ASSIST_005", "error.assistant.key.format", HttpStatus.BAD_REQUEST),
+    // 키 확인(모델 목록 조회)에서 Anthropic 이 401 · 403 으로 거절했다 — 저장하지 않는다.
+    ASSISTANT_KEY_REJECTED("ASSIST_006", "error.assistant.key.rejected", HttpStatus.BAD_REQUEST),
+    // 키를 확인하지 못했다(시간 초과 · 5xx · 429 · 다른 응답) — 맞는 키일 수도 있지만 확인 없이 저장하지 않는다.
+    ASSISTANT_KEY_CHECK_FAILED("ASSIST_007", "error.assistant.key.check.failed", HttpStatus.SERVICE_UNAVAILABLE),
+    ASSISTANT_COST_OUT_OF_RANGE("ASSIST_008", "error.assistant.cost.out.of.range", HttpStatus.BAD_REQUEST),
+    // 백엔드 ↔ 챗봇 사이의 일(서비스 비밀 틀림 · 머리말 모양 · 닿지 못함 · 응답 모양)을 접은 코드. 속을 보여 주지 않는다.
+    ASSISTANT_RELAY_FAILED("ASSIST_009", "error.assistant.relay.failed", HttpStatus.BAD_GATEWAY),
+    ASSISTANT_RELAY_TIMEOUT("ASSIST_010", "error.assistant.relay.timeout", HttpStatus.GATEWAY_TIMEOUT),
+    ASSISTANT_TOO_MANY_RELAYS("ASSIST_011", "error.assistant.too.many.relays", HttpStatus.TOO_MANY_REQUESTS),
+
+    // 담다 챗봇 — 챗봇의 닫힌 코드를 그대로 옮긴 것(notes/13-contract.md §3). 코드 · 상태값이 챗봇과 글자까지 같아야 한다
+    // (화면은 한 벌의 코드로 가른다). 본문 모양(bad_json … too_large)은 백엔드가 먼저 보고 같은 코드로 답한다.
+    ASSISTANT_BAD_JSON("bad_json", "error.assistant.bad.json", HttpStatus.BAD_REQUEST),
+    ASSISTANT_UNKNOWN_FIELD("unknown_field", "error.assistant.unknown.field", HttpStatus.BAD_REQUEST),
+    ASSISTANT_BAD_QUESTION("bad_question", "error.assistant.bad.question", HttpStatus.BAD_REQUEST),
+    ASSISTANT_BAD_CONVERSATION("bad_conversation", "error.assistant.bad.conversation", HttpStatus.BAD_REQUEST),
+    ASSISTANT_NOT_JSON("not_json", "error.assistant.not.json", HttpStatus.UNSUPPORTED_MEDIA_TYPE),
+    ASSISTANT_TOO_LARGE("too_large", "error.assistant.too.large", HttpStatus.PAYLOAD_TOO_LARGE),
+    ASSISTANT_KEY_MISSING("key_missing", "error.assistant.key.missing", HttpStatus.BAD_REQUEST),
+    ASSISTANT_KEY_INVALID("key_invalid", "error.assistant.key.invalid", HttpStatus.FORBIDDEN),
+    ASSISTANT_KEY_LIMITED("key_limited", "error.assistant.key.limited", HttpStatus.TOO_MANY_REQUESTS),
+    ASSISTANT_MODEL_BUSY("model_busy", "error.assistant.model.busy", HttpStatus.SERVICE_UNAVAILABLE),
+    ASSISTANT_DAILY_COST("daily_cost", "error.assistant.daily.cost", HttpStatus.TOO_MANY_REQUESTS),
+    ASSISTANT_DAILY_CALLS("daily_calls", "error.assistant.daily.calls", HttpStatus.TOO_MANY_REQUESTS),
+    ASSISTANT_TOO_MANY("too_many", "error.assistant.too.many", HttpStatus.TOO_MANY_REQUESTS),
+    ASSISTANT_BUSY("busy", "error.assistant.busy", HttpStatus.TOO_MANY_REQUESTS),
+    ASSISTANT_CONVERSATION_BUSY("conversation_busy", "error.assistant.conversation.busy", HttpStatus.TOO_MANY_REQUESTS),
+    ASSISTANT_UNKNOWN_CONVERSATION("unknown_conversation", "error.assistant.unknown.conversation", HttpStatus.NOT_FOUND),
+    ASSISTANT_CONVERSATION_FULL("conversation_full", "error.assistant.conversation.full", HttpStatus.CONFLICT),
+    ASSISTANT_SERVER_ERROR("server_error", "error.assistant.server.error", HttpStatus.INTERNAL_SERVER_ERROR),
+    ASSISTANT_TIMEOUT("timeout", "error.assistant.timeout", HttpStatus.GATEWAY_TIMEOUT),
     ;
 
     private final String code;
