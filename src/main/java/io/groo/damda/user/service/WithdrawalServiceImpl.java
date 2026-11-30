@@ -4,6 +4,7 @@ import io.groo.core.exception.EntityNotFoundException;
 import io.groo.core.exception.InvalidValueException;
 import io.groo.core.type.YNType;
 import io.groo.damda.apitoken.service.ApiTokenService;
+import io.groo.damda.assistant.service.AssistantHistoryService;
 import io.groo.damda.assistant.service.AssistantSettingService;
 import io.groo.damda.calendar.repository.UserCalendarMemberRepository;
 import io.groo.damda.calendar.service.UserCalendarService;
@@ -69,6 +70,7 @@ public class WithdrawalServiceImpl implements WithdrawalService {
     private final SsoSessionService ssoSessionService;
     private final SsoOAuth2Client ssoOAuth2Client;
     private final AssistantSettingService assistantSettingService;
+    private final AssistantHistoryService assistantHistoryService;
 
     @Override
     @Transactional(readOnly = true)
@@ -127,6 +129,8 @@ public class WithdrawalServiceImpl implements WithdrawalService {
         disconnectSecurities(userRowId);
         // 담다 챗봇(13-②)의 키 · 동의 · 설정을 행째 지운다 — 같은 트랜잭션이라 해지가 굴러떨어지면 같이 되돌아간다.
         assistantSettingService.deleteAllFor(userRowId);
+        // 담다 챗봇의 대화 이력(13-④-h, H8)도 같은 트랜잭션에서 행째 — 파기 배치가 없어 여기서 지우지 않으면 영영 남는다
+        assistantHistoryService.deleteAllFor(userRowId);
         clearCalendars(userRowId);
         clearDutchPays(userRowId);
         detachTodoAssignments(userRowId);

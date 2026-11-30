@@ -109,6 +109,7 @@ class AssistantRelayEndToEndTest {
     @Autowired SessionRevocationStore revocations;
     @Autowired AssistantCallerIds callerIds;
     @Autowired AssistantSettingService settingService;
+    @Autowired io.groo.damda.assistant.service.AssistantHistoryService historyService;
     @Autowired UserAssistantCredentialRepository credentials;
     @Autowired UserAssistantSettingRepository settings;
     @Autowired RelaySlots slots;
@@ -150,6 +151,7 @@ class AssistantRelayEndToEndTest {
         context.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME).detachAppender(logs);
         context.getLogger("io.groo").setLevel(savedLevel);
         settingService.deleteAllFor(USER);
+        historyService.deleteAllFor(USER);
     }
 
     private HttpResponse<String> send(String method, String path, String body, String cookieHeader,

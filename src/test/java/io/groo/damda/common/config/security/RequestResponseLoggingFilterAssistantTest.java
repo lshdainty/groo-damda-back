@@ -22,7 +22,10 @@ class RequestResponseLoggingFilterAssistantTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-        "/api/v1/assistant/chat", "/api/v1/assistant/chat/stream", "/api/v1/assistant/chat/cccccccccccccccccccccccccccccccc",
+        "/api/v1/assistant/chat", "/api/v1/assistant/chat/stream",
+        // 대화 이력(13-④-h) — 질문 · 답 글이 응답 본문에 실린다
+        "/api/v1/assistant/conversations", "/api/v1/assistant/conversations/zzzzzzzzzzzzzzzzzzzzzzzz",
+        "/api/v1/%61ssistant/conversations",
         "/api/v1/users/me/assistant", "/api/v1/users/me/assistant/key", "/api/v1/users/me/assistant/settings",
         "/api/v1/%61ssistant/chat", "/api/v1/assistant/chat;x", "//api/v1/assistant/chat",
         "/api/v1/users/me/%61ssistant/key", "/api/v1/users//me/assistant/key"})

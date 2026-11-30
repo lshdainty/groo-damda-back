@@ -147,4 +147,21 @@ class SseRelayTest {
 
         assertThat(out.size()).isZero();
     }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("대화 id 바꾸기 — 키 자리 하나만 · 답 글 안의 같은 글자나 두 자리면 null(넘기지 않는다)")
+    void rewriteConversation() {
+        String from = "a".repeat(32);
+        String event = "event: answer\ndata: {\"answer\":\"한글 \\\"conversation\\\":\\\"x\\\"\",\"conversation\" : \"" + from + "\"}\n\n";
+        byte[] out = SseRelay.rewriteConversation(event.getBytes(StandardCharsets.UTF_8), from, "b".repeat(24));
+        org.assertj.core.api.Assertions.assertThat(new String(out, StandardCharsets.UTF_8))
+            .isEqualTo(event.replace(from, "b".repeat(24)));
+
+        String echoed = "event: answer\ndata: {\"answer\":\"" + from + "\",\"conversation\":\"" + from + "\"}\n\n";
+        org.assertj.core.api.Assertions.assertThat(
+            SseRelay.rewriteConversation(echoed.getBytes(StandardCharsets.UTF_8), from, "b".repeat(24))).isNull();
+        String other = "event: answer\ndata: {\"answer\":\"a\",\"conversation\":\"" + "c".repeat(32) + "\"}\n\n";
+        org.assertj.core.api.Assertions.assertThat(
+            SseRelay.rewriteConversation(other.getBytes(StandardCharsets.UTF_8), from, "b".repeat(24))).isNull();
+    }
 }

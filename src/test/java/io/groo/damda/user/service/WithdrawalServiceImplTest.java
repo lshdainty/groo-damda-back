@@ -70,6 +70,7 @@ class WithdrawalServiceImplTest {
     @Mock private SsoSessionService ssoSessionService;
     @Mock private SsoOAuth2Client ssoOAuth2Client;
     @Mock private AssistantSettingService assistantSettingService;
+    @Mock private io.groo.damda.assistant.service.AssistantHistoryService assistantHistoryService;
 
     private WithdrawalServiceImpl service;
 
@@ -79,7 +80,7 @@ class WithdrawalServiceImplTest {
                 userCalendarService, calendarMemberRepository, dutchPayRepository, todoRepository,
                 recurringTransactionRepository, securitiesCredentialRepository,
                 securitiesCredentialService, apiTokenService, ssoSessionService, ssoOAuth2Client,
-                assistantSettingService);
+                assistantSettingService, assistantHistoryService);
 
         given(userRepository.findById(USER)).willReturn(Optional.of(user()));
         given(subscriptionRepository.findEntitled(anyLong(), any(), any())).willReturn(List.of());
@@ -169,6 +170,7 @@ class WithdrawalServiceImplTest {
         service.withdraw(USER, null);
 
         verify(assistantSettingService).deleteAllFor(USER);
+        verify(assistantHistoryService).deleteAllFor(USER); // 대화 이력도 같은 트랜잭션에서(13-④-h)
     }
 
     @Test

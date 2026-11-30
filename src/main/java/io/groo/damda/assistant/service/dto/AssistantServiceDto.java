@@ -10,7 +10,8 @@ public class AssistantServiceDto {
      *
      * @param available       기능이 켜져 있고 이 사람에게 열려 있다(꺼져 있으면 화면이 메뉴를 숨긴다)
      * @param enabled         사람의 스위치(동의가 있어야 켜진다)
-     * @param consentAt       [UTC] 처음 켤 때 동의한 시각
+     * @param consentAt       [UTC] 동의한 시각(다시 동의하면 그 시각)
+     * @param consentRequired 동의가 없거나 낮은 판이다 — 묻기 전에 알림 한 장에 동의해야 한다(H9)
      * @param dailyCostLimit  지금 쓰는 하루 상한(달러) — 고르지 않았으면 기본값
      * @param dailyCostCustom 사람이 고른 상한인가
      * @param dailyCostMax    고를 수 있는 위 끝(달러)
@@ -21,6 +22,7 @@ public class AssistantServiceDto {
         boolean available,
         boolean enabled,
         LocalDateTime consentAt,
+        boolean consentRequired,
         BigDecimal dailyCostLimit,
         boolean dailyCostCustom,
         BigDecimal dailyCostMax,

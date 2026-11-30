@@ -5,6 +5,8 @@ import io.groo.core.time.UserClock;
 import io.groo.damda.assistant.client.AgentRelayClient;
 import io.groo.damda.assistant.client.AgentRelayClient.UpstreamStream;
 import io.groo.damda.assistant.config.AssistantProperties;
+import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Thread;
+import io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnRecord;
 import io.groo.damda.assistant.service.dto.AssistantServiceDto.RelayGrant;
 import io.groo.damda.assistant.service.dto.ChatAnswer;
 import io.groo.damda.assistant.service.dto.ModelKey;
@@ -49,6 +51,7 @@ class AssistantRelayServiceTest {
 
     private AssistantAccessService access;
     private AssistantSettingService settings;
+    private AssistantHistoryService history;
     private AssistantCallerIds callerIds;
     private AgentRelayClient client;
     private JwtTokenProvider tokens;
@@ -61,13 +64,14 @@ class AssistantRelayServiceTest {
     void setUp() {
         access = mock(AssistantAccessService.class);
         settings = mock(AssistantSettingService.class);
+        history = mock(AssistantHistoryService.class);
         callerIds = mock(AssistantCallerIds.class);
         client = mock(AgentRelayClient.class);
         tokens = mock(JwtTokenProvider.class);
         userClock = mock(UserClock.class);
         properties = new AssistantProperties();
         slots = new RelaySlots(properties);
-        sut = new AssistantRelayService(access, settings, callerIds, client, tokens, userClock, slots, properties,
+        sut = new AssistantRelayService(access, settings, history, callerIds, client, tokens, userClock, slots, properties,
             JsonMapper.builder().build(), Clock.systemUTC());
 
         given(settings.grantFor(USER)).willReturn(new RelayGrant(KEY, new BigDecimal("0.30")));
@@ -75,7 +79,13 @@ class AssistantRelayServiceTest {
         given(userClock.zoneOf(USER)).willReturn(ZoneId.of("Asia/Seoul"));
         given(tokens.createAgentToken(any())).willReturn("agent.token.value-1234567890");
         given(client.ask(any(), any())).willReturn(new ChatAnswer("a", "answered", "c".repeat(32)));
+        given(history.newPublicId()).willReturn(NEW_ID);
+        given(history.record(any(), any(), any(), any())).willReturn("kept");
     }
+
+    private static final String NEW_ID = "n".repeat(24);
+    private static final String SAVED_ID = "z".repeat(24);
+    private static final String AGENT_ID = "a".repeat(32);
 
     private static JwtClaimsPrincipal access() {
         return new JwtClaimsPrincipal("tester", "n", "e", USER, "access", "sess", "sso");
@@ -139,7 +149,9 @@ class AssistantRelayServiceTest {
             JwtClaimsPrincipal p = new JwtClaimsPrincipal("t", null, null, USER, typ, "sess", null);
             assertCode(() -> sut.chat(p, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.AUTH_ACCESS_DENIED);
             assertCode(() -> sut.openStream(p, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.AUTH_ACCESS_DENIED);
-            assertCode(() -> sut.forget(p, "c".repeat(32)), DeskErrorCode.AUTH_ACCESS_DENIED);
+            assertCode(() -> sut.deleteConversation(p, SAVED_ID), DeskErrorCode.AUTH_ACCESS_DENIED);
+            assertCode(() -> sut.deleteAllConversations(p), DeskErrorCode.AUTH_ACCESS_DENIED);
+            assertCode(() -> sut.historyReader(p), DeskErrorCode.AUTH_ACCESS_DENIED);
         }
         JwtClaimsPrincipal noSession = new JwtClaimsPrincipal("t", null, null, USER, "access", null, null);
         assertCode(() -> sut.chat(noSession, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.AUTH_ACCESS_DENIED);
@@ -162,6 +174,8 @@ class AssistantRelayServiceTest {
         "application/json|{}|bad_question",
         "application/json|{\"question\":\"q\",\"conversation\":\"../../x\"}|bad_conversation",
         "application/json|{\"question\":\"q\",\"conversation\":5}|bad_conversation",
+        // 챗봇의 대화 id 모양(32글자)은 받지 않는다 — 손님은 백엔드의 표시(24글자)만 쓴다
+        "application/json|{\"question\":\"q\",\"conversation\":\"cccccccccccccccccccccccccccccccc\"}|bad_conversation",
     })
     @DisplayName("본문 모양은 챗봇과 같은 코드로 거절한다")
     void bodyShape(String type, String json, String code) {
@@ -180,16 +194,27 @@ class AssistantRelayServiceTest {
     }
 
     @Test
-    @DisplayName("본문은 두 칸으로 다시 짓고, 나가는 값은 서버가 만든 것뿐이다")
+    @DisplayName("본문은 두 칸으로 다시 짓고(대화 표시 → 챗봇 id), 나가는 값은 서버가 만든 것뿐이다 · 답의 표시는 백엔드의 것")
     void rebuildsBodyAndCall() {
-        sut.chat(access(), "application/json;charset=UTF-8",
-            body("{ \"conversation\" : \"" + "z".repeat(32) + "\", \"question\" : \"이번 달 식비\" }"));
+        Thread thread = new Thread(3L, SAVED_ID, AGENT_ID);
+        given(history.resolve(USER, SAVED_ID)).willReturn(thread);
+        given(client.ask(any(), any())).willReturn(new ChatAnswer("답", "answered", AGENT_ID));
 
+        ChatAnswer answer = sut.chat(access(), "application/json;charset=UTF-8",
+            body("{ \"conversation\" : \"" + SAVED_ID + "\", \"question\" : \"이번 달 식비\" }"));
+
+        assertThat(answer.conversation()).isEqualTo(SAVED_ID);
         ArgumentCaptor<OutgoingCall> captor = ArgumentCaptor.forClass(OutgoingCall.class);
         verify(client).ask(captor.capture(), any());
         OutgoingCall call = captor.getValue();
         assertThat(new String(call.body(), StandardCharsets.UTF_8))
-            .isEqualTo("{\"question\":\"이번 달 식비\",\"conversation\":\"" + "z".repeat(32) + "\"}");
+            .isEqualTo("{\"question\":\"이번 달 식비\",\"conversation\":\"" + AGENT_ID + "\"}");
+        ArgumentCaptor<TurnRecord> turn = ArgumentCaptor.forClass(TurnRecord.class);
+        verify(history).record(org.mockito.ArgumentMatchers.eq(USER), org.mockito.ArgumentMatchers.eq(thread),
+            org.mockito.ArgumentMatchers.eq(SAVED_ID), turn.capture());
+        assertThat(turn.getValue().question()).isEqualTo("이번 달 식비");
+        assertThat(turn.getValue().agentId()).isEqualTo(AGENT_ID);
+        assertThat(turn.getValue().toString()).doesNotContain("식비", AGENT_ID);
         assertThat(call.callerId()).isEqualTo("caller_" + "c".repeat(30));
         assertThat(call.timezone()).isEqualTo("Asia/Seoul");
         assertThat(call.dataToken()).isEqualTo("agent.token.value-1234567890");
@@ -285,15 +310,159 @@ class AssistantRelayServiceTest {
     }
 
     @Test
-    @DisplayName("지우기 — 대화 id 모양을 먼저 본다(경로에 끼우기 전) · 스위치 · 키는 보지 않는다")
-    void forget() {
-        assertCode(() -> sut.forget(access(), "../admin"), DeskErrorCode.ASSISTANT_BAD_CONVERSATION);
-        assertCode(() -> sut.forget(access(), null), DeskErrorCode.ASSISTANT_BAD_CONVERSATION);
-        verify(client, never()).forget(any(), any());
+    @DisplayName("새 대화 — 답의 표시는 미리 만든 백엔드 표시, 챗봇 id 는 돌려주지 않는다")
+    void newConversationGetsABackendId() {
+        given(client.ask(any(), any())).willReturn(new ChatAnswer("답", "answered", AGENT_ID));
 
-        sut.forget(access(), "c".repeat(32));
-        verify(client).forget("caller_" + "c".repeat(30), "c".repeat(32));
+        ChatAnswer answer = sut.chat(access(), JSON, body("{\"question\":\"q\"}"));
+
+        assertThat(answer.conversation()).isEqualTo(NEW_ID).isNotEqualTo(AGENT_ID);
+        verify(history).record(org.mockito.ArgumentMatchers.eq(USER), org.mockito.ArgumentMatchers.isNull(),
+            org.mockito.ArgumentMatchers.eq(NEW_ID), any());
+    }
+
+    private static final String STREAM = "event: progress\ndata: {\"step\":\"check\"}\n\n"
+        + ": keep-alive\n\n"
+        + "event: answer\ndata: {\"answer\": \"답 \\\"conversation\\\": 그대로\", \"outcome\": \"answered\", \"conversation\": \""
+        + AGENT_ID + "\"}\n\n"
+        + "event: done\ndata: {}\n\n";
+
+    @Test
+    @DisplayName("흘려보내기 — answer 의 conversation 만 백엔드 표시로 바뀌고 나머지 바이트는 같다 · 넘긴 뒤 저장한다")
+    void streamRewritesOnlyTheConversation() {
+        given(client.openStream(any(), any())).willReturn(
+            new UpstreamStream(new ByteArrayInputStream(STREAM.getBytes(StandardCharsets.UTF_8))));
+
+        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertThat(sut.pump(opened, out)).isEqualTo(SseRelay.End.FINISHED);
+
+        assertThat(out.toString(StandardCharsets.UTF_8)).isEqualTo(STREAM.replace(AGENT_ID, NEW_ID));
+        assertThat(out.toString(StandardCharsets.UTF_8)).doesNotContain(AGENT_ID);
+        ArgumentCaptor<TurnRecord> turn = ArgumentCaptor.forClass(TurnRecord.class);
+        verify(history).record(org.mockito.ArgumentMatchers.eq(USER), org.mockito.ArgumentMatchers.isNull(),
+            org.mockito.ArgumentMatchers.eq(NEW_ID), turn.capture());
+        assertThat(turn.getValue().answer()).isEqualTo("답 \"conversation\": 그대로");
+        assertThat(turn.getValue().outcome()).isEqualTo("answered");
+    }
+
+    @Test
+    @DisplayName("흘려보내기 — 손님이 답 이벤트에서 끊어도 저장한다 · 저장 실패도 흐름을 멈추지 않는다")
+    void streamKeepsWhenTheClientIsGone() {
+        given(client.openStream(any(), any())).willReturn(
+            new UpstreamStream(new ByteArrayInputStream(STREAM.getBytes(StandardCharsets.UTF_8))));
+        java.io.OutputStream gone = new java.io.OutputStream() {
+            int written;
+
+            @Override
+            public void write(int b) throws java.io.IOException {
+                throw new java.io.IOException("gone");
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws java.io.IOException {
+                if (new String(b, off, len, StandardCharsets.UTF_8).contains("event: answer")) {
+                    throw new java.io.IOException("gone");
+                }
+                written += len;
+            }
+        };
+
+        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
+        assertThat(sut.pump(opened, gone)).isEqualTo(SseRelay.End.CLIENT_GONE);
+        verify(history).record(any(), any(), any(), any());
+        assertThat(slots.inUse()).isZero();
+
+        given(history.record(any(), any(), any(), any())).willThrow(new IllegalStateException("x"));
+        given(client.openStream(any(), any())).willReturn(
+            new UpstreamStream(new ByteArrayInputStream(STREAM.getBytes(StandardCharsets.UTF_8))));
+        AssistantRelayService.OpenedRelay again = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertThat(sut.pump(again, out)).isEqualTo(SseRelay.End.FINISHED);
+        assertThat(out.toString(StandardCharsets.UTF_8)).endsWith("event: done\ndata: {}\n\n");
+    }
+
+    @Test
+    @DisplayName("흘려보내기 — 모양이 어긋난 answer 이벤트는 넘기지도 저장하지도 않는다(챗봇 id 가 손님에게 가지 않게)")
+    void malformedAnswerIsDropped() {
+        String bad = "event: answer\ndata: {\"answer\":\"a\",\"outcome\":\"weird\",\"conversation\":\"" + AGENT_ID
+            + "\"}\n\nevent: answer\ndata: {\"answer\":\"" + AGENT_ID + "\",\"outcome\":\"answered\",\"conversation\":\""
+            + AGENT_ID + "\"}\n\nevent: done\ndata: {}\n\n";
+        given(client.openStream(any(), any())).willReturn(
+            new UpstreamStream(new ByteArrayInputStream(bad.getBytes(StandardCharsets.UTF_8))));
+
+        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        sut.pump(opened, out);
+
+        assertThat(out.toString(StandardCharsets.UTF_8)).isEqualTo("event: done\ndata: {}\n\n");
+        verify(history, never()).record(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("저장이 실패해도 답은 나간다")
+    void recordFailureDoesNotBlockTheAnswer() {
+        given(history.record(any(), any(), any(), any())).willThrow(new IllegalStateException("db down MARK"));
+
+        ChatAnswer answer = sut.chat(access(), JSON, body("{\"question\":\"q\"}"));
+
+        assertThat(answer.answer()).isEqualTo("a");
+        assertThat(slots.inUse()).isZero();
+    }
+
+    @Test
+    @DisplayName("저장된 대화를 챗봇이 더 잇지 못하면(unknown · full) 닫고 ASSIST_013 — 새 대화의 unknown 은 그대로")
+    void closesWhenTheAgentForgot() {
+        Thread thread = new Thread(3L, SAVED_ID, AGENT_ID);
+        given(history.resolve(USER, SAVED_ID)).willReturn(thread);
+        String json = "{\"question\":\"q\",\"conversation\":\"" + SAVED_ID + "\"}";
+        for (DeskErrorCode code : new DeskErrorCode[]{DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION,
+                DeskErrorCode.ASSISTANT_CONVERSATION_FULL}) {
+            willThrow(new BusinessException(code)).given(client).ask(any(), any());
+            assertCode(() -> sut.chat(access(), JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+            willThrow(new BusinessException(code)).given(client).openStream(any(), any());
+            assertCode(() -> sut.openStream(access(), JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+        }
+        verify(history, org.mockito.Mockito.times(4)).close(USER, thread);
+        assertThat(slots.inUse()).isZero();
+
+        willThrow(new IllegalStateException("x")).given(history).close(any(), any());
+        willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION)).given(client).ask(any(), any());
+        assertCode(() -> sut.chat(access(), JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+
+        willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION)).given(client).ask(any(), any());
+        assertCode(() -> sut.chat(access(), JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION);
+    }
+
+    @Test
+    @DisplayName("지우기 — 백엔드 행을 지우고, 살아 있는 챗봇 기억만 지운다 · 챗봇이 죽어 있어도 된다 · 스위치 · 키는 보지 않는다")
+    void deleteConversation() {
+        given(history.delete(USER, SAVED_ID)).willReturn(AGENT_ID);
+        willThrow(new BusinessException(DeskErrorCode.ASSISTANT_RELAY_FAILED)).given(client).forget(any(), any());
+
+        sut.deleteConversation(access(), SAVED_ID);
+
+        verify(history).delete(USER, SAVED_ID);
+        verify(client).forget("caller_" + "c".repeat(30), AGENT_ID);
         verify(settings, never()).grantFor(any());
+
+        given(history.delete(USER, "y".repeat(24))).willReturn(null);
+        sut.deleteConversation(access(), "y".repeat(24));
+        verify(client, org.mockito.Mockito.times(1)).forget(any(), any());
+
+        given(history.deleteAll(USER)).willReturn(java.util.List.of(AGENT_ID, "b".repeat(32)));
+        sut.deleteAllConversations(access());
+        verify(client).forget("caller_" + "c".repeat(30), "b".repeat(32));
+    }
+
+    @Test
+    @DisplayName("이력 읽기의 차례 — 기능이 꺼져 있으면 ASSIST_001, 스위치 · 게이트는 보지 않는다")
+    void historyReaderGate() {
+        assertThat(sut.historyReader(access())).isEqualTo(USER);
+        verify(access, never()).requireOpen(any());
+        willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNAVAILABLE)).given(access).requireUsable();
+        assertCode(() -> sut.historyReader(access()), DeskErrorCode.ASSISTANT_UNAVAILABLE);
+        assertCode(() -> sut.deleteConversation(access(), SAVED_ID), DeskErrorCode.ASSISTANT_UNAVAILABLE);
     }
 
     @Test

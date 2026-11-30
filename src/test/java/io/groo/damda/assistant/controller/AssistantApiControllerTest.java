@@ -64,6 +64,7 @@ class AssistantApiControllerTest {
     @Autowired private MockMvc mockMvc;
     @MockitoBean private AssistantRelayService relayService;
     @MockitoBean private AssistantSettingService settingService;
+    @MockitoBean private io.groo.damda.assistant.service.AssistantHistoryService historyService;
     @MockitoBean private MessageResolver messageResolver;
 
     @AfterEach
@@ -72,7 +73,7 @@ class AssistantApiControllerTest {
     }
 
     private static Status sampleStatus() {
-        return new Status(true, true, LocalDateTime.of(2026, 11, 30, 1, 2), new BigDecimal("0.30"), false,
+        return new Status(true, true, LocalDateTime.of(2026, 11, 30, 1, 2), false, new BigDecimal("0.30"), false,
             new BigDecimal("1.00"), true, LocalDateTime.of(2026, 11, 30, 1, 3));
     }
 
@@ -116,7 +117,7 @@ class AssistantApiControllerTest {
     @Test
     @DisplayName("상태 — 금액은 소수 둘째 자리 글자, 시각은 [UTC] 선례대로 오프셋 없이(13-④-0)")
     void statusMoneyIsTextAndTimesFollowTheUtcPrecedent() throws Exception {
-        given(settingService.status(7L)).willReturn(new Status(true, true, LocalDateTime.of(2026, 11, 30, 1, 2),
+        given(settingService.status(7L)).willReturn(new Status(true, true, LocalDateTime.of(2026, 11, 30, 1, 2), false,
             new BigDecimal("0.3"), true, new BigDecimal("1"), true, LocalDateTime.of(2026, 11, 30, 1, 3, 4)));
 
         String body = mockMvc.perform(get("/api/v1/users/me/assistant"))
@@ -132,7 +133,7 @@ class AssistantApiControllerTest {
     @Test
     @DisplayName("상태 — 고른 상한이 없어도(null) 칸은 글자 규칙을 깨지 않는다")
     void statusWithoutConsent() throws Exception {
-        given(settingService.status(7L)).willReturn(new Status(false, false, null, new BigDecimal("0.30"), false,
+        given(settingService.status(7L)).willReturn(new Status(false, false, null, true, new BigDecimal("0.30"), false,
             new BigDecimal("1.00"), false, null));
 
         mockMvc.perform(get("/api/v1/users/me/assistant"))
@@ -197,14 +198,44 @@ class AssistantApiControllerTest {
     }
 
     @Test
-    @DisplayName("키 지우기 · 대화 지우기")
+    @DisplayName("키 지우기 · 대화 지우기(하나 · 전부) · 옛 지우기 문은 없다")
     void deletes() throws Exception {
         given(settingService.deleteKey(7L)).willReturn(sampleStatus());
 
         mockMvc.perform(delete("/api/v1/users/me/assistant/key")).andExpect(status().isOk());
-        mockMvc.perform(delete("/api/v1/assistant/chat/" + "c".repeat(32))).andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/assistant/conversations/" + "z".repeat(24))).andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/assistant/conversations")).andExpect(status().isOk());
 
-        verify(relayService).forget(any(), eq("c".repeat(32)));
+        verify(relayService).deleteConversation(any(), eq("z".repeat(24)));
+        verify(relayService).deleteAllConversations(any());
+        mockMvc.perform(delete("/api/v1/assistant/chat/" + "c".repeat(32)))
+            .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(200));
+    }
+
+    @Test
+    @DisplayName("대화 목록 · 하나 — 표시 · 제목 · 턴 수 · 닫힘 · 턴들(챗봇 id 없음)")
+    void conversations() throws Exception {
+        given(relayService.historyReader(any())).willReturn(7L);
+        given(historyService.list(eq(7L), any())).willReturn(new org.springframework.data.domain.PageImpl<>(
+            List.of(new io.groo.damda.assistant.service.dto.AssistantHistoryDto.Summary("z".repeat(24), "제목", 2,
+                LocalDateTime.of(2026, 11, 30, 1, 2), false)),
+            org.springframework.data.domain.PageRequest.of(0, 20), 1));
+        given(historyService.read(7L, "z".repeat(24))).willReturn(new io.groo.damda.assistant.service.dto.AssistantHistoryDto.Detail(
+            "z".repeat(24), "제목", true, false, LocalDateTime.of(2026, 11, 30, 1, 2),
+            List.of(new io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnView(1, "질문", "답", "answered", "ko",
+                LocalDateTime.of(2026, 11, 30, 1, 2)))));
+
+        mockMvc.perform(get("/api/v1/assistant/conversations?page=0&size=20"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.content[0].id").value("z".repeat(24)))
+            .andExpect(jsonPath("$.data.content[0].turnCount").value(2))
+            .andExpect(jsonPath("$.data.content[0].closed").value(false));
+        mockMvc.perform(get("/api/v1/assistant/conversations/" + "z".repeat(24)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.closed").value(true))
+            .andExpect(jsonPath("$.data.canContinue").value(false))
+            .andExpect(jsonPath("$.data.turns[0].question").value("질문"))
+            .andExpect(jsonPath("$.data.turns[0].language").value("ko"));
     }
 
     @Test

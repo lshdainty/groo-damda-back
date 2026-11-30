@@ -29,6 +29,10 @@ import java.util.function.Consumer;
  * <p><b>시간 한도.</b> 기한이 지나면 멈춘다(줄을 하나 받을 때마다 본다 — 위와 같은 까닭으로 최대 keep-alive 간격만큼
  * 늦을 수 있다). {@code done} · {@code error} 를 넘기면 끝이다.
  *
+ * <p><b>바이트를 고치는 곳은 하나다</b>(13-④-h): {@code answer} 이벤트의 {@code conversation} 값. 챗봇의 대화 id 를
+ * 손님에게 내보내지 않고 백엔드의 대화 표시로 바꾼다({@link AnswerTap}). 그 밖의 칸 · 바이트 · 이벤트는 그대로다.
+ * 답 이벤트를 손님에게 쓴 <b>뒤에</b> 저장(tap.kept)을 부른다 — 쓰기가 실패했어도(손님이 끊었어도) 부른다(H11).
+ *
  * <p>이벤트 안의 글(답 · 진행 코드)은 로그에 남기지 않는다. {@code error} 이벤트는 코드만 읽어 {@code key_invalid}
  * 이면 알린다(키를 "확인 안 됨"으로 돌리게).
  */
@@ -37,6 +41,51 @@ public class SseRelay {
 
     /** 끝난 까닭. */
     public enum End { FINISHED, UPSTREAM_ENDED, CLIENT_GONE, DEADLINE, OVERSIZE, UPSTREAM_FAILED }
+
+    /**
+     * answer 이벤트를 쥐는 손(13-④-h). rewrite 는 손님에게 쓸 바이트를 돌려준다(null 이면 그 이벤트를 넘기지 않는다).
+     * kept 는 그 이벤트를 손님에게 쓰려고 한 뒤에 불린다(쓰기 성공 여부와 무관 — 저장 실패가 답을 막지 않게 쓴 뒤에).
+     */
+    public interface AnswerTap {
+        byte[] rewrite(byte[] event, String data);
+
+        void kept();
+    }
+
+    /** 아무것도 하지 않는 손 — 바이트 그대로(맞물림 검사 · 옛 길). */
+    public static final AnswerTap AS_IS = new AnswerTap() {
+        @Override
+        public byte[] rewrite(byte[] event, String data) {
+            return event;
+        }
+
+        @Override
+        public void kept() {
+        }
+    };
+
+    /** answer 이벤트의 conversation 칸(JSON 의 키 — 답 글 안의 따옴표는 \" 로 적혀 걸리지 않는다). */
+    static final java.util.regex.Pattern CONVERSATION_FIELD =
+        java.util.regex.Pattern.compile("(\"conversation\"\\s*:\\s*\")([A-Za-z0-9_-]+)(\")");
+
+    /**
+     * 이벤트 바이트에서 conversation 값 하나만 from → to 로 바꾼다. 정확히 한 자리가 from 일 때만 바꾸고, 아니면 null
+     * (부르는 쪽이 그 이벤트를 넘기지 않는다 — 챗봇 id 가 남은 바이트를 손님에게 보내지 않는다). 바꾸는 글자는 ASCII 뿐이라
+     * 그 밖의 바이트는 그대로다.
+     */
+    public static byte[] rewriteConversation(byte[] event, String from, String to) {
+        String text = new String(event, StandardCharsets.UTF_8);
+        java.util.regex.Matcher m = CONVERSATION_FIELD.matcher(text);
+        if (!m.find() || !m.group(2).equals(from)) {
+            return null;
+        }
+        int start = m.start(2);
+        int end = m.end(2);
+        if (m.find() || text.indexOf(from, end) >= 0 || text.lastIndexOf(from, start - 1) >= 0) {
+            return null;
+        }
+        return (text.substring(0, start) + to + text.substring(end)).getBytes(StandardCharsets.UTF_8);
+    }
 
     /** 한 줄의 상한 — answer 이벤트(답 글 + 대화 id)를 넉넉히 덮는다. */
     static final int MAX_LINE_BYTES = 128 * 1024;
@@ -57,6 +106,12 @@ public class SseRelay {
      * @param errorCode error 이벤트의 코드(닫힌 묶음일 때만)를 받는다
      */
     public End pump(InputStream upstream, OutputStream downstream, Instant deadline, Consumer<String> errorCode) {
+        return pump(upstream, downstream, deadline, errorCode, AS_IS);
+    }
+
+    /** answer 이벤트를 tap 으로 고치고 저장하게 하는 흘리기(13-④-h). */
+    public End pump(InputStream upstream, OutputStream downstream, Instant deadline, Consumer<String> errorCode,
+                    AnswerTap tap) {
         ByteArrayOutputStream event = new ByteArrayOutputStream();
         ByteArrayOutputStream line = new ByteArrayOutputStream();
         try {
@@ -87,13 +142,21 @@ public class SseRelay {
                 // 묶음 하나가 끝났다
                 Verdict verdict = judge(event.toByteArray());
                 event.reset();
-                if (verdict.forward()) {
+                boolean answer = verdict.forward() && "answer".equals(verdict.name());
+                byte[] out = answer ? tap.rewrite(verdict.bytes(), verdict.data()) : verdict.bytes();
+                if (verdict.forward() && out != null) {
                     try {
-                        downstream.write(verdict.bytes());
+                        downstream.write(out);
                         downstream.flush();
                     } catch (IOException e) {
+                        if (answer) {
+                            tap.kept(); // 손님이 끊었어도 받은 답은 남긴다(H11)
+                        }
                         return End.CLIENT_GONE;
                     }
+                }
+                if (answer) {
+                    tap.kept();
                 }
                 if (verdict.name() != null && verdict.name().equals("error")) {
                     String code = errorCodeOf(verdict.data());

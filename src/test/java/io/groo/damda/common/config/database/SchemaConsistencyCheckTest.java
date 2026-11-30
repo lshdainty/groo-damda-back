@@ -93,6 +93,33 @@ class SchemaConsistencyCheckTest {
                 .doesNotHaveBean(SchemaConsistencyCheck.class)));
     }
 
+    @Test
+    @DisplayName("챗봇 대화 이력(13-④-h) — 표 둘 · 동의 판 칸이 없으면 기동이 죽는다(마이그레이션이 머지보다 먼저)")
+    void assistantHistoryNeedsItsTables() {
+        execute("alter table user_assistant_turn rename to user_assistant_turn_gone");
+        try {
+            assertThatThrownBy(() -> newCheck().verifySchemaMatchesMapping())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("user_assistant_turn");
+        } finally {
+            execute("alter table user_assistant_turn_gone rename to user_assistant_turn");
+        }
+        execute("alter table user_assistant_conversation drop column is_closed");
+        try {
+            assertThatThrownBy(() -> newCheck().verifySchemaMatchesMapping())
+                .hasMessageContaining("user_assistant_conversation.is_closed");
+        } finally {
+            execute("alter table user_assistant_conversation add column is_closed varchar(1) default 'N' not null");
+        }
+        execute("alter table user_assistant_setting drop column consent_version");
+        try {
+            assertThatThrownBy(() -> newCheck().verifySchemaMatchesMapping())
+                .hasMessageContaining("user_assistant_setting.consent_version");
+        } finally {
+            execute("alter table user_assistant_setting add column consent_version integer default 1 not null");
+        }
+    }
+
     /** 이미 떠 있는 컨텍스트의 EMF·DataSource 만 빌려 검사 빈 하나짜리 컨텍스트를 띄운다. */
     private ApplicationContextRunner contextRunner() {
         return new ApplicationContextRunner()
