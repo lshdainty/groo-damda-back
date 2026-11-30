@@ -32,6 +32,10 @@ import java.util.stream.Stream;
  *       6자리 숫자다. core 는 {@code code} 를 43자 이상일 때만 가린다(대부분이 봉투 상태코드
  *       {@code COMMON_200} 이라서) — 그래서 평문으로 남았다(보안 점검 DAM-8). 이 경로에서만
  *       {@code code} 를 무조건 가리는 마스커로 바꿔 쓴다. 다른 경로의 봉투 코드·종목 코드는 그대로 남는다.</li>
+ *   <li><b>담다 챗봇</b>({@value #ASSISTANT_RELAY_PREFIX} · {@value #ASSISTANT_SETTINGS_PREFIX}, 13-②) — 중계 문의 본문은
+ *       질문 · 답 · 대화 id 이고, 키 문의 본문은 사용자의 Anthropic 키다. 마스커는 이름 붙은 키만 가리므로 경로째
+ *       뺀다. 원문 경로의 앞부분 일치에 더해 <b>디코딩 · 정규화한 경로</b>로도 본다 — {@code /api/v1/%61ssistant/chat}
+ *       처럼 한 글자만 인코딩한 요청도 같은 컨트롤러에 닿기 때문이다. 흘려보내기는 스트리밍 경로 목록에도 올린다.</li>
  * </ul>
  */
 @Component
@@ -59,12 +63,22 @@ public class RequestResponseLoggingFilter extends AbstractRequestResponseLogging
      */
     private static final ThreadLocal<Boolean> SHORT_CODE_REQUEST = new ThreadLocal<>();
 
+    /** 챗봇 중계 문(묻기 · 흘려보내기 · 지우기)의 접두사. */
+    static final String ASSISTANT_RELAY_PREFIX = "/api/v1/assistant";
+    /** 챗봇 설정 · 키 문의 접두사(키 본문). */
+    static final String ASSISTANT_SETTINGS_PREFIX = "/api/v1/users/me/assistant";
+
+    /** 정규화한 경로로도 보는 접두사 — 본문이 개인 글 · 비밀인 자리. */
+    private static final List<String> SECRET_BODY_PREFIXES = List.of(ASSISTANT_RELAY_PREFIX, ASSISTANT_SETTINGS_PREFIX);
+
     private static final List<String> EXCLUDED_PATH_PREFIXES = Stream.concat(
             DEFAULT_EXCLUDED_PATH_PREFIXES.stream(),
-            Stream.of("/api/v1/notifications/stream", "/api/v1/import/sms")
+            Stream.of("/api/v1/notifications/stream", "/api/v1/import/sms",
+                    ASSISTANT_RELAY_PREFIX, ASSISTANT_SETTINGS_PREFIX)
     ).toList();
 
-    private static final List<String> EXCLUDED_STREAMING_PATHS = List.of("/api/v1/export");
+    private static final List<String> EXCLUDED_STREAMING_PATHS =
+            List.of("/api/v1/export", ASSISTANT_RELAY_PREFIX + "/chat/stream");
 
     public RequestResponseLoggingFilter() {
         super(MASKER);
@@ -78,6 +92,16 @@ public class RequestResponseLoggingFilter extends AbstractRequestResponseLogging
     @Override
     protected Collection<String> excludedExactPaths() {
         return EXCLUDED_STREAMING_PATHS;
+    }
+
+    /** 원문 경로로 보는 core 판정 + 정규화한 경로로 본 비밀 본문 접두사. */
+    @Override
+    public boolean shouldNotFilter(jakarta.servlet.http.HttpServletRequest request) {
+        if (super.shouldNotFilter(request)) {
+            return true;
+        }
+        String normalized = RequestPaths.normalized(request);
+        return SECRET_BODY_PREFIXES.stream().anyMatch(normalized::startsWith);
     }
 
     @Override

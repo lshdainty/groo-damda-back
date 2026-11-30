@@ -29,6 +29,6 @@ public class CalendarAggregateApiController {
         CalendarAggregateDto.AggregateData data = calendarAggregateService.getAggregateData(
             loginUser.getRowId(), startDate, endDate
         );
-        return ApiResponse.success(CalendarAggregateApiDto.AggregateResponse.from(data));
+        return ApiResponse.success(CalendarAggregateApiDto.AggregateResponse.from(data, loginUser.getRowId()));
     }
 }

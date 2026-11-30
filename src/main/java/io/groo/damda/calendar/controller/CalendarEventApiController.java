@@ -48,7 +48,7 @@ public class CalendarEventApiController {
             request.reminderMinutes(),
             request.calendarRowId()
         ));
-        return ApiResponse.success(CalendarEventApiDto.Response.from(info));
+        return ApiResponse.success(CalendarEventApiDto.Response.from(info, loginUser.getRowId()));
     }
 
     @GetMapping("/calendar/events")
@@ -59,7 +59,7 @@ public class CalendarEventApiController {
         List<CalendarEventServiceDto.EventInfo> infos = calendarEventService.getEvents(
             loginUser.getRowId(), startDate, endDate
         );
-        return ApiResponse.success(CalendarEventApiDto.ListResponse.from(infos));
+        return ApiResponse.success(CalendarEventApiDto.ListResponse.from(infos, loginUser.getRowId()));
     }
 
     @PutMapping("/calendar/event/{id}")
@@ -82,7 +82,7 @@ public class CalendarEventApiController {
             Patch.from(request.calendarRowId()),
             request.occurrenceStartDate()
         ));
-        return ApiResponse.success(CalendarEventApiDto.Response.from(info));
+        return ApiResponse.success(CalendarEventApiDto.Response.from(info, loginUser.getRowId()));
     }
 
     @DeleteMapping("/calendar/event/{id}")

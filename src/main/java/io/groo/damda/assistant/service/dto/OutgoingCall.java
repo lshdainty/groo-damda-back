@@ -1,0 +1,29 @@
+package io.groo.damda.assistant.service.dto;
+
+import java.math.BigDecimal;
+
+/**
+ * 챗봇으로 나가는 요청 하나의 재료. 손님이 보낸 머리말은 여기에 오지 않는다 — 머리말은 이 값들로 <b>새로 짓는다</b>.
+ *
+ * <p>{@code toString} 은 값을 하나도 내지 않는다(사람 표 · 대리 표 · 키 · 본문). 레코드의 자동 toString 을 덮어쓴다.
+ *
+ * @param callerId  사람 표(불투명, 변하지 않음)
+ * @param timezone  사용자 시계의 시간대(IANA)
+ * @param dataToken 대리 표(120초)
+ * @param modelKey  사용자 키(풀어 둔 것)
+ * @param dailyCost 하루 상한(달러)
+ * @param body      다시 지은 본문(question · conversation 만)
+ */
+public record OutgoingCall(
+    String callerId,
+    String timezone,
+    String dataToken,
+    ModelKey modelKey,
+    BigDecimal dailyCost,
+    byte[] body
+) {
+    @Override
+    public String toString() {
+        return "OutgoingCall[hidden]";
+    }
+}

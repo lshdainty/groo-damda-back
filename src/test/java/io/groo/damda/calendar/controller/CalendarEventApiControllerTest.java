@@ -99,6 +99,28 @@ class CalendarEventApiControllerTest {
     }
 
     @Test
+    @DisplayName("GET /calendar/events — isMine: 부른 사람이 쓴 일정만 true(공유 캘린더의 남의 일정은 false · 기존 칸은 그대로)")
+    void getEventsCarriesIsMine() throws Exception {
+        var mine = sampleInfo();
+        var others = new CalendarEventServiceDto.EventInfo(
+                11L, 2L, "남의 일정", null,
+                CalendarEventType.WORK, "#ffffff",
+                LocalDateTime.of(2026, 7, 4, 10, 0), LocalDateTime.of(2026, 7, 4, 11, 0),
+                YNType.N, null, null, null, null, null, null, YNType.N,
+                List.of(), 41L, "공유캘린더", "#00ff00", null, null);
+        given(calendarEventService.getEvents(eq(1L), any(), any())).willReturn(List.of(mine, others));
+
+        mockMvc.perform(get("/api/v1/calendar/events")
+                        .param("startDate", "2026-07-01T00:00:00")
+                        .param("endDate", "2026-07-31T23:59:59"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.events[0].isMine").value(true))
+                .andExpect(jsonPath("$.data.events[0].userRowId").value(1))
+                .andExpect(jsonPath("$.data.events[1].isMine").value(false))
+                .andExpect(jsonPath("$.data.events[1].userRowId").value(2));
+    }
+
+    @Test
     @DisplayName("GET /calendar/events — 로그인 사용자·기간 쿼리로 getEvents 위임")
     void getEvents() throws Exception {
         given(calendarEventService.getEvents(eq(1L), any(), any()))

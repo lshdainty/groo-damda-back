@@ -33,6 +33,12 @@ public class JwtTokenProvider {
     public static final long EMBED_TOKEN_EXPIRATION_MS = 60_000L;
 
     /**
+     * 대리 표(typ=agent) 만료(ms). 120초 — 챗봇의 요청 한도(60초)보다 넉넉히(13-contract §5).
+     * 질문 하나마다 새로 만들고, 다시 발급(갱신)하지 않는다.
+     */
+    public static final long AGENT_TOKEN_EXPIRATION_MS = 120_000L;
+
+    /**
      * 담다 자체 토큰의 발급자(iss). 이음은 {@code porest-hr} 를 쓴다 — 짝을 맞춘 내부 식별자다(화면에 안 보인다).
      *
      * <p>서명 키(HMAC)는 서비스마다 다르지만, 키 하나만으로 "담다가 발급했다" 를 믿으면 키가 겹치는 순간
@@ -41,7 +47,7 @@ public class JwtTokenProvider {
     public static final String DESK_ISSUER = "porest-desk";
 
     /** 이 서버가 발급하는 토큰 종류. 이 밖의 typ(또는 typ 없음)는 받지 않는다. */
-    private static final Set<String> DESK_TOKEN_TYPES = Set.of("access", "embed");
+    private static final Set<String> DESK_TOKEN_TYPES = Set.of("access", "embed", "agent");
 
     /**
      * 이 세션을 만든 SSO 로그인 번호를 싣는 클레임 — SSO access token 의 {@code sid} 를 그대로 옮긴 값이다.
@@ -116,6 +122,40 @@ public class JwtTokenProvider {
             .compact();
     }
 
+    /**
+     * 대리 표 — 챗봇이 이 사용자의 자료를 백엔드의 GET 일곱에서 읽을 때 쓰는 단명(120초) 토큰(담다 챗봇 13-②).
+     *
+     * <p>부모(로그인 세션의 access 토큰)의 jti 와 {@code sso_sid} 를 그대로 싣는다. 그래서 필터의 폐기 대조 둘을
+     * 그대로 타고, 부모가 로그아웃 · 기기 끊기 · 그루 계정 로그아웃으로 끊기면 같이 막힌다. 열리는 자리는 필터의
+     * {@code AGENT_ALLOWED_PATHS}(GET) 뿐이고, 쿠키로 오면 인증하지 않으며, 갱신 · 무음 재인증 대상이 아니다.
+     *
+     * <p>이름 · 이메일은 싣지 않는다 — 챗봇은 이 표를 열어 보지 않지만, 안쪽 망을 지나는 값에 쓸모없는 개인정보를
+     * 얹지 않는다. 부모가 세션이 있는 access 토큰이 아니면 만들지 않는다(대리 표로 대리 표를 만들 수 없다).
+     */
+    public String createAgentToken(JwtClaimsPrincipal parent) {
+        if (parent == null || !"access".equals(parent.tokenType()) || !parent.hasSession()
+                || parent.userRowId() == null) {
+            throw new IllegalArgumentException("대리 표는 세션이 있는 access 토큰에서만 만든다");
+        }
+        Date now = new Date();
+        Date expiry = new Date(now.getTime() + AGENT_TOKEN_EXPIRATION_MS);
+
+        JwtBuilder builder = Jwts.builder()
+            .issuer(DESK_ISSUER)
+            .subject(parent.userId())
+            .id(parent.sessionId())
+            .claim("userRowId", parent.userRowId())
+            .claim("typ", "agent");
+        if (parent.hasSsoSid()) {
+            builder.claim(SSO_SID_CLAIM, parent.ssoSid());
+        }
+        return builder
+            .issuedAt(now)
+            .expiration(expiry)
+            .signWith(getSigningKey())
+            .compact();
+    }
+
     public JwtClaimsPrincipal validateAndGetClaims(String token) {
         Claims claims = Jwts.parser()
             .verifyWith(getSigningKey())
@@ -131,7 +171,7 @@ public class JwtTokenProvider {
      * 서명이 맞은 토큰이 정말 이 서버가 발급한 것인지 본다(보안 점검 N-2). 아니면 {@link JwtException}.
      *
      * <ul>
-     *   <li><b>typ</b> 는 {@code access}·{@code embed} 만 받는다. 없으면 거절 — typ 는 2026-06-23 부터 모든 토큰에
+     *   <li><b>typ</b> 는 {@code access}·{@code embed}·{@code agent} 만 받는다. 없으면 거절 — typ 는 2026-06-23 부터 모든 토큰에
      *       실렸고, 그 전 토큰은 세션 절대 수명(30일)이 지나 이미 쓸 수 없다. 이음 토큰은 typ 대신
      *       {@code type=hr_access} 를 싣으므로 여기서 걸린다.</li>
      *   <li><b>iss</b> 는 {@link #DESK_ISSUER} 여야 한다. 다른 값이면 언제나 거절.
@@ -191,7 +231,7 @@ public class JwtTokenProvider {
         }
     }
 
-    /** {@link #requireDeskToken} 을 통과한 claims 만 받는다 — typ 는 access·embed 중 하나다. */
+    /** {@link #requireDeskToken} 을 통과한 claims 만 받는다 — typ 는 access·embed·agent 중 하나다. */
     private JwtClaimsPrincipal toPrincipal(Claims claims) {
         return new JwtClaimsPrincipal(
             claims.getSubject(),

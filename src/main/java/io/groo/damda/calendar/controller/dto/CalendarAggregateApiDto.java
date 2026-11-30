@@ -13,9 +13,9 @@ public class CalendarAggregateApiDto {
         List<TodoApiDto.Response> todos,
         List<ExpenseApiDto.Response> expenses
     ) {
-        public static AggregateResponse from(CalendarAggregateDto.AggregateData data) {
+        public static AggregateResponse from(CalendarAggregateDto.AggregateData data, Long viewerRowId) {
             List<CalendarEventApiDto.Response> eventResponses = data.events().stream()
-                .map(CalendarEventApiDto.Response::from)
+                .map(info -> CalendarEventApiDto.Response.from(info, viewerRowId))
                 .toList();
             List<TodoApiDto.Response> todoResponses = data.todos().stream()
                 .map(TodoApiDto.Response::from)

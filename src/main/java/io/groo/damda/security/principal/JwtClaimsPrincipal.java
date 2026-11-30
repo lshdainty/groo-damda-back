@@ -6,7 +6,8 @@ public record JwtClaimsPrincipal(
     String userEmail,
     Long userRowId,
     /**
-     * 토큰 유형. "access"(기본 로그인) · "embed"(60초 임베드 차트 등) · "api"(프로그램용 API 토큰).
+     * 토큰 유형. "access"(기본 로그인) · "embed"(60초 임베드 차트 등) · "agent"(120초 챗봇 대리 표) ·
+     * "api"(프로그램용 API 토큰).
      * 갱신 필터는 embed 갱신 skip. "api" 는 JWT 가 아니다 — {@code ApiTokenAuthenticationFilter} 가
      * 토큰 주인으로 이 값을 직접 만든다.
      */
@@ -25,6 +26,12 @@ public record JwtClaimsPrincipal(
     String ssoSid
 ) {
     public boolean isEmbed() { return "embed".equals(tokenType); }
+
+    /** 챗봇의 대리 표(담다 챗봇 13-②). GET 일곱에서만 · Authorization 머리말로만 인증된다. */
+    public boolean isAgent() { return "agent".equals(tokenType); }
+
+    /** 로그인 세션의 토큰인가 — 임베드 · 대리 표 · API 토큰이 아니다. 새 표를 만들거나 설정을 바꾸는 문은 이것만 받는다. */
+    public boolean isAccess() { return "access".equals(tokenType); }
 
     public boolean hasSession() { return sessionId != null && !sessionId.isBlank(); }
 
