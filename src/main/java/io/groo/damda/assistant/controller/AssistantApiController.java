@@ -73,6 +73,7 @@ public class AssistantApiController {
     private final AssistantRelayService relayService;
     private final AssistantSettingService settingService;
     private final AssistantHistoryService historyService;
+    private final StreamRejectionWriter rejectionWriter;
 
     @PostMapping("/assistant/chat")
     public ApiResponse<ChatResponse> chat(HttpServletRequest request) throws IOException {
@@ -86,8 +87,15 @@ public class AssistantApiController {
      */
     @PostMapping("/assistant/chat/stream")
     public void stream(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        try (AssistantRelayService.OpenedRelay opened =
-                 relayService.openStream(caller(), request.getContentType(), request.getInputStream())) {
+        AssistantRelayService.OpenedRelay opened;
+        try {
+            opened = relayService.openStream(caller(), request.getContentType(), request.getInputStream());
+        } catch (RuntimeException rejected) {
+            // 시작 전 거절 — Accept 가 무엇이든(text/event-stream 단독 포함) 묻기와 같은 상태 · JSON 봉투로(까닭은 그 클래스 주석)
+            rejectionWriter.write(request, response, rejected);
+            return;
+        }
+        try (opened) {
             response.setStatus(HttpServletResponse.SC_OK);
             response.setContentType("text/event-stream;charset=UTF-8");
             response.setHeader("Cache-Control", "no-cache");
