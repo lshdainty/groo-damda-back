@@ -1,9 +1,12 @@
 package io.groo.damda.assistant.service;
 
 import io.groo.damda.assistant.client.AgentContract;
+import io.groo.damda.assistant.service.dto.ChatSource;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -12,6 +15,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
@@ -29,8 +33,8 @@ import java.util.function.Consumer;
  * <p><b>시간 한도.</b> 기한이 지나면 멈춘다(줄을 하나 받을 때마다 본다 — 위와 같은 까닭으로 최대 keep-alive 간격만큼
  * 늦을 수 있다). {@code done} · {@code error} 를 넘기면 끝이다.
  *
- * <p><b>바이트를 고치는 곳은 하나다</b>(13-④-h): {@code answer} 이벤트의 {@code conversation} 값. 챗봇의 대화 id 를
- * 손님에게 내보내지 않고 백엔드의 대화 표시로 바꾼다({@link AnswerTap}). 그 밖의 칸 · 바이트 · 이벤트는 그대로다.
+ * <p><b>다시 짓는 이벤트는 하나다</b>: {@code answer}. 허용 목록의 네 칸으로 새로 짓는다({@link #answerEvent}) — 챗봇의
+ * 대화 id 대신 백엔드의 대화 표시(13-④-h), 다시 본 근거 목록(13-④-b). 그 밖의 이벤트 · 바이트는 그대로다({@link AnswerTap}).
  * 답 이벤트를 손님에게 쓴 <b>뒤에</b> 저장(tap.kept)을 부른다 — 쓰기가 실패했어도(손님이 끊었어도) 부른다(H11).
  *
  * <p>이벤트 안의 글(답 · 진행 코드)은 로그에 남기지 않는다. {@code error} 이벤트는 코드만 읽어 {@code key_invalid}
@@ -64,27 +68,22 @@ public class SseRelay {
         }
     };
 
-    /** answer 이벤트의 conversation 칸(JSON 의 키 — 답 글 안의 따옴표는 \" 로 적혀 걸리지 않는다). */
-    static final java.util.regex.Pattern CONVERSATION_FIELD =
-        java.util.regex.Pattern.compile("(\"conversation\"\\s*:\\s*\")([A-Za-z0-9_-]+)(\")");
-
     /**
-     * 이벤트 바이트에서 conversation 값 하나만 from → to 로 바꾼다. 정확히 한 자리가 from 일 때만 바꾸고, 아니면 null
-     * (부르는 쪽이 그 이벤트를 넘기지 않는다 — 챗봇 id 가 남은 바이트를 손님에게 보내지 않는다). 바꾸는 글자는 ASCII 뿐이라
-     * 그 밖의 바이트는 그대로다.
+     * 손님에게 보낼 answer 이벤트를 새로 짓는다(13-④-b) — 칸은 넷뿐: answer · outcome · conversation(백엔드의 대화 표시) ·
+     * sources(다시 본 근거 목록, 언제나 배열). 챗봇의 바이트를 고쳐 쓰지 않고 허용 목록으로 다시 짓는다.
      */
-    public static byte[] rewriteConversation(byte[] event, String from, String to) {
-        String text = new String(event, StandardCharsets.UTF_8);
-        java.util.regex.Matcher m = CONVERSATION_FIELD.matcher(text);
-        if (!m.find() || !m.group(2).equals(from)) {
-            return null;
+    public static byte[] answerEvent(ObjectMapper mapper, String answer, String outcome, String conversation,
+                                     List<ChatSource> sources) {
+        ObjectNode data = mapper.createObjectNode();
+        data.put("answer", answer);
+        data.put("outcome", outcome);
+        data.put("conversation", conversation);
+        ArrayNode lines = data.putArray("sources");
+        for (ChatSource source : sources) {
+            lines.addObject().put("n", source.n()).put("title", source.title()).put("from", source.from());
         }
-        int start = m.start(2);
-        int end = m.end(2);
-        if (m.find() || text.indexOf(from, end) >= 0 || text.lastIndexOf(from, start - 1) >= 0) {
-            return null;
-        }
-        return (text.substring(0, start) + to + text.substring(end)).getBytes(StandardCharsets.UTF_8);
+        // JSON 한 줄(줄바꿈은 \n 으로 적힌다) — data 줄 하나로 나간다
+        return ("event: answer\ndata: " + mapper.writeValueAsString(data) + "\n\n").getBytes(StandardCharsets.UTF_8);
     }
 
     /** 한 줄의 상한 — answer 이벤트(답 글 + 대화 id)를 넉넉히 덮는다. */

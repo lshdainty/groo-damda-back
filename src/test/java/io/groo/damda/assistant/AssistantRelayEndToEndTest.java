@@ -223,11 +223,13 @@ class AssistantRelayEndToEndTest {
             "X-Damda-Timezone", "Pacific/Kiritimati",
             "X-Damda-Language", "en");
 
-        // 손님이 받은 것 — 셋뿐
+        // 손님이 받은 것 — 넷뿐. 이 챗봇 응답에는 sources 가 없다(옛 챗봇) → 빈 배열로 나가고 답은 그대로
         assertThat(response.statusCode()).isEqualTo(200);
         JsonNode data = json.readTree(response.body()).get("data");
         assertThat(data.properties()).extracting(Map.Entry::getKey)
-            .containsExactlyInAnyOrder("answer", "outcome", "conversation");
+            .containsExactlyInAnyOrder("answer", "outcome", "conversation", "sources");
+        assertThat(data.get("sources").isArray()).isTrue();
+        assertThat(data.get("sources")).isEmpty();
         assertThat(data.get("answer").asString()).isEqualTo(ANSWER);
         assertThat(response.body()).doesNotContain("내부MARK", "cost");
 

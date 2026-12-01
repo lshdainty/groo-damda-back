@@ -30,6 +30,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.ZoneId;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -78,7 +79,7 @@ class AssistantRelayServiceTest {
         given(callerIds.of(USER)).willReturn("caller_" + "c".repeat(30));
         given(userClock.zoneOf(USER)).willReturn(ZoneId.of("Asia/Seoul"));
         given(tokens.createAgentToken(any())).willReturn("agent.token.value-1234567890");
-        given(client.ask(any(), any())).willReturn(new ChatAnswer("a", "answered", "c".repeat(32)));
+        given(client.ask(any(), any())).willReturn(new ChatAnswer("a", "answered", "c".repeat(32), List.of()));
         given(history.newPublicId()).willReturn(NEW_ID);
         given(history.record(any(), any(), any(), any())).willReturn("kept");
     }
@@ -198,7 +199,7 @@ class AssistantRelayServiceTest {
     void rebuildsBodyAndCall() {
         Thread thread = new Thread(3L, SAVED_ID, AGENT_ID);
         given(history.resolve(USER, SAVED_ID)).willReturn(thread);
-        given(client.ask(any(), any())).willReturn(new ChatAnswer("답", "answered", AGENT_ID));
+        given(client.ask(any(), any())).willReturn(new ChatAnswer("답", "answered", AGENT_ID, List.of()));
 
         ChatAnswer answer = sut.chat(access(), "application/json;charset=UTF-8",
             body("{ \"conversation\" : \"" + SAVED_ID + "\", \"question\" : \"이번 달 식비\" }"));
@@ -312,7 +313,7 @@ class AssistantRelayServiceTest {
     @Test
     @DisplayName("새 대화 — 답의 표시는 미리 만든 백엔드 표시, 챗봇 id 는 돌려주지 않는다")
     void newConversationGetsABackendId() {
-        given(client.ask(any(), any())).willReturn(new ChatAnswer("답", "answered", AGENT_ID));
+        given(client.ask(any(), any())).willReturn(new ChatAnswer("답", "answered", AGENT_ID, List.of()));
 
         ChatAnswer answer = sut.chat(access(), JSON, body("{\"question\":\"q\"}"));
 
@@ -328,8 +329,8 @@ class AssistantRelayServiceTest {
         + "event: done\ndata: {}\n\n";
 
     @Test
-    @DisplayName("흘려보내기 — answer 의 conversation 만 백엔드 표시로 바뀌고 나머지 바이트는 같다 · 넘긴 뒤 저장한다")
-    void streamRewritesOnlyTheConversation() {
+    @DisplayName("흘려보내기 — answer 는 네 칸으로 다시 짓고(백엔드 표시 · sources []) 나머지 이벤트 바이트는 같다 · 넘긴 뒤 저장한다")
+    void streamRebuildsOnlyTheAnswer() {
         given(client.openStream(any(), any())).willReturn(
             new UpstreamStream(new ByteArrayInputStream(STREAM.getBytes(StandardCharsets.UTF_8))));
 
@@ -337,7 +338,11 @@ class AssistantRelayServiceTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         assertThat(sut.pump(opened, out)).isEqualTo(SseRelay.End.FINISHED);
 
-        assertThat(out.toString(StandardCharsets.UTF_8)).isEqualTo(STREAM.replace(AGENT_ID, NEW_ID));
+        assertThat(out.toString(StandardCharsets.UTF_8)).isEqualTo("event: progress\ndata: {\"step\":\"check\"}\n\n"
+            + ": keep-alive\n\n"
+            + "event: answer\ndata: {\"answer\":\"답 \\\"conversation\\\": 그대로\",\"outcome\":\"answered\",\"conversation\":\""
+            + NEW_ID + "\",\"sources\":[]}\n\n"
+            + "event: done\ndata: {}\n\n");
         assertThat(out.toString(StandardCharsets.UTF_8)).doesNotContain(AGENT_ID);
         ArgumentCaptor<TurnRecord> turn = ArgumentCaptor.forClass(TurnRecord.class);
         verify(history).record(org.mockito.ArgumentMatchers.eq(USER), org.mockito.ArgumentMatchers.isNull(),
@@ -482,5 +487,35 @@ class AssistantRelayServiceTest {
             return e;
         }
         throw new AssertionError("닫힌 코드가 나와야 한다");
+    }
+
+    @Test
+    @DisplayName("근거 목록(13-④-b) — 흘려보내기의 answer 는 다시 본 sources 를 싣고 저장도 그것으로 · 한 번에 답하는 문도 같다")
+    void sourcesAreCheckedInBothDoors() {
+        String stream = "event: answer\ndata: {\"answer\":\"답 [1]\",\"outcome\":\"answered\",\"conversation\":\""
+            + AGENT_ID + "\",\"sources\":[{\"n\":1,\"title\":\"예산 정하기\",\"from\":\"담다 사용 안내\",\"score\":0.9},"
+            + "{\"n\":\"2\",\"title\":\"틀림\",\"from\":\"\"}],\"debug\":\"내부\"}\n\nevent: done\ndata: {}\n\n";
+        given(client.openStream(any(), any())).willReturn(
+            new UpstreamStream(new ByteArrayInputStream(stream.getBytes(StandardCharsets.UTF_8))));
+
+        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertThat(sut.pump(opened, out)).isEqualTo(SseRelay.End.FINISHED);
+
+        assertThat(out.toString(StandardCharsets.UTF_8)).isEqualTo("event: answer\ndata: {\"answer\":\"답 [1]\","
+            + "\"outcome\":\"answered\",\"conversation\":\"" + NEW_ID + "\",\"sources\":[{\"n\":1,\"title\":\"예산 정하기\","
+            + "\"from\":\"담다 사용 안내\"}]}\n\nevent: done\ndata: {}\n\n");
+        List<io.groo.damda.assistant.service.dto.ChatSource> checked =
+            List.of(new io.groo.damda.assistant.service.dto.ChatSource(1, "예산 정하기", "담다 사용 안내"));
+        ArgumentCaptor<TurnRecord> turn = ArgumentCaptor.forClass(TurnRecord.class);
+        verify(history).record(any(), any(), any(), turn.capture());
+        assertThat(turn.getValue().sources()).isEqualTo(checked);
+
+        given(client.ask(any(), any())).willReturn(new ChatAnswer("답 [1]", "answered", AGENT_ID, checked));
+        ChatAnswer answer = sut.chat(access(), JSON, body("{\"question\":\"q\"}"));
+        assertThat(answer.sources()).isEqualTo(checked);
+        assertThat(answer.conversation()).isNotEqualTo(AGENT_ID);
+        verify(history, org.mockito.Mockito.times(2)).record(any(), any(), any(), turn.capture());
+        assertThat(turn.getValue().sources()).isEqualTo(checked);
     }
 }

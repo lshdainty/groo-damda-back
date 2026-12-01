@@ -1,7 +1,12 @@
 package io.groo.damda.assistant.client;
 
+import io.groo.damda.assistant.service.dto.ChatSource;
 import io.groo.damda.common.exception.DeskErrorCode;
+import tools.jackson.databind.JsonNode;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -64,6 +69,59 @@ public final class AgentContract {
     /** 답의 outcome 닫힌 묶음(§1). */
     public static final Set<String> OUTCOMES =
         Set.of("answered", "blocked", "refused", "empty", "limit", "error", "cancelled");
+
+    // ── 근거 목록(§1 sources, 13-④-b) — 챗봇 config 의 SOURCES_MAX · SOURCE_NUMBER_MAX · SOURCE_TITLE_MAX_CHARS · SOURCE_FROM_MAX_CHARS ──
+    public static final int SOURCES_MAX = 10;
+    public static final int SOURCE_NUMBER_MAX = 99;
+    public static final int SOURCE_TITLE_MAX_CHARS = 80;
+    public static final int SOURCE_FROM_MAX_CHARS = 40;
+
+    /**
+     * 챗봇이 준 {@code sources} 를 다시 본다 — 챗봇의 값을 믿고 그대로 넘기지 않는다. <b>없어도 되는 칸</b>이다: 없거나
+     * (옛 챗봇) 배열이 아니면 빈 목록이고, 그 때문에 답 전체를 버리지 않는다(새 백엔드 + 옛 챗봇이 깨지지 않게).
+     *
+     * <p>앞에서부터 {@link #SOURCES_MAX} 개의 원소만 본다(넘는 것은 버린다). 줄마다: 객체 · {@code n} 은 1 ~ 99 의 정수
+     * (소수 · 글자 · 참거짓은 아님) · {@code title} 은 1 ~ 80자 글 · {@code from} 은 0 ~ 40자 글(글자 수는 코드 포인트) ·
+     * 두 글에 제어 문자가 없음 · 앞에서 나온 번호가 아님. 틀린 줄은 그 줄만 뺀다. {@code n · title · from} 밖의 칸은 버린다.
+     */
+    public static List<ChatSource> sourcesOf(JsonNode node) {
+        if (node == null || !node.isArray()) {
+            return List.of();
+        }
+        List<ChatSource> kept = new ArrayList<>();
+        Set<Integer> seen = new HashSet<>();
+        for (int i = 0; i < Math.min(node.size(), SOURCES_MAX); i++) {
+            JsonNode line = node.get(i);
+            if (line == null || !line.isObject()) {
+                continue;
+            }
+            JsonNode n = line.get("n");
+            JsonNode title = line.get("title");
+            JsonNode from = line.get("from");
+            if (n == null || !n.isIntegralNumber() || !n.canConvertToInt()) {
+                continue;
+            }
+            int number = n.intValue();
+            if (number < 1 || number > SOURCE_NUMBER_MAX || !seen.add(number)) {
+                continue;
+            }
+            if (!fits(title, 1, SOURCE_TITLE_MAX_CHARS) || !fits(from, 0, SOURCE_FROM_MAX_CHARS)) {
+                seen.remove(number);
+                continue;
+            }
+            kept.add(new ChatSource(number, title.asString(), from.asString()));
+        }
+        return List.copyOf(kept);
+    }
+
+    private static boolean fits(JsonNode text, int min, int max) {
+        if (text == null || !text.isString()) {
+            return false;
+        }
+        String value = text.asString();
+        int length = value.codePointCount(0, value.length());
+        return length >= min && length <= max && value.codePoints().noneMatch(Character::isISOControl);
+    }
 
     /** 흘려보내기의 이벤트 넷(§4). 이 밖의 이벤트는 손님에게 넘기지 않는다. */
     public static final Set<String> EVENTS = Set.of("progress", "answer", "done", "error");

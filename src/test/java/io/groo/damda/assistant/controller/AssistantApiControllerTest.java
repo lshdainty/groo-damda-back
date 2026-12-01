@@ -80,7 +80,7 @@ class AssistantApiControllerTest {
     @Test
     @DisplayName("묻기 — 봉투 안에 answer · outcome · conversation")
     void chat() throws Exception {
-        given(relayService.chat(any(), anyString(), any())).willReturn(new ChatAnswer("답", "answered", "c".repeat(32)));
+        given(relayService.chat(any(), anyString(), any())).willReturn(new ChatAnswer("답", "answered", "c".repeat(32), List.of()));
 
         mockMvc.perform(post("/api/v1/assistant/chat").contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"q\"}"))
             .andExpect(status().isOk())
@@ -222,8 +222,11 @@ class AssistantApiControllerTest {
             org.springframework.data.domain.PageRequest.of(0, 20), 1));
         given(historyService.read(7L, "z".repeat(24))).willReturn(new io.groo.damda.assistant.service.dto.AssistantHistoryDto.Detail(
             "z".repeat(24), "제목", true, false, LocalDateTime.of(2026, 11, 30, 1, 2),
-            List.of(new io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnView(1, "질문", "답", "answered", "ko",
-                LocalDateTime.of(2026, 11, 30, 1, 2)))));
+            List.of(new io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnView(1, "질문", "답 [1]", "answered", "ko",
+                    LocalDateTime.of(2026, 11, 30, 1, 2),
+                    List.of(new io.groo.damda.assistant.service.dto.ChatSource(1, "예산 정하기", "담다 사용 안내"))),
+                new io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnView(2, "옛 턴", "답", "answered", "ko",
+                    LocalDateTime.of(2026, 11, 30, 1, 3), List.of()))));
 
         mockMvc.perform(get("/api/v1/assistant/conversations?page=0&size=20"))
             .andExpect(status().isOk())
@@ -235,7 +238,15 @@ class AssistantApiControllerTest {
             .andExpect(jsonPath("$.data.closed").value(true))
             .andExpect(jsonPath("$.data.canContinue").value(false))
             .andExpect(jsonPath("$.data.turns[0].question").value("질문"))
-            .andExpect(jsonPath("$.data.turns[0].language").value("ko"));
+            .andExpect(jsonPath("$.data.turns[0].language").value("ko"))
+            .andExpect(jsonPath("$.data.turns[0].sources[0].n").value(1))
+            .andExpect(jsonPath("$.data.turns[0].sources[0].title").value("예산 정하기"))
+            .andExpect(jsonPath("$.data.turns[0].sources[0].from").value("담다 사용 안내"))
+            .andExpect(jsonPath("$.data.turns[1].sources").isArray())
+            .andExpect(jsonPath("$.data.turns[1].sources").isEmpty());
+        // 목록 문에는 싣지 않는다
+        mockMvc.perform(get("/api/v1/assistant/conversations?page=0&size=20"))
+            .andExpect(jsonPath("$.data.content[0].sources").doesNotExist());
     }
 
     @Test

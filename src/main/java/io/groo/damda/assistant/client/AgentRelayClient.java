@@ -29,7 +29,8 @@ import java.util.Locale;
  * 본문은 서비스가 다시 지은 것만. 그래서 손님이 보낸 {@code X-Damda-*} · {@code Authorization} · 쿠키가 챗봇으로 가는
  * 길이 없다.
  *
- * <p><b>받은 것은 허용 목록으로만 넘긴다.</b> 묻기의 200 은 answer · outcome · conversation 셋만 골라 모양을 본다.
+ * <p><b>받은 것은 허용 목록으로만 넘긴다.</b> 묻기의 200 은 answer · outcome · conversation 셋만 골라 모양을 보고,
+ * 없어도 되는 sources(근거 목록, 13-④-b)는 {@link AgentContract#sourcesOf} 로 다시 본 것만 싣는다.
  * 오류는 {@code {"error": 코드}} 의 코드만 읽어 {@link AgentContract#PASSED_THROUGH} 면 같은 코드 · 상태로,
  * 아니면 {@code ASSIST_009} 로 접는다. 챗봇의 글(문장 · 본문)은 예외 · 로그 · 손님 어디에도 옮기지 않는다.
  */
@@ -185,7 +186,9 @@ public class AgentRelayClient {
                 || !AgentContract.CONVERSATION_SHAPE.matcher(conversation.asString()).matches()) {
             throw folded("answer_shape", 200);
         }
-        return new ChatAnswer(answer.asString(), outcome.asString(), conversation.asString());
+        // 근거 목록(13-④-b)은 없어도 되는 칸 — 없거나 모양이 틀리면 빈 목록 · 틀린 줄만 뺀다(답은 그대로 넘긴다)
+        return new ChatAnswer(answer.asString(), outcome.asString(), conversation.asString(),
+            AgentContract.sourcesOf(node.get("sources")));
     }
 
     /** 챗봇의 거절 → 닫힌 코드. 코드 · 상태가 표와 맞으면 그대로, 아니면 접는다. */

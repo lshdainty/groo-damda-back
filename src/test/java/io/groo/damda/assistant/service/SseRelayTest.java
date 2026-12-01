@@ -148,20 +148,23 @@ class SseRelayTest {
         assertThat(out.size()).isZero();
     }
 
-    @org.junit.jupiter.api.Test
-    @org.junit.jupiter.api.DisplayName("대화 id 바꾸기 — 키 자리 하나만 · 답 글 안의 같은 글자나 두 자리면 null(넘기지 않는다)")
-    void rewriteConversation() {
-        String from = "a".repeat(32);
-        String event = "event: answer\ndata: {\"answer\":\"한글 \\\"conversation\\\":\\\"x\\\"\",\"conversation\" : \"" + from + "\"}\n\n";
-        byte[] out = SseRelay.rewriteConversation(event.getBytes(StandardCharsets.UTF_8), from, "b".repeat(24));
-        org.assertj.core.api.Assertions.assertThat(new String(out, StandardCharsets.UTF_8))
-            .isEqualTo(event.replace(from, "b".repeat(24)));
+    @Test
+    @DisplayName("answer 이벤트를 새로 짓는다 — 칸은 넷 · 대화 표시는 백엔드의 것 · sources 는 언제나 배열 · data 한 줄")
+    void answerEvent() {
+        tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
+        byte[] built = SseRelay.answerEvent(mapper, "첫 줄\n둘째 줄 [1]", "answered", "b".repeat(24),
+            java.util.List.of(new io.groo.damda.assistant.service.dto.ChatSource(1, "예산 정하기", "담다 사용 안내")));
+        String text = new String(built, StandardCharsets.UTF_8);
+        assertThat(text).startsWith("event: answer\ndata: {").endsWith("}\n\n");
+        assertThat(text.split("\n")).hasSize(2);
+        tools.jackson.databind.JsonNode data = mapper.readTree(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1));
+        assertThat(data.propertyNames()).containsExactly("answer", "outcome", "conversation", "sources");
+        assertThat(data.get("answer").asString()).isEqualTo("첫 줄\n둘째 줄 [1]");
+        assertThat(data.get("conversation").asString()).isEqualTo("b".repeat(24));
+        assertThat(data.get("sources").get(0).get("title").asString()).isEqualTo("예산 정하기");
 
-        String echoed = "event: answer\ndata: {\"answer\":\"" + from + "\",\"conversation\":\"" + from + "\"}\n\n";
-        org.assertj.core.api.Assertions.assertThat(
-            SseRelay.rewriteConversation(echoed.getBytes(StandardCharsets.UTF_8), from, "b".repeat(24))).isNull();
-        String other = "event: answer\ndata: {\"answer\":\"a\",\"conversation\":\"" + "c".repeat(32) + "\"}\n\n";
-        org.assertj.core.api.Assertions.assertThat(
-            SseRelay.rewriteConversation(other.getBytes(StandardCharsets.UTF_8), from, "b".repeat(24))).isNull();
+        String empty = new String(SseRelay.answerEvent(mapper, "a", "blocked", "b".repeat(24), java.util.List.of()),
+            StandardCharsets.UTF_8);
+        assertThat(empty).contains("\"sources\":[]");
     }
 }

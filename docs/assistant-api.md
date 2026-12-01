@@ -24,7 +24,7 @@
 | `PUT /api/v1/users/me/assistant/settings` | `{enabled?, consent?, dailyCostLimit?, resetDailyCostLimit?}` | 상태 | 켜기 · 상한 · 동의는 `ASSIST_001` → `ASSIST_002`. 끄기만은 언제나 |
 | `PUT /api/v1/users/me/assistant/key` | `{"apiKey": "sk-ant-…"}` 한 칸 | 상태 | `ASSIST_001` → `ASSIST_002` → `ASSIST_005` → `ASSIST_006`/`ASSIST_007` |
 | `DELETE /api/v1/users/me/assistant/key` | — | 상태 | 언제나 |
-| `POST /api/v1/assistant/chat` | `{"question": 글, "conversation"?: 대화 표시}` 두 칸만 | `{answer, outcome, conversation}` | 아래 3 |
+| `POST /api/v1/assistant/chat` | `{"question": 글, "conversation"?: 대화 표시}` 두 칸만 | `{answer, outcome, conversation, sources}` | 아래 3 |
 | `POST /api/v1/assistant/chat/stream` | 같다 | `text/event-stream`(아래 4) · 시작 전 거절은 JSON 봉투 | 아래 3 |
 | `GET /api/v1/assistant/conversations?page=0&size=20` | — | 쪽(아래 5) | 로그인 → `ASSIST_001`. 스위치 · 게이트 · 동의의 판과 무관 |
 | `GET /api/v1/assistant/conversations/{id}` | — | 대화 하나(아래 5) | 같다 · 없음/남의 것 `unknown_conversation` 404 |
@@ -59,13 +59,27 @@
 - 답이 온 턴은 전부 저장된다(outcome 과 같이 — `blocked` · `refused` 도). 오류 · 끊김으로 답이 오지 않은 턴은 저장되지 않는다.
   흐름 도중 손님이 끊어도, 답 이벤트까지 백엔드에 왔으면 저장된다(목록을 다시 받으면 보인다).
 - 자동으로 다시 묻지 않는다(같은 질문에 요금이 두 번 든다 — 화면 결정).
+- **`sources` — 근거 목록(13-④-b)**: 언제나 배열이다(없으면 `[]`). 답 글의 `[n]` 이 무엇을 가리키는지 답 아래에 "근거 [1] 예산 정하기" 로 그린다.
+
+  ```json
+  {"answer": "예산은 설정 > 예산에서 정합니다 [1].", "outcome": "answered", "conversation": "Q2xhdWRlQ29kZTEyMzQ1Njc4",
+   "sources": [{"n": 1, "title": "예산 정하기", "from": "담다 사용 안내"}]}
+  ```
+
+  - 줄마다 셋뿐: `n`(1 ~ 99 정수 — 답 글의 `[n]`) · `title`(1 ~ 80자) · `from`(출처 이름, 0 ~ 40자 — 빈 글일 수 있다). 최대 10줄 · `n` 오름차순 · 같은 번호 한 번.
+  - 실리는 것은 **답 글에 실제로 나온 번호** 가운데 그 턴에 챗봇이 찾은 글의 것만이다. 답 글에 `[n]` 이 있는데 목록에 없을 수 있다(앞 턴의
+    번호를 되풀이했다 · 이름에 주소 · 링크 · 태그 모양이 있어 챗봇이 뺐다 · 모양이 틀려 백엔드가 뺐다) — 그때는 그 번호를 그냥 글로 둔다.
+  - `outcome` 이 `answered` 가 아니면 `[]`. 이 칸이 없는 옛 챗봇이 답해도 `[]` 로 온다.
+  - `title` · `from` 은 수집한 글에서 온 글자다(챗봇의 막는 층을 지났고 백엔드가 길이 · 제어 문자를 다시 본다). **글자로만 그린다** —
+    마크다운 · HTML 로 해석하지 않고, 링크로 만들지 않는다.
 
 ## 4. 흘려보내기 읽는 법
 
-이벤트는 넷: `progress {"step"}`(닫힌 일곱: check · think · write · docs · my_data · tool · review) → `answer {"answer","outcome","conversation"}`
+이벤트는 넷: `progress {"step"}`(닫힌 일곱: check · think · write · docs · my_data · tool · review) → `answer {"answer","outcome","conversation","sources"}`
 (한 번, 판정 뒤) → `done {}`. 시작 뒤 실패는 `error {"error","message"}` 하나로 끝. 조용하면 10초마다 주석 줄 `: keep-alive`.
 
-- `answer` 의 `conversation` 은 백엔드의 대화 표시다(위 3 과 같은 값).
+- `answer` 의 `conversation` 은 백엔드의 대화 표시, `sources` 는 근거 목록이다(위 3 과 같은 값 · 같은 규칙). 백엔드는 이 이벤트만
+  네 칸으로 다시 지어 넘긴다(그 밖의 이벤트는 받은 바이트 그대로).
 - 웹: `fetch(…, {credentials: "include", headers: {"Accept-Language": 화면 언어}, signal})` + `TextDecoderStream`, 빈 줄로 이벤트를 가른다.
   200 이 아니면 JSON 봉투의 `code`. 멈춤 시계 25초. 화면을 떠나면 `abort()`.
 - 앱: Dio `ResponseType.stream` + `CancelToken`. 오류 상태의 본문도 흐름으로 온다 — 다 읽어 JSON 으로 푼다.
@@ -84,12 +98,15 @@
 
 ```json
 {"id": "…", "title": "…", "closed": false, "canContinue": true, "lastTurnAt": "2026-11-30T01:05:00",
- "turns": [{"turnNo": 1, "question": "지난달 식비 얼마 썼어?", "answer": "…", "outcome": "answered",
-            "language": "ko", "answeredAt": "2026-11-30T01:05:00"}]}
+ "turns": [{"turnNo": 1, "question": "예산은 어디서 정해?", "answer": "… [1]", "outcome": "answered",
+            "language": "ko", "answeredAt": "2026-11-30T01:05:00",
+            "sources": [{"n": 1, "title": "예산 정하기", "from": "담다 사용 안내"}]}]}
 ```
 
 - 제목은 첫 질문의 앞 40글자(줄바꿈은 빈칸 하나, 잘렸으면 끝에 `…`). 이름 바꾸기는 없다.
 - 답 글은 판정 뒤의 글 그대로다(정해 둔 거절 문장은 그때의 언어). 화면은 지금 답 블록과 같은 해석기로 그린다.
+- 턴마다 `sources`(위 3 과 같은 모양 — 언제나 배열)가 있다. 그 턴의 답과 같이 저장된 목록이고, 근거 목록이 생기기 전의 턴은 `[]` 다.
+  목록 문(`GET …/conversations`)에는 싣지 않는다.
 - 보관: **마지막 턴 뒤 90일**에 자동으로 지운다(매일 한 번). 사람은 하나 · 전부 지울 수 있다. 지우면 되살릴 수 없다(행째 지운다).
 - 스위치를 끄거나 키를 지워도 이력은 남는다. 해지(탈퇴)하면 같이 지워진다.
 - 지운 거래 · 일정의 금액 · 이름이 옛 답에 남을 수 있다 — 이력은 "그때의 답"이다.

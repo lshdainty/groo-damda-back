@@ -10,6 +10,7 @@ import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Thread;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnRecord;
 import io.groo.damda.assistant.service.dto.AssistantServiceDto.RelayGrant;
 import io.groo.damda.assistant.service.dto.ChatAnswer;
+import io.groo.damda.assistant.service.dto.ChatSource;
 import io.groo.damda.assistant.service.dto.OutgoingCall;
 import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.damda.security.jwt.JwtTokenProvider;
@@ -43,8 +44,8 @@ import java.util.Locale;
  * 표를 만들고 키를 풀어 챗봇을 부른다.
  *
  * <p><b>대화 이력(13-④-h)</b>: 손님 ↔ 백엔드의 {@code conversation} 은 백엔드의 대화 표시다. 백엔드가 그것을 챗봇의 대화
- * id 로 바꿔 넘기고, 답의 {@code conversation} 도 백엔드의 것으로 바꿔 돌려준다(흘려보내기는 answer 이벤트 안의 그
- * 값만 바꾼다). 챗봇 ↔ 백엔드의 약속은 그대로다. 답이 온 턴은 {@link AssistantHistoryService} 가 적는다 — 한 번에 답하는
+ * id 로 바꿔 넘기고, 답의 {@code conversation} 도 백엔드의 것으로 바꿔 돌려준다(흘려보내기는 answer 이벤트를 허용 목록의
+ * 네 칸으로 다시 짓는다 — 근거 목록 {@code sources} 는 다시 본 것, 13-④-b). 챗봇 ↔ 백엔드의 약속은 그대로다. 답이 온 턴은 {@link AssistantHistoryService} 가 적는다 — 한 번에 답하는
  * 문과 흘려보내기가 같은 {@link #keep} 을 지나고, 저장 실패는 답을 막지 않는다(예외 이름만 로그).
  * 챗봇이 저장된 대화를 더 잇지 못한다고 하면(unknown_conversation · conversation_full) 그 대화를 닫고 ASSIST_013.
  *
@@ -109,8 +110,8 @@ public class AssistantRelayService {
             slots.release(userRowId);
         }
         String publicId = prepared.publicId();
-        keep(prepared, answer.answer(), answer.outcome(), answer.conversation());
-        return new ChatAnswer(answer.answer(), answer.outcome(), publicId);
+        keep(prepared, answer.answer(), answer.outcome(), answer.conversation(), answer.sources());
+        return new ChatAnswer(answer.answer(), answer.outcome(), publicId, answer.sources());
     }
 
     /** 흘려 묻기를 연다. 시작 전의 거절은 묻기와 같은 닫힌 코드. 연 것은 반드시 닫는다(try-with-resources). */
@@ -240,11 +241,11 @@ public class AssistantRelayService {
     /**
      * 답이 온 턴을 적는다 — 두 문이 같은 길. 실패해도 답은 이미 나갔거나 나간다(예외 이름만 로그). 걸린 시간은 debug 로만.
      */
-    void keep(Prepared prepared, String answer, String outcome, String agentId) {
+    void keep(Prepared prepared, String answer, String outcome, String agentId, List<ChatSource> sources) {
         long started = System.nanoTime();
         try {
             String result = history.record(prepared.userRowId(), prepared.thread(), prepared.publicId(),
-                new TurnRecord(prepared.question(), answer, outcome, agentId, prepared.language()));
+                new TurnRecord(prepared.question(), answer, outcome, agentId, prepared.language(), sources));
             if (!"kept".equals(result)) {
                 log.info("챗봇 턴을 이력에 남기지 않았다: why={}", result);
             }
@@ -255,12 +256,19 @@ public class AssistantRelayService {
         }
     }
 
-    /** 흘려보내기의 answer 이벤트를 쥐는 손 — 표시를 바꿔 넘기고, 넘긴 뒤에 적는다. */
+    /**
+     * 흘려보내기의 answer 이벤트를 쥐는 손 — 받은 칸을 다시 보고 이벤트를 새로 지어 넘기고, 넘긴 뒤에 적는다.
+     *
+     * <p>손님에게 가는 answer 이벤트는 허용 목록의 네 칸으로 다시 짓는다: answer · outcome 은 받은 그대로, conversation 은
+     * 백엔드의 대화 표시(13-④-h), sources 는 {@link AgentContract#sourcesOf} 로 다시 본 목록(13-④-b — 언제나 배열).
+     * 챗봇이 준 그 밖의 칸 · 바이트는 넘기지 않는다. 필수 셋의 모양이 어긋나면 넘기지 않는다(null).
+     */
     private final class Tap implements SseRelay.AnswerTap {
         private final Prepared prepared;
         private String answer;
         private String outcome;
         private String agentId;
+        private List<ChatSource> sources;
 
         Tap(Prepared prepared) {
             this.prepared = prepared;
@@ -283,21 +291,24 @@ public class AssistantRelayService {
                 log.warn("챗봇 answer 이벤트의 모양이 어긋나 넘기지 않았다");
                 return null;
             }
-            byte[] rewritten = SseRelay.rewriteConversation(event, c.asString(), prepared.publicId());
-            if (rewritten == null) {
-                log.warn("챗봇 answer 이벤트의 대화 id 를 바꾸지 못해 넘기지 않았다");
+            if (a.asString().contains(c.asString())) {
+                // 챗봇 대화 id 가 답 글에 든 이벤트는 넘기지 않는다(백엔드만 쥐는 값 — 13-④-h 의 바꿔 쓰기가 막던 길 그대로)
+                log.warn("챗봇 answer 이벤트의 답 글에 대화 id 가 있어 넘기지 않았다");
                 return null;
             }
+            List<ChatSource> checked = AgentContract.sourcesOf(node.get("sources"));
+            byte[] rebuilt = SseRelay.answerEvent(objectMapper, a.asString(), o.asString(), prepared.publicId(), checked);
             this.answer = a.asString();
             this.outcome = o.asString();
             this.agentId = c.asString();
-            return rewritten;
+            this.sources = checked;
+            return rebuilt;
         }
 
         @Override
         public void kept() {
             if (answer != null) {
-                keep(prepared, answer, outcome, agentId);
+                keep(prepared, answer, outcome, agentId, sources);
                 answer = null;
             }
         }
