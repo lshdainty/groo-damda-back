@@ -20,8 +20,16 @@ public class AssistantHistoryDto {
         }
     }
 
-    /** 저장할 턴 하나 — 질문 글과 판정 뒤의 답 글. {@code toString} 은 값을 내지 않는다. */
-    public record TurnRecord(String question, String answer, String outcome, String agentId, String language) {
+    /**
+     * 저장할 턴 하나 — 질문 글과 판정 뒤의 답 글, 그 턴의 근거 목록(13-④-b — 다시 본 것, 없으면 빈 목록).
+     * {@code toString} 은 값을 내지 않는다.
+     */
+    public record TurnRecord(String question, String answer, String outcome, String agentId, String language,
+                             List<ChatSource> sources) {
+        public TurnRecord {
+            sources = sources == null ? List.of() : List.copyOf(sources);
+        }
+
         @Override
         public String toString() {
             return "TurnRecord[hidden]";
@@ -32,9 +40,9 @@ public class AssistantHistoryDto {
     public record Summary(String id, String title, int turnCount, LocalDateTime lastTurnAt, boolean closed) {
     }
 
-    /** 턴 하나(읽기). */
+    /** 턴 하나(읽기). sources 는 언제나 목록이다(옛 턴 · 깨진 값은 빈 목록). */
     public record TurnView(int turnNo, String question, String answer, String outcome, String language,
-                           LocalDateTime answeredAt) {
+                           LocalDateTime answeredAt, List<ChatSource> sources) {
     }
 
     /**

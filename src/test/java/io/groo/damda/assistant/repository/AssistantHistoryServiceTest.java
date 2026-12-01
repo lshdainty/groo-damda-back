@@ -2,10 +2,12 @@ package io.groo.damda.assistant.repository;
 
 import io.groo.core.exception.BusinessException;
 import io.groo.damda.assistant.domain.UserAssistantConversation;
+import io.groo.damda.assistant.domain.UserAssistantTurn;
 import io.groo.damda.assistant.service.AssistantHistoryService;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Detail;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Summary;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Thread;
+import io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnView;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnRecord;
 import io.groo.damda.common.config.QueryDslConfig;
 import io.groo.damda.common.config.database.JpaAuditingConfig;
@@ -25,6 +27,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
+
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -80,14 +84,14 @@ class AssistantHistoryServiceTest {
     @BeforeEach
     void setUp() {
         clock = new MovingClock();
-        sut = new AssistantHistoryService(conversations, turns, clock);
+        sut = new AssistantHistoryService(conversations, turns, clock, new ObjectMapper());
         // 같은 H2 를 쓰는 다른 검사(끝에서 끝)가 남긴 행을 이 검사의 트랜잭션 안에서만 비운다(끝나면 되돌아간다)
         turns.deleteAllInBatch();
         conversations.deleteAllInBatch();
     }
 
     private TurnRecord turn(String question, String agentId) {
-        return new TurnRecord(question, "답MARK " + question, "answered", agentId, "ko");
+        return new TurnRecord(question, "답MARK " + question, "answered", agentId, "ko", List.of());
     }
 
     /** 새 대화 하나를 첫 턴과 함께. 대화 표시를 돌려준다. */
@@ -183,7 +187,7 @@ class AssistantHistoryServiceTest {
     void limits() {
         String big = "가".repeat(AssistantHistoryService.ANSWER_MAX_BYTES / 3 + 1);
         assertThat(sut.record(ALICE, null, sut.newPublicId(),
-            new TurnRecord("q", big, "answered", AGENT_A, "ko"))).isEqualTo("answer_too_large");
+            new TurnRecord("q", big, "answered", AGENT_A, "ko", List.of()))).isEqualTo("answer_too_large");
         assertThat(conversations.count()).isZero();
 
         String id = open(ALICE, "q", AGENT_A);
@@ -315,5 +319,44 @@ class AssistantHistoryServiceTest {
         double avg = java.util.Arrays.stream(took).average().orElse(0);
         System.out.printf("[이력 저장] 턴 %d번 · 평균 %.0fµs · 가장 긴 %dµs%n", took.length, avg / 1000, max / 1000);
         assertThat(max).isLessThan(Duration.ofSeconds(1).toNanos());
+    }
+
+    @Test
+    @DisplayName("근거 목록(13-④-b) — 턴과 같은 행에 저장 · 읽기 · 옛 턴(NULL)과 깨진 글은 [] · 빈 목록은 NULL 로 · 쿼리 수 그대로")
+    void sourcesAreStoredWithTheTurn() {
+        List<io.groo.damda.assistant.service.dto.ChatSource> sources = List.of(
+            new io.groo.damda.assistant.service.dto.ChatSource(1, "예산 정하기", "담다 사용 안내"),
+            new io.groo.damda.assistant.service.dto.ChatSource(3, "카테고리", ""));
+        String id = sut.newPublicId();
+        assertThat(sut.record(ALICE, null, id, new TurnRecord("q1", "a [1][3]", "answered", AGENT_A, "ko", sources)))
+            .isEqualTo("kept");
+        Thread thread = sut.resolve(ALICE, id);
+        assertThat(sut.record(ALICE, thread, id, new TurnRecord("q2", "a", "answered", AGENT_A, "ko", List.of())))
+            .isEqualTo("kept");
+        assertThat(sut.record(ALICE, thread, id, new TurnRecord("q3", "a", "answered", AGENT_A, "ko", List.of())))
+            .isEqualTo("kept");
+        em.flush();
+        em.clear();
+        List<UserAssistantTurn> rows = turns.findAll().stream()
+            .sorted(java.util.Comparator.comparingInt(UserAssistantTurn::getTurnNo)).toList();
+        assertThat(rows.get(0).getSources()).contains("예산 정하기").doesNotContain("url");
+        assertThat(rows.get(1).getSources()).isNull(); // 빈 목록은 칸을 쓰지 않는다 — 옛 턴과 같은 모양
+        // 깨진 글 · 모양이 틀린 줄(DB 를 손으로 고친 경우)
+        em.createNativeQuery("update user_assistant_turn set sources = '{broken' where row_id = " + rows.get(2).getRowId())
+            .executeUpdate();
+        em.clear();
+
+        Statistics stats = emf.unwrap(SessionFactory.class).getStatistics();
+        stats.setStatisticsEnabled(true);
+        stats.clear();
+        Detail detail = sut.read(ALICE, id);
+        long queries = stats.getPrepareStatementCount();
+        stats.setStatisticsEnabled(false);
+
+        assertThat(detail.turns()).extracting(TurnView::sources).containsExactly(sources, List.of(), List.of());
+        assertThat(queries).isEqualTo(2); // 대화 한 번 + 턴 한 번 — 근거 목록 때문에 늘지 않는다
+        assertThat(sut.sourcesOf("[{\"n\":0,\"title\":\"x\",\"from\":\"\"},{\"n\":2,\"title\":\"y\",\"from\":\"z\"}]"))
+            .containsExactly(new io.groo.damda.assistant.service.dto.ChatSource(2, "y", "z"));
+        assertThat(sut.sourcesText(List.of())).isNull();
     }
 }

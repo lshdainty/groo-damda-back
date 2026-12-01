@@ -100,7 +100,7 @@ class AgentRelayClientTest {
                 "x-damda-timezone", "x-damda-language", "x-damda-data-token", "x-damda-model-key",
                 "x-damda-daily-cost");
         assertThat(seen.headers()).doesNotContainKey("cookie");
-        assertThat(answer).isEqualTo(new ChatAnswer("가짜 답", "answered", "c".repeat(32)));
+        assertThat(answer).isEqualTo(new ChatAnswer("가짜 답", "answered", "c".repeat(32), List.of()));
     }
 
     @Test
@@ -109,7 +109,7 @@ class AgentRelayClientTest {
         agent.replyChat(Reply.json(200, "{\"answer\":\"a\",\"outcome\":\"answered\",\"conversation\":\""
             + "d".repeat(32) + "\",\"cost\":\"0.01\",\"trace\":\"x\",\"tools\":[\"my_data\"]}"));
 
-        assertThat(client.ask(call(), () -> { })).isEqualTo(new ChatAnswer("a", "answered", "d".repeat(32)));
+        assertThat(client.ask(call(), () -> { })).isEqualTo(new ChatAnswer("a", "answered", "d".repeat(32), List.of()));
     }
 
     @ParameterizedTest
@@ -291,5 +291,19 @@ class AgentRelayClientTest {
             .isInstanceOf(BusinessException.class)
             .satisfies(e -> assertThat(((BusinessException) e).getErrorCode()).isEqualTo(expected))
             .satisfies(e -> assertThat(e.getMessage().toLowerCase(Locale.ROOT)).doesNotContain("mark"));
+    }
+
+    @Test
+    @DisplayName("근거 목록(13-④-b) — 다시 본 줄만 싣고, 모양이 틀린 값이어도 답은 그대로 넘긴다")
+    void sourcesAreCheckedNotTrusted() {
+        agent.replyChat(Reply.json(200, "{\"answer\":\"a [1]\",\"outcome\":\"answered\",\"conversation\":\""
+            + "d".repeat(32) + "\",\"sources\":[{\"n\":1,\"title\":\"예산 정하기\",\"from\":\"담다 사용 안내\",\"url\":\"x\"},"
+            + "{\"n\":0,\"title\":\"틀림\",\"from\":\"\"},{\"n\":2,\"title\":\"" + "가".repeat(81) + "\",\"from\":\"\"}]}"));
+        assertThat(client.ask(call(), () -> { })).isEqualTo(new ChatAnswer("a [1]", "answered", "d".repeat(32),
+            List.of(new io.groo.damda.assistant.service.dto.ChatSource(1, "예산 정하기", "담다 사용 안내"))));
+
+        agent.replyChat(Reply.json(200, "{\"answer\":\"a\",\"outcome\":\"answered\",\"conversation\":\""
+            + "d".repeat(32) + "\",\"sources\":\"[1] 예산\"}"));
+        assertThat(client.ask(call(), () -> { })).isEqualTo(new ChatAnswer("a", "answered", "d".repeat(32), List.of()));
     }
 }

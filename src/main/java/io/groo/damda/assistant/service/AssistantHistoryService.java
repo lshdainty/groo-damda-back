@@ -11,6 +11,7 @@ import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Summary;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Thread;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnRecord;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnView;
+import io.groo.damda.assistant.service.dto.ChatSource;
 import io.groo.damda.common.exception.DeskErrorCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +21,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -37,7 +40,8 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li><b>대화 표시</b>: 화면이 쓰는 값은 {@link #PUBLIC_ID_SHAPE}(무작위 24글자). 챗봇 대화 id(32글자)는 표에만 있고
  *       어떤 응답에도 실리지 않는다. 주인 확인은 DB 에서 — 남의 것 · 없는 것은 같은 {@code unknown_conversation}.</li>
- *   <li><b>저장</b>: 답이 온 턴은 outcome 과 같이 전부(H2). 질문 글 · 답 글만. 답 글이 {@link #ANSWER_MAX_BYTES} 를 넘으면
+ *   <li><b>저장</b>: 답이 온 턴은 outcome 과 같이 전부(H2). 질문 글 · 답 글 · 근거 목록(13-④-b — 번호 · 제목 · 출처 이름만,
+ *       턴과 같은 행의 JSON 글이라 읽을 때 쿼리가 늘지 않는다). 답 글이 {@link #ANSWER_MAX_BYTES} 를 넘으면
  *       그 턴은 저장하지 않는다(자르지 않는다 — 잘린 답은 모델이 한 말이 아니다). 첫 턴이 대화 행을 만들고 제목을 정한다.</li>
  *   <li><b>닫힘</b>: 챗봇이 이 대화를 더 잇지 못한다고 하면(30분 · 재시작 · 20턴) 닫힌 것으로 표시한다(H4).</li>
  *   <li><b>지우기</b>: 행째(H7). 사람(하나 · 전부) · 마지막 턴 뒤 90일({@link #KEEP}) · 해지.</li>
@@ -75,6 +79,7 @@ public class AssistantHistoryService {
     private final UserAssistantConversationRepository conversations;
     private final UserAssistantTurnRepository turns;
     private final Clock clock;
+    private final ObjectMapper objectMapper;
     private final SecureRandom random = new SecureRandom();
 
     // ── 중계가 부르는 것 ──
@@ -140,7 +145,7 @@ public class AssistantHistoryService {
         }
         int number = conversation.nextTurn(now);
         turns.save(UserAssistantTurn.of(conversation.getRowId(), number, turn.question(), turn.answer(),
-            turn.outcome(), turn.language(), now));
+            turn.outcome(), turn.language(), sourcesText(turn.sources()), now));
         return "kept";
     }
 
@@ -169,7 +174,7 @@ public class AssistantHistoryService {
             .orElseThrow(() -> new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION));
         List<TurnView> views = turns.findByConversationRowIdOrderByTurnNoAsc(c.getRowId()).stream()
             .map(t -> new TurnView(t.getTurnNo(), t.getQuestion(), t.getAnswer(), t.getOutcome(), t.getAnswerLang(),
-                t.getAnsweredAt()))
+                t.getAnsweredAt(), sourcesOf(t.getSources())))
             .toList();
         boolean fresh = c.getLastTurnAt().isAfter(LocalDateTime.now(clock).minus(AGENT_IDLE));
         boolean canContinue = !c.closed() && c.getAgentConversationId() != null && fresh
@@ -237,6 +242,31 @@ public class AssistantHistoryService {
     private String liveAgentId(UserAssistantConversation c) {
         boolean fresh = c.getLastTurnAt().isAfter(LocalDateTime.now(clock).minus(AGENT_IDLE));
         return !c.closed() && fresh ? c.getAgentConversationId() : null;
+    }
+
+    /** 근거 목록 → 저장할 JSON 배열 글(13-④-b). 비었으면 NULL(칸을 쓰지 않는다). 줄은 다시 본 셋 칸뿐이다. */
+    public String sourcesText(List<ChatSource> sources) {
+        if (sources == null || sources.isEmpty()) {
+            return null;
+        }
+        ArrayNode lines = objectMapper.createArrayNode();
+        for (ChatSource source : sources) {
+            lines.addObject().put("n", source.n()).put("title", source.title()).put("from", source.from());
+        }
+        return objectMapper.writeValueAsString(lines);
+    }
+
+    /** 저장된 글 → 근거 목록. NULL(옛 턴) · 깨진 글은 빈 목록이고, 줄의 모양은 챗봇 응답과 같은 규칙으로 다시 본다. */
+    public List<ChatSource> sourcesOf(String text) {
+        if (text == null || text.isBlank()) {
+            return List.of();
+        }
+        try {
+            return AgentContract.sourcesOf(objectMapper.readTree(text));
+        } catch (RuntimeException e) {
+            log.warn("챗봇 턴의 근거 목록을 읽지 못해 빈 목록으로 준다: {}", e.getClass().getSimpleName());
+            return List.of();
+        }
     }
 
     private int removeAll(List<Long> rowIds) {

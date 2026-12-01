@@ -213,7 +213,7 @@ class AssistantHistoryEndToEndTest {
             json.writeValueAsString(Map.of("question", "이어서MARK", "conversation", id)), alice);
         assertThat(streamed.statusCode()).isEqualTo(200);
         assertThat(streamed.body()).isEqualTo("event: progress\ndata: {\"step\":\"check\"}\n\n"
-            + event.replace(AGENT_ID, id) + "event: done\ndata: {}\n\n");
+            + event.replace(AGENT_ID, id).replace("\"}\n\n", "\",\"sources\":[]}\n\n") + "event: done\ndata: {}\n\n");
         Seen continued = AGENT.seen().stream().filter(s -> "/chat/stream".equals(s.path())).reduce((a, b) -> b).orElseThrow();
         assertThat(continued.body()).contains("\"conversation\":\"" + AGENT_ID + "\"");
         assertThat(data(send("GET", "/api/v1/assistant/conversations/" + id, null, alice)).get("turns")).hasSize(2);
@@ -327,5 +327,41 @@ class AssistantHistoryEndToEndTest {
             json.writeValueAsString(Map.of("question", "q")), alice).body()).get("code").asString()).isEqualTo("ASSIST_003");
         assertThat(data(send("GET", "/api/v1/assistant/conversations/" + id, null, alice)).get("turns")).hasSize(1);
         assertThat(send("DELETE", "/api/v1/assistant/conversations/" + id, null, alice).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("근거 목록(13-④-b) — 두 문의 답에 다시 본 목록 · 이력의 턴마다 저장 · 옛 챗봇 응답은 [] · 제목은 로그에 없다")
+    void sourcesFlowThroughAndStayOutOfLogs() throws Exception {
+        String sources = "[{\"n\":1,\"title\":\"근거MARK 예산 정하기\",\"from\":\"출처MARK\",\"url\":\"https://x\"},"
+            + "{\"n\":100,\"title\":\"틀림\",\"from\":\"\"}]";
+        AGENT.replyChat(FakeAgentServer.Reply.json(200, answerJson("answered").replace("\"}", "\",\"sources\":" + sources + "}")));
+        HttpResponse<String> asked = send("POST", "/api/v1/assistant/chat",
+            json.writeValueAsString(Map.of("question", QUESTION)), alice);
+        assertThat(asked.statusCode()).isEqualTo(200);
+        JsonNode line = data(asked).get("sources").get(0);
+        assertThat(data(asked).get("sources")).hasSize(1);
+        assertThat(line.get("n").asInt()).isEqualTo(1);
+        assertThat(line.get("title").asString()).isEqualTo("근거MARK 예산 정하기");
+        assertThat(line.get("from").asString()).isEqualTo("출처MARK");
+        assertThat(line.has("url")).isFalse();
+        String id = data(asked).get("conversation").asString();
+
+        // 흘려보내기 — 옛 챗봇(칸 없음)이면 [] 로 나가고 턴은 그대로 저장된다
+        AGENT.streamScript(List.of("event: answer\ndata: " + answerJson("answered") + "\n\n", "event: done\ndata: {}\n\n"));
+        HttpResponse<String> streamed = send("POST", "/api/v1/assistant/chat/stream",
+            json.writeValueAsString(Map.of("question", "이어서MARK", "conversation", id)), alice);
+        assertThat(streamed.body()).contains("\"sources\":[]").doesNotContain(AGENT_ID);
+
+        JsonNode turns = data(send("GET", "/api/v1/assistant/conversations/" + id, null, alice)).get("turns");
+        assertThat(turns).hasSize(2);
+        assertThat(turns.get(0).get("sources").get(0).get("title").asString()).isEqualTo("근거MARK 예산 정하기");
+        assertThat(turns.get(1).get("sources").isArray()).isTrue();
+        assertThat(turns.get(1).get("sources")).isEmpty();
+        // 목록 문에는 싣지 않는다
+        JsonNode row = data(send("GET", "/api/v1/assistant/conversations", null, alice)).get("content").get(0);
+        assertThat(row.has("sources")).isFalse();
+
+        // 로그 — 본문 로그(TRACE)를 켠 채로도 제목 · 출처 이름이 없다
+        assertThat(allLogs()).doesNotContain("근거MARK", "출처MARK");
     }
 }

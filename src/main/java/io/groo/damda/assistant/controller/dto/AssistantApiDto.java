@@ -3,6 +3,7 @@ package io.groo.damda.assistant.controller.dto;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto;
 import io.groo.damda.assistant.service.dto.AssistantServiceDto;
 import io.groo.damda.assistant.service.dto.ChatAnswer;
+import io.groo.damda.assistant.service.dto.ChatSource;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
@@ -105,16 +106,37 @@ public class AssistantApiDto {
 
     public record TurnResponse(int turnNo, String question, String answer, String outcome,
                                @Schema(description = "답한 언어(ko · en)") String language,
-                               LocalDateTime answeredAt) {
+                               LocalDateTime answeredAt,
+                               @Schema(description = "그 턴의 근거 목록(13-④-b) — 언제나 배열, 이 칸이 생기기 전의 턴은 []")
+                               List<SourceResponse> sources) {
         public static TurnResponse from(AssistantHistoryDto.TurnView t) {
-            return new TurnResponse(t.turnNo(), t.question(), t.answer(), t.outcome(), t.language(), t.answeredAt());
+            return new TurnResponse(t.turnNo(), t.question(), t.answer(), t.outcome(), t.language(), t.answeredAt(),
+                SourceResponse.listOf(t.sources()));
         }
     }
 
-    /** 챗봇의 답 — 셋뿐(허용 목록). conversation 은 백엔드의 대화 표시다(챗봇의 id 가 아니다). */
-    public record ChatResponse(String answer, String outcome, String conversation) {
+    /** 근거 한 줄(13-④-b) — 답 글의 {@code [n]} 이 가리키는 조각의 번호 · 제목 · 출처 이름. 칸은 셋뿐이다. */
+    public record SourceResponse(
+        @Schema(description = "답 글의 번호 [n] (1 ~ 99)", example = "1")
+        int n,
+        @Schema(description = "그 조각의 제목(1 ~ 80자)", example = "예산 정하기")
+        String title,
+        @Schema(description = "그 조각의 출처 이름(0 ~ 40자)", example = "담다 사용 안내")
+        String from
+    ) {
+        static List<SourceResponse> listOf(List<ChatSource> sources) {
+            return sources == null ? List.of()
+                : sources.stream().map(s -> new SourceResponse(s.n(), s.title(), s.from())).toList();
+        }
+    }
+
+    /**
+     * 챗봇의 답 — 넷뿐(허용 목록). conversation 은 백엔드의 대화 표시다(챗봇의 id 가 아니다). sources 는 근거 목록
+     * (13-④-b — 언제나 배열, 백엔드가 모양을 다시 본 것).
+     */
+    public record ChatResponse(String answer, String outcome, String conversation, List<SourceResponse> sources) {
         public static ChatResponse from(ChatAnswer a) {
-            return new ChatResponse(a.answer(), a.outcome(), a.conversation());
+            return new ChatResponse(a.answer(), a.outcome(), a.conversation(), SourceResponse.listOf(a.sources()));
         }
     }
 }
