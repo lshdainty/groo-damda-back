@@ -396,6 +396,76 @@ class AssistantRelayEndToEndTest {
         assertThat(slots.inUse()).isZero();
     }
 
+    /** 웹 · 앱이 실제로 보내는 머리말(단독)부터 — null 은 Accept 없음. */
+    private static final String[] ACCEPTS = {
+        "text/event-stream", "text/event-stream, application/json", "application/json", null,
+    };
+
+    @Test
+    @DisplayName("흘려보내기의 시작 전 거절 — Accept 가 무엇이든(text/event-stream 단독 포함) 묻기와 같은 상태 · 같은 JSON 봉투")
+    void streamRejectionIgnoresAccept() throws Exception {
+        String unknown = json.writeValueAsString(Map.of("question", "q", "conversation", "z".repeat(24)));
+        String plain = "{\"question\":\"q\"}";
+
+        // 1) 없는 대화(백엔드가 먼저 본다 — 챗봇 호출 없음)
+        expectSameRejection(unknown, "unknown_conversation", 404, null);
+        // 2) 챗봇이 시작 전에 거절(하루 상한) — 닫힌 코드 · 상태 그대로, 챗봇 문장은 싣지 않는다
+        expectSameRejection(plain, "daily_cost", 429,
+            FakeAgentServer.Reply.json(429, "{\"error\":\"daily_cost\",\"message\":\"챗봇MARK 문장\"}"));
+        AGENT.refuseStream(null);
+        // 3) 기능 꺼짐(ASSIST_003) — 백엔드의 닫힌 코드
+        send("PUT", "/api/v1/users/me/assistant/settings", "{\"enabled\":false}", cookie);
+        expectSameRejection(plain, "ASSIST_003", 403, null);
+
+        assertThat(slots.inUse()).isZero();
+        assertThat(allLogs()).doesNotContain("MARK");
+    }
+
+    @Test
+    @DisplayName("흘려보내기 정상 시작 — Accept: text/event-stream 단독이어도 200 · text/event-stream · 머리말 그대로")
+    void streamStartsWithEventStreamAccept() throws Exception {
+        AGENT.streamScript(List.of("event: answer\ndata: {\"answer\":\"a\",\"outcome\":\"answered\",\"conversation\":\""
+            + CONVERSATION + "\"}\n\n", "event: done\ndata: {}\n\n"));
+        for (String accept : new String[] {"text/event-stream", "text/event-stream, application/json"}) {
+            HttpResponse<String> streamed = send("POST", "/api/v1/assistant/chat/stream", "{\"question\":\"q\"}", cookie,
+                "Accept", accept);
+            assertThat(streamed.statusCode()).as(accept).isEqualTo(200);
+            assertThat(streamed.headers().firstValue("Content-Type").orElse("")).as(accept).startsWith("text/event-stream");
+            assertThat(streamed.headers().firstValue(ACCEL_BUFFERING)).as(accept).hasValue("no");
+            assertThat(streamed.headers().firstValue("Cache-Control")).as(accept).hasValue("no-cache");
+            assertThat(streamed.body()).as(accept).contains("event: answer").contains("event: done");
+        }
+        assertThat(slots.inUse()).isZero();
+    }
+
+    private void expectSameRejection(String body, String code, int status, FakeAgentServer.Reply agentReply) throws Exception {
+        if (agentReply != null) {
+            AGENT.replyChat(agentReply);
+        }
+        HttpResponse<String> reference = send("POST", "/api/v1/assistant/chat", body, cookie, "Accept", "application/json");
+        assertThat(reference.statusCode()).as("묻기 " + code).isEqualTo(status);
+        JsonNode envelope = json.readTree(reference.body());
+        assertThat(envelope.get("code").asString()).isEqualTo(code);
+        assertThat(envelope.get("success").asBoolean()).isFalse();
+
+        for (String accept : ACCEPTS) {
+            if (agentReply != null) {
+                AGENT.refuseStream(agentReply);
+            }
+            HttpResponse<String> streamed = accept == null
+                ? send("POST", "/api/v1/assistant/chat/stream", body, cookie)
+                : send("POST", "/api/v1/assistant/chat/stream", body, cookie, "Accept", accept);
+            String label = code + " / Accept=" + accept;
+            assertThat(streamed.statusCode()).as(label + " → " + streamed.body()).isEqualTo(status);
+            assertThat(streamed.headers().firstValue("Content-Type").orElse("")).as(label).startsWith("application/json");
+            assertThat(json.readTree(streamed.body())).as(label).isEqualTo(envelope);
+            assertThat(streamed.headers().firstValue(ACCEL_BUFFERING).isPresent()).as(label).isFalse();
+            assertThat(streamed.body()).as(label).doesNotContain("MARK");
+        }
+    }
+
+    private static final String ACCEL_BUFFERING = "X-Accel-Buffering";
+
     private static String readUntil(InputStream in, String marker) throws IOException {
         StringBuilder text = new StringBuilder();
         byte[] buffer = new byte[1024];

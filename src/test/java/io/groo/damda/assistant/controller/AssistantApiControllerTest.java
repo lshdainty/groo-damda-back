@@ -54,7 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers = AssistantApiController.class,
         excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = JwtAuthenticationFilter.class))
 @AutoConfigureMockMvc(addFilters = false)
-@Import({WebConfig.class, LoginUserArgumentResolver.class})
+@Import({WebConfig.class, LoginUserArgumentResolver.class, StreamRejectionWriter.class})
 @ActiveProfiles("test")
 @WithLoginUser(rowId = 7L)
 class AssistantApiControllerTest {
