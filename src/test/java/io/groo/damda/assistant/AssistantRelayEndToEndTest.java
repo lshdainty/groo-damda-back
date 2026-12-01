@@ -76,6 +76,7 @@ class AssistantRelayEndToEndTest {
     static final String ORIGIN = "http://localhost:3000";
     static final String SESSION = "sess-" + UUID.randomUUID();
     static final long USER = 7L;
+    static final String ATTACKER_COST = "99.99";
 
     static {
         try {
@@ -219,7 +220,8 @@ class AssistantRelayEndToEndTest {
             "X-Damda-Model-Key", "sk-ant-attacker-" + "a".repeat(30),
             "X-Damda-Caller", "attacker_caller_" + "a".repeat(20),
             "X-Damda-Data-Token", "attacker.token.value",
-            "X-Damda-Daily-Cost", "99",
+            // 손님이 넣은 하루 상한 — 포트(127.0.0.1:NNNNN) · 표(base64url)와 우연히 겹치지 않는 모양으로("99" 는 포트에 끼어 가끔 실패했다)
+            "X-Damda-Daily-Cost", ATTACKER_COST,
             "X-Damda-Timezone", "Pacific/Kiritimati",
             "X-Damda-Language", "en");
 
@@ -239,10 +241,11 @@ class AssistantRelayEndToEndTest {
         assertThat(seen.header("x-damda-caller")).isEqualTo(callerIds.of(USER));
         assertThat(seen.header("x-damda-model-key")).isEqualTo(KEY);
         assertThat(seen.header("x-damda-daily-cost")).isEqualTo("0.30");
+        assertThat(seen.headers().get("x-damda-daily-cost")).containsExactly("0.30"); // 손님 값이 덧붙지도 않는다
         assertThat(seen.header("x-damda-timezone")).isEqualTo("Asia/Seoul");
         // 답의 언어는 요청의 로케일에서(Accept-Language 없음 → ko). 손님이 보낸 X-Damda-Language: en 은 가지 않는다
         assertThat(seen.header("x-damda-language")).isEqualTo("ko");
-        assertThat(seen.headers().values().toString()).doesNotContain("attacker", "Kiritimati", "99");
+        assertThat(seen.headers().values().toString()).doesNotContain("attacker", "Kiritimati", ATTACKER_COST);
         assertThat(seen.headers()).doesNotContainKey("cookie").doesNotContainKey("origin");
         assertThat(seen.body()).isEqualTo(json.writeValueAsString(Map.of("question", QUESTION)));
         String agentToken = seen.header("x-damda-data-token");
