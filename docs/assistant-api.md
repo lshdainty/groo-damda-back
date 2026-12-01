@@ -80,6 +80,9 @@
 
 - `answer` 의 `conversation` 은 백엔드의 대화 표시, `sources` 는 근거 목록이다(위 3 과 같은 값 · 같은 규칙). 백엔드는 이 이벤트만
   네 칸으로 다시 지어 넘긴다(그 밖의 이벤트는 받은 바이트 그대로).
+- **시작 전 거절은 `Accept` 와 무관하게 JSON 봉투**다 — `Accept: text/event-stream` 하나만 보내도 묻기(`/assistant/chat`)와
+  같은 상태 번호 · 같은 `{"success":false,"code","message","data":null}` 로 온다(`Content-Type: application/json`).
+  권장 머리말은 `Accept: text/event-stream, application/json`(성공은 이벤트 흐름, 시작 전 거절은 JSON 임을 그대로 적은 것).
 - 웹: `fetch(…, {credentials: "include", headers: {"Accept-Language": 화면 언어}, signal})` + `TextDecoderStream`, 빈 줄로 이벤트를 가른다.
   200 이 아니면 JSON 봉투의 `code`. 멈춤 시계 25초. 화면을 떠나면 `abort()`.
 - 앱: Dio `ResponseType.stream` + `CancelToken`. 오류 상태의 본문도 흐름으로 온다 — 다 읽어 JSON 으로 푼다.
