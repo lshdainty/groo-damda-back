@@ -35,6 +35,21 @@ public interface AssetBalanceHistoryRepository extends JpaRepository<AssetBalanc
                                                  @Param("isDeleted") YNType isDeleted);
 
     /**
+     * 자산의 시작 잔액 앵커(INIT) 시각 — [userClock]. 자산을 만들 때 한 번 찍힌다. 없으면 null.
+     *
+     * <p>매매 시각과 같은 벽시계 층이라 그대로 비교한다. 자산의 create_at 은 [UTC] 라 9시간 어긋난다.
+     * 한 자산에 INIT 는 하나지만 혹시 둘이면 가장 이른 것을 본다.
+     */
+    @Query("""
+        select min(h.effectiveAt) from AssetBalanceHistory h
+        where h.asset.rowId = :assetRowId
+          and h.sourceType = io.groo.damda.asset.type.BalanceSourceType.INIT
+          and h.isDeleted = :isDeleted
+        """)
+    LocalDateTime findInitAnchorAt(@Param("assetRowId") Long assetRowId,
+                                   @Param("isDeleted") YNType isDeleted);
+
+    /**
      * 특정 자산으로 <b>결제한</b> 지출의 활성 이력 row 들.
      *
      * <p>이력의 asset 이 아니라 <b>거래의 asset</b> 으로 찾는다 — 체크카드 지출은 이력이

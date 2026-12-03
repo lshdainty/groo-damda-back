@@ -162,13 +162,23 @@ public final class AssetTradeServiceDto {
         /** 서버가 정할 원화 수수료 = round(수수료 × 환율) */
         Long feeKrw,
         /** 저장하면 외화 예수금 줄이 새로 생긴다(지금 그 통화 줄이 없다) */
-        Boolean fxLineCreated
+        Boolean fxLineCreated,
+        /**
+         * [userClock] 이 매매를 받아들이는 가장 이른 시각 — 자산을 만든 시각(INIT 앵커, 분 단위). 이 시각 자체는 된다.
+         * 제한이 없으면 null(기초 보유 · 앵커가 없는 옛 자산).
+         */
+        LocalDateTime earliestTradeAt
     ) {
         /** 원화 결제 미리보기 — 외화 칸은 비운다. */
         public TradePreview(Long soldCost, Long realizedPl, Long cashDelta, Long cashAfter, Long fundingAmount,
                             String cashCurrency, String fundingCurrency) {
             this(soldCost, realizedPl, cashDelta, cashAfter, fundingAmount, cashCurrency, fundingCurrency,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null);
+        }
+
+        public TradePreview withEarliestTradeAt(LocalDateTime at) {
+            return new TradePreview(soldCost, realizedPl, cashDelta, cashAfter, fundingAmount, cashCurrency,
+                fundingCurrency, fxCurrency, fxBefore, fxDelta, fxAfter, amountKrw, feeKrw, fxLineCreated, at);
         }
     }
 }

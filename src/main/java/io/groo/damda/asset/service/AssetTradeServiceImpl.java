@@ -1,6 +1,7 @@
 package io.groo.damda.asset.service;
 
 import io.groo.core.time.UserClock;
+import io.groo.core.util.MessageResolver;
 import io.groo.core.type.YNType;
 import io.groo.damda.asset.domain.Asset;
 import io.groo.damda.asset.domain.AssetHolding;
@@ -30,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
@@ -65,9 +67,13 @@ public class AssetTradeServiceImpl implements AssetTradeService {
     private final AssetService assetService;
     /** 매매로 새로 생기는 보유에 시장코드를 채운다 — 모호한 심볼은 비워 둔다. */
     private final StockMasterResolver stockMasterResolver;
+    /** "자산을 만든 시각보다 이른 매매" 문구에 만든 시각을 넣는다 — 요청 Locale 의 번들로. */
+    private final MessageResolver messageResolver;
 
     /** 자동 생성 이체의 메모 — 사용자가 직접 만든 이체와 구분된다. */
     private static final String SETTLEMENT_TRANSFER_DESC = "예수금 입금 (매수)";
+    /** 안내 문구 속 자산 생성 시각 — INIT 앵커가 분 단위라 분까지. */
+    private static final DateTimeFormatter CREATED_AT_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     @Override
     @Transactional
@@ -81,6 +87,8 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         if (command.holdingType() == HoldingType.CASH_FX) {
             throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_FX_LINE_NOT_TRADABLE);
         }
+        LocalDateTime tradeAt = command.tradeDate() != null ? command.tradeDate() : userClock.now(command.userRowId());
+        requireNotBeforeAssetCreated(earliestTradeAt(asset, type), tradeAt);
         BigDecimal quantity = command.quantity();
         if (quantity == null || quantity.signum() <= 0) {
             throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_INVALID_QUANTITY);
@@ -137,8 +145,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
             command.holdingType() != null ? command.holdingType() : HoldingType.STOCK,
             holdingKey,
             Boolean.TRUE.equals(command.linked()) ? YNType.Y : YNType.N,
-            quantity, amount, fee, quantityDelta, costDelta,
-            command.tradeDate() != null ? command.tradeDate() : userClock.now(command.userRowId()),
+            quantity, amount, fee, quantityDelta, costDelta, tradeAt,
             command.description());
         if (fx != null) {
             trade.settleInFx(fx.currency(), fx.fxAmount(), fx.fxFee(), fx.rate());
@@ -531,6 +538,10 @@ public class AssetTradeServiceImpl implements AssetTradeService {
     @Override
     public AssetTradeServiceDto.TradePreview previewTrade(AssetTradeServiceDto.CreateTradeCommand command) {
         Asset asset = findInvestmentAsset(command.assetRowId(), command.userRowId());
+        LocalDateTime tradeAt = command.tradeDate() != null ? command.tradeDate() : userClock.now(command.userRowId());
+        // 저장과 같은 규칙으로 막는다 — 미리보기만 통과시키면 저장에서야 막힌다. 통과하면 그 하한을 실어 준다.
+        LocalDateTime earliest = earliestTradeAt(asset, command.tradeType());
+        requireNotBeforeAssetCreated(earliest, tradeAt);
         // 달러 결제 — 저장과 같은 계산이되 폼을 막지 않는다(입력이 덜 찼으면 원화 칸만 비운다).
         FxSettlement fx = command.fxSettled() ? resolveFxSettlement(asset, command, false) : null;
         long amount = fx != null && fx.amountKrw() != null ? fx.amountKrw()
@@ -541,9 +552,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
 
         // 저장 때와 같은 식 — 예수금 증감 · 거래 후 예수금은 자산 통화다. 달러 결제면 원화 예수금은 그대로(0).
         long cashDelta = fx != null ? 0L : AssetTrade.cashDeltaOf(asset, command.tradeType(), amount, fee);
-        long cashNow = balanceHistoryService
-            .balanceAt(asset, command.tradeDate() != null
-                ? command.tradeDate() : userClock.now(command.userRowId())).cash();
+        long cashNow = balanceHistoryService.balanceAt(asset, tradeAt).cash();
 
         long soldCost = 0L;
         Long realized = null;
@@ -589,11 +598,38 @@ public class AssetTradeServiceImpl implements AssetTradeService {
             return new AssetTradeServiceDto.TradePreview(
                 soldCost, realized, cashDelta, cashNow + cashDelta, 0L, currencyOf(asset), null,
                 fx.currency(), before, delta, delta != null ? before.add(delta) : null,
-                fx.amountKrw(), fx.feeKrw(), fx.line() == null);
+                fx.amountKrw(), fx.feeKrw(), fx.line() == null, earliest);
         }
         return new AssetTradeServiceDto.TradePreview(
             soldCost, realized, cashDelta, cashNow + shortfall + cashDelta, funding,
-            currencyOf(asset), fundingCurrency);
+            currencyOf(asset), fundingCurrency).withEarliestTradeAt(earliest);
+    }
+
+    /**
+     * 이 매매를 받아들이는 가장 이른 시각 — 자산의 시작 잔액(INIT) 앵커 시각([userClock], 분 단위).
+     *
+     * <p>시작 잔액은 "만든 시각의 잔액" 이다. 그보다 이른 매매의 예수금 flow 는 잔액 집계에서 INIT 앵커에 가려
+     * 사라진다(QA 2026-12-03 — 19:13 에 만든 계좌에 같은 날 10:00 · 12:00 매매를 넣으니 예수금이 0 으로 남았다).
+     * 그래서 그 앞의 매매는 저장 전에 막는다(사용자 결정).
+     *
+     * <p>기준은 자산의 create_at 이 아니라 INIT 앵커다 — create_at 은 [UTC] 라 [userClock] 인 매매 시각과 9시간
+     * 어긋나고, 가리는 주체가 바로 INIT 앵커다(분 단위로 내려 찍혀 같은 분의 매매도 잔액에 잡힌다).
+     *
+     * <p>기초 보유(OPENING)는 제한하지 않는다(null) — 예수금을 움직이지 않아 가려질 flow 가 없고, 뜻 자체가
+     * "앱을 쓰기 전부터 갖고 있던 보유" 다. 앵커가 없는 자산(옛 데이터)도 null.
+     */
+    private LocalDateTime earliestTradeAt(Asset asset, TradeType type) {
+        return type == TradeType.OPENING ? null : balanceHistoryService.initAnchorAt(asset);
+    }
+
+    /** 매매 시각이 하한보다 이르면 400 — 문구에 자산을 만든 시각을 넣는다. 같은 시각은 된다. */
+    private void requireNotBeforeAssetCreated(LocalDateTime earliest, LocalDateTime tradeAt) {
+        if (earliest == null || tradeAt == null || !tradeAt.isBefore(earliest)) {
+            return;
+        }
+        DeskErrorCode code = DeskErrorCode.ASSET_TRADE_BEFORE_ASSET_CREATED;
+        throw new InvalidValueException(code,
+            messageResolver.getMessage(code, earliest.format(CREATED_AT_FORMAT)));
     }
 
     /**

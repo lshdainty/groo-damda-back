@@ -156,14 +156,19 @@ public final class AssetTradeApiDto {
         /** 서버가 정할 원화 수수료. 환율을 모르면 null */
         Long feeKrw,
         /** 저장하면 외화 예수금 줄이 새로 생긴다 */
-        Boolean fxLineCreated
+        Boolean fxLineCreated,
+        /**
+         * [userClock] 받아들이는 가장 이른 거래일시 — 자산을 만든 시각(분 단위, 이 시각 자체는 된다).
+         * 날짜 선택기의 하한으로 쓴다. 제한이 없으면 null. 자산 응답의 createAt 은 [UTC] 라 이 자리에 못 쓴다.
+         */
+        LocalDateTime earliestTradeAt
     ) {
         public static TradePreviewResponse from(AssetTradeServiceDto.TradePreview p) {
             return new TradePreviewResponse(
                 p.soldCost(), p.realizedPl(), p.cashDelta(), p.cashAfter(), p.fundingAmount(),
                 p.cashCurrency(), p.fundingCurrency(),
                 p.fxCurrency(), p.fxBefore(), p.fxDelta(), p.fxAfter(), p.amountKrw(), p.feeKrw(),
-                p.fxLineCreated());
+                p.fxLineCreated(), p.earliestTradeAt());
         }
     }
 }
