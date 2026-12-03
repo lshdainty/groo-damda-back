@@ -379,6 +379,11 @@ public class AssetServiceImpl implements AssetService {
 
         Asset asset = findAssetOrThrow(assetId);
         validateAssetOwnership(asset, userRowId);
+        // 지운 자산은 고치지 않는다(결정 E) — 보유를 실어 보내면 지운 자산에 활성 보유가 다시 생긴다.
+        // 공용 findAssetOrThrow 는 그대로 둔다: 지운 자산의 이체를 지우는 경로가 그 메서드를 쓴다.
+        if (asset.getIsDeleted() == YNType.Y) {
+            throw new EntityNotFoundException(DeskErrorCode.ASSET_NOT_FOUND);
+        }
 
         // 실린 칸만 바꾼다 — 안 온 칸은 지금 값이 그대로 남는다(QA #96).
         // 조회가 필요한 칸(카드 카탈로그·결제 계좌)은 실렸을 때만 찾는다.

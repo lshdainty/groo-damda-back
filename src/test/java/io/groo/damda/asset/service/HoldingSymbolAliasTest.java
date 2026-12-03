@@ -543,6 +543,21 @@ class HoldingSymbolAliasTest {
 
     // === E: 자산 삭제 ============================================================
 
+    @Test
+    @DisplayName("결제 계좌가 지운 자산이면 매수 저장 · 미리보기 모두 ASSET_NOT_FOUND(404)")
+    void deletedSettlementAssetIsNotFound() {
+        Long investId = account().getRowId();
+        Asset bank = em.persist(Asset.createAsset(user, "통장", AssetType.BANK_ACCOUNT, 0L, "KRW",
+            null, null, null, null, 0, YNType.Y, null, null, null, null));
+        assets.deleteAsset(bank.getRowId(), userId);
+        CreateTradeCommand buy = new CreateTradeCommand(userId, investId, TradeType.BUY, HoldingType.STOCK,
+            null, "APPLE INC", false, BigDecimal.ONE, 1_000L, 0L, NOW, null, bank.getRowId());
+
+        assertNotFound(() -> trades.createTrade(buy));
+        assertNotFound(() -> trades.previewTrade(buy));
+        assertThat(active(investId)).isEmpty();
+    }
+
     @Nested
     @DisplayName("자산 삭제 — 보유 · 외화 줄은 함께 지우고 매매는 남긴다, 지운 자산은 404")
     class DeleteAsset {
@@ -583,7 +598,10 @@ class HoldingSymbolAliasTest {
             assertNotFound(() -> trades.deleteTrade(tradeId, userId));
             assertNotFound(() -> assets.getAsset(assetId, userId));
 
-            // 취소가 막혔으니 보유가 되살아나지 않는다.
+            assertNotFound(() -> update(assetId, List.of(
+                manual(null, HoldingType.STOCK, "APPLE INC", 1L, "1", null, null, null))));
+
+            // 취소 · 수정이 막혔으니 보유가 되살아나지 않는다.
             assertThat(active(assetId)).isEmpty();
             assertThat(DeskErrorCode.ASSET_NOT_FOUND.getHttpStatus().value()).isEqualTo(404);
         }

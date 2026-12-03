@@ -541,11 +541,15 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         long funding = 0L;
         String fundingCurrency = null;
         if (command.tradeType() == TradeType.BUY && command.settlementAssetRowId() != null) {
-            // 미리보기는 폼을 막지 않는다 — 결제 계좌를 못 찾으면 원화 계좌로 보고 계산한다.
+            // 없는(지운) 결제 계좌는 저장과 같이 404 다 — 미리보기만 통과시키면 저장에서야 막힌다(결정 E 보강).
+            // findById 는 지운 자산을 돌려주지 않으므로 "지움" 과 "없음" 이 같은 길로 온다.
+            // 남의 계좌는 종전대로 폼을 막지 않고 원화 계좌로 보고 계산한다(저장이 403 으로 막는다).
             Asset settlement = assetRepository.findById(command.settlementAssetRowId())
-                .filter(s -> s.getUser() != null
-                    && Objects.equals(s.getUser().getRowId(), command.userRowId()))
-                .orElse(null);
+                .orElseThrow(() -> new EntityNotFoundException(DeskErrorCode.ASSET_NOT_FOUND));
+            if (settlement.getUser() == null
+                    || !Objects.equals(settlement.getUser().getRowId(), command.userRowId())) {
+                settlement = null;
+            }
             fundingCurrency = settlement != null ? currencyOf(settlement) : "KRW";
             shortfall = Math.max(0L, -cashDelta - cashNow);
             if (shortfall > 0L) {
@@ -730,6 +734,9 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         if (!Objects.equals(settlement.getUser().getRowId(), userRowId)) {
             throw new InvalidValueException(DeskErrorCode.ASSET_ACCESS_DENIED);
         }
+        // 지운 계좌에서 돈이 나가게 두면 충당 이체가 지운 자산에 쌓인다(결정 E 보강). findById 가 이미 지운 자산을
+        // 빼지만(위 404), 저장소 구현에 기대지 않고 한 번 더 본다.
+        requireNotDeleted(settlement);
         return settlement;
     }
 
