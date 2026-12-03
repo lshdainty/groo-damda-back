@@ -26,4 +26,17 @@ public interface AssetHoldingRepository extends JpaRepository<AssetHolding, Long
         order by h.sortOrder asc, h.rowId asc
         """)
     List<AssetHolding> findActiveByAssets(@Param("assetRowIds") List<Long> assetRowIds);
+
+    /**
+     * 자산의 보유 <b>전부</b> — 지워진 행까지. 매매 내역 이름 붙이기 전용(질의 1회).
+     *
+     * <p>매매는 보유 행 아이디(holding_row_id)로 종목 정체(시장코드 · 종목코드 · 별칭)를 찾는다. 다 팔아
+     * 지워진 종목의 매매도 이름이 언어를 따라야 해서 삭제 행을 빼지 않는다.
+     */
+    @Query("""
+        select h from AssetHolding h
+        where h.asset.rowId = :assetRowId
+        order by h.rowId asc
+        """)
+    List<AssetHolding> findAllByAssetIncludingDeleted(@Param("assetRowId") Long assetRowId);
 }

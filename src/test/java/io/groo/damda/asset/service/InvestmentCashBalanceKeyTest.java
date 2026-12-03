@@ -256,7 +256,7 @@ class InvestmentCashBalanceKeyTest {
     void withNamesKeepsDecimalPrecision() {
         var info = new AssetServiceDto.HoldingInfo(1L, HoldingType.CRYPTO, true, "NAS", "BTC",
             new BigDecimal("0.00012345"), null, null, 900_000L, new BigDecimal("7290000000.00000000"), 0,
-            null, null);
+            null, null, null);
 
         var named = info.withNames("비트코인", "BITCOIN");
 

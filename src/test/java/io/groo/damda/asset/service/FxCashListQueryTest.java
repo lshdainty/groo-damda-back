@@ -99,7 +99,8 @@ class FxCashListQueryTest {
             mock(SecuritiesPriceProviders.class),
             new StockMasterResolver(stockMasterRepository),
             new PaymentScheduleService(mock(AssetPaymentDayHistoryRepository.class)),
-            new ServiceClock("Asia/Seoul"));
+            new ServiceClock("Asia/Seoul"),
+            mock(io.groo.damda.asset.repository.AssetTradeRepository.class));
         user = em.persist(User.createUser(null, "fx-user", "테스터", "fx@hangroo.io"));
     }
 

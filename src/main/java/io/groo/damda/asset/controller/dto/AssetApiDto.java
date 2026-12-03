@@ -235,6 +235,16 @@ public class AssetApiDto {
     /**
      * 투자 보유 입력 — linked=true: tossSymbol+quantity / false: holdingName+holdingValue(quantity 선택).
      * holdingType 미지정은 STOCK 으로 본다(구버전 클라이언트 하위호환).
+     *
+     * <p><b>linked 는 "실시간 시세로 평가하나" 만 뜻한다</b>(2026-12-03 결정 D). 수동 줄(linked=false)도
+     * STOCK 이면 종목코드({@code marketCode} · {@code tossSymbol})를 가질 수 있다 — 종목 검색으로 고른 줄이다.
+     * 수동 줄의 코드와 {@code holdingAlias} 는 다음 규칙을 따른다(옛 웹은 수동 줄에 코드를 null 로, 옛 앱은
+     * 키 없이 보낸다 — 그 저장이 코드를 지우면 안 된다).
+     * <ul>
+     *   <li>키 없음 · {@code null} → 지금 값 유지(새 줄이면 없음)</li>
+     *   <li>빈 문자열 {@code ""} → 해제({@code tossSymbol: ""} 은 시장코드도 함께 뗀다)</li>
+     *   <li>값 → 그 값. {@code tossSymbol} 은 STOCK 만 — GOLD · CRYPTO 에 오면 400</li>
+     * </ul>
      */
     public record HoldingRequest(
         /** 기존 보유 행 아이디 — 보내면 제자리 수정돼 원가와 매매 이력 연결이 유지된다. */
@@ -267,12 +277,19 @@ public class AssetApiDto {
          * 조용히 사라진다. 앱은 이 필드를 <b>일부러 안 싣고</b> 배열 순서에 기댄다
          * ({@code asset_repository.dart} 의 {@code _holdingBody}) — 그 계약을 그대로 지킨다.
          */
-        Integer sortOrder
+        Integer sortOrder,
+        /**
+         * 사용자 별칭 — <b>선택</b>. 키 없음 · null = 유지, {@code ""} = 해제, 값 = 그 이름(100자까지).
+         * 사용자가 줄 이름을 고치면 holdingName 이 아니라 여기에 싣는다 — holdingName 은 수동 줄의 매매 키라
+         * 바꾸면 이름으로 보내는 매매가 그 줄을 못 찾는다.
+         */
+        @Schema(nullable = true, example = "내 애플")
+        String holdingAlias
     ) {
         public AssetServiceDto.HoldingCommand toCommand() {
             return new AssetServiceDto.HoldingCommand(
                 rowId, holdingType, linked, marketCode, tossSymbol, quantity,
-                holdingName, holdingValue, totalCost, sortOrder);
+                holdingName, holdingValue, totalCost, sortOrder, holdingAlias);
         }
 
         public static List<AssetServiceDto.HoldingCommand> toCommands(List<HoldingRequest> requests) {
@@ -308,13 +325,16 @@ public class AssetApiDto {
         String nameKr,
         /** 종목 마스터 영문명 — 국내 종목은 대개 null. 로케일에 따라 고르는 건 클라이언트 몫이다. */
         @Schema(nullable = true, example = "SAMSUNG ELECTRONICS")
-        String nameEn
+        String nameEn,
+        /** 사용자 별칭 — 없으면 null. 표시 순서: 별칭 → 언어별 마스터 이름 → holdingName → 코드. */
+        @Schema(nullable = true, example = "내 애플")
+        String holdingAlias
     ) {
         public static HoldingResponse from(AssetServiceDto.HoldingInfo h) {
             return new HoldingResponse(
                 h.rowId(), h.holdingType(), h.linked(), h.marketCode(), h.symbol(), h.quantity(),
                 h.holdingName(), h.holdingValue(), h.totalCost(), h.avgPrice(), h.sortOrder(),
-                h.nameKr(), h.nameEn());
+                h.nameKr(), h.nameEn(), h.holdingAlias());
         }
     }
 

@@ -100,7 +100,8 @@ class HoldingMasterNamesQueryTest {
             mock(SecuritiesPriceProviders.class),
             new StockMasterResolver(stockMasterRepository),
             new PaymentScheduleService(mock(AssetPaymentDayHistoryRepository.class)),
-            new ServiceClock("Asia/Seoul"));
+            new ServiceClock("Asia/Seoul"),
+            mock(io.groo.damda.asset.repository.AssetTradeRepository.class));
         user = em.persist(User.createUser(null, "names-user", "테스터", "names@hangroo.io"));
     }
 

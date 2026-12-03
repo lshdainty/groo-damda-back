@@ -85,6 +85,8 @@ public class AssetServiceImpl implements AssetService {
     private final io.groo.damda.card.service.PaymentScheduleService paymentScheduleService;
     // 닫힌 회차 판정의 "오늘" — 자정 배치와 같은 서울 시계(D11).
     private final io.groo.core.time.ServiceClock serviceClock;
+    /** 수동 줄을 연동 줄과 합칠 때 매매의 보유 행 아이디를 옮긴다(승격 합치기). */
+    private final io.groo.damda.asset.repository.AssetTradeRepository assetTradeRepository;
 
     @Override
     @Transactional
@@ -122,11 +124,14 @@ public class AssetServiceImpl implements AssetService {
         // asset.initial_balance 에도 이 값이 그대로 들어가 recordInit 의 앵커와 어긋나지 않는다.
         Long balance = command.balance() == null ? null
             : AssetSignPolicy.normalizeBalance(command.assetType(), command.isOverdraft(), command.balance());
+        // 기존 행이 없으니 "유지" 는 "없음" 이다. 같은 종목의 수동(코드 있음) 줄과 연동 줄은 여기서 한 줄로 합친다.
+        List<HoldingPlan> holdingPlans = holdingCommands == null ? null : planHoldings(List.of(), holdingCommands);
+        List<AssetServiceDto.HoldingCommand> plannedCommands = commandsOf(holdingPlans);
         Long holdingValuation = null;
         if (command.assetType() == AssetType.INVESTMENT
-            && holdingCommands != null && !holdingCommands.isEmpty()) {
-            Long computed = computeInvestmentBalance(command.userRowId(), holdingCommands);
-            holdingValuation = computed != null ? computed : manualHoldingsSum(holdingCommands);
+            && plannedCommands != null && !plannedCommands.isEmpty()) {
+            Long computed = computeInvestmentBalance(command.userRowId(), plannedCommands);
+            holdingValuation = computed != null ? computed : manualHoldingsSum(plannedCommands);
             balance = 0L; // 예수금은 비어서 시작 — 증권계좌에 넣은 돈은 이체로 들어온다
         }
         // 외화 예수금의 원화 평가도 HOLDING 앵커에 들어간다(길 A — 평가는 원화). 원화 예수금(CASH)과는 다른 칸이다.
@@ -165,7 +170,7 @@ public class AssetServiceImpl implements AssetService {
         assetRepository.save(asset);
         // 신용카드는 처음부터 이 결제일 — 나중에 바꾸면 그 뒤 회차부터만 바뀐다(D5).
         paymentScheduleService.initialize(asset);
-        List<AssetServiceDto.HoldingInfo> holdings = withMasterNames(saveHoldings(asset, holdingCommands));
+        List<AssetServiceDto.HoldingInfo> holdings = withMasterNames(saveHoldings(asset, holdingPlans));
         List<AssetServiceDto.FxCashInfo> fxLines = saveFxCash(asset, fxCommands);
         // 잔액 이력: 초기 예수금 절대 앵커 + (보유가 있으면) 평가금액 앵커
         LocalDateTime createdAt = userClock.now(command.userRowId());
@@ -354,6 +359,10 @@ public class AssetServiceImpl implements AssetService {
 
         Asset asset = findAssetOrThrow(assetId);
         validateAssetOwnership(asset, userRowId);
+        // 지운 자산은 없는 자산이다 — 상세를 열어 두면 그 화면에서 매매 · 편집이 이어져 지운 보유가 되살아난다.
+        if (asset.getIsDeleted() == YNType.Y) {
+            throw new EntityNotFoundException(DeskErrorCode.ASSET_NOT_FOUND);
+        }
         LocalDateTime now = userClock.now(userRowId);
         List<AssetHolding> all = assetHoldingRepository.findActiveByAsset(assetId);
         return withCardState(AssetServiceDto.AssetInfo.from(asset, withMasterNames(holdingInfos(tradableOf(all))),
@@ -412,12 +421,17 @@ public class AssetServiceImpl implements AssetService {
         // 보유 행은 한 번만 읽어 종목 · 외화 줄로 나눈다(동기화 · 응답이 같은 목록을 쓴다).
         List<AssetHolding> existingAll = assetHoldingRepository.findActiveByAsset(assetId);
         List<AssetHolding> existingFx = fxOf(existingAll);
+        // 보유 저장 계획 — 기존 행과 짝을 짓고, 수동 줄의 "키 없음 = 유지"(종목코드 · 별칭)를 기존 값으로 채우고,
+        // 같은 종목의 수동(코드 있음) 줄과 연동 줄을 한 줄로 합친다. 평가액 산정과 저장이 같은 목록을 본다.
+        List<HoldingPlan> holdingPlans = holdingCommands != null
+            ? planHoldings(tradableOf(existingAll), holdingCommands) : null;
+        List<AssetServiceDto.HoldingCommand> plannedCommands = commandsOf(holdingPlans);
         long oldFx = existingFx.stream()
             .mapToLong(h -> h.getHoldingValue() != null ? h.getHoldingValue() : 0L).sum();
         long newFx = fxCommands != null ? fxValueSum(fxCommands) : oldFx;
         Long holdingValuation = null;
         if (investHoldings) {
-            Long computed = computeInvestmentBalance(userRowId, holdingCommands);
+            Long computed = computeInvestmentBalance(userRowId, plannedCommands);
             // 시세를 못 구하면 지금 평가를 유지하되 외화 몫만 새 값으로 바꾼다 — 외화 평가는 시세와 무관하다.
             holdingValuation = computed != null ? computed + newFx : current.holding() - oldFx + newFx;
         } else if (fxCommands != null && effectiveType == AssetType.INVESTMENT) {
@@ -521,8 +535,8 @@ public class AssetServiceImpl implements AssetService {
         // 있으면 제자리 수정, 없으면 신규, 안 온 건 삭제. 통째로 갈아끼우면 row_id 가 매번 바뀌어
         // 거래(asset_trade)를 이름으로 묶을 수밖에 없고, 종목명을 고치는 순간 원가와 이력이 끊긴다.
         List<AssetServiceDto.HoldingInfo> holdings;
-        if (holdingCommands != null) {
-            holdings = syncHoldings(asset, tradableOf(existingAll), holdingCommands);
+        if (holdingPlans != null) {
+            holdings = syncHoldings(asset, tradableOf(existingAll), holdingPlans);
         } else {
             holdings = holdingInfos(tradableOf(existingAll));
         }
@@ -546,6 +560,13 @@ public class AssetServiceImpl implements AssetService {
         Asset asset = findAssetOrThrow(assetId);
         validateAssetOwnership(asset, userRowId);
         asset.deleteAsset();
+        // 보유(종목 · 외화 예수금 줄)도 함께 지운다(2026-12-03 결정 E) — 남겨 두면 활성 보유가 지운 자산에 매달려
+        // 종목 집계 · 스냅샷 대상에 섞인다. 매매 기록은 아래 이유로 남긴다.
+        int holdingsDeleted = 0;
+        for (AssetHolding h : assetHoldingRepository.findActiveByAsset(assetId)) {
+            h.deleteHolding();
+            holdingsDeleted++;
+        }
         // 투자 자산이어도 그 매매 기록과 앱이 만든 기록(실현손익 지출 · 예수금 충당 이체)은 지우지 않는다.
         // 잔액은 "최신 앵커 + 그 뒤 흐름 합" 이라 충당 이체를 지우면 은행 잔액이 과거 충당액만큼
         // 올라가 보이고, 실현손익 지출을 지우면 지난 달 수입·지출 합계가 바뀐다. 대신 자산이 지워진 뒤엔
@@ -560,7 +581,7 @@ public class AssetServiceImpl implements AssetService {
             }
         }
 
-        log.info("자산 삭제 완료: assetId={}, 연결 끊은 카드={}", assetId, detached);
+        log.info("자산 삭제 완료: assetId={}, 지운 보유={}, 연결 끊은 카드={}", assetId, holdingsDeleted, detached);
     }
 
     /**
@@ -596,7 +617,9 @@ public class AssetServiceImpl implements AssetService {
         for (int i = 0; i < holdings.size(); i++) {
             AssetServiceDto.HoldingCommand hc = holdings.get(i);
             boolean linked = Boolean.TRUE.equals(hc.linked());
-            String symbol = AssetHolding.normalizeKey(hc.symbol());
+            // 연동 줄의 종목코드는 매매 키라 비면 안 된다(아래 400). 수동 줄은 "null = 유지, 빈 값 = 해제" 라
+            // 빈 문자열을 null 로 접으면 해제 뜻이 사라진다 — 빈 값은 "" 로 남긴다.
+            String symbol = linked ? AssetHolding.normalizeKey(hc.symbol()) : normalizePatchCode(hc.symbol());
             String holdingName = hc.holdingName() == null
                 ? null : NameNormalizer.require(hc.holdingName(), FieldLimits.WIDE_NAME_MAX);
             // 연동인데 종목코드가 비면 유일성 키가 통째로 비어, 같은 종목이 몇 줄이든 들어온다
@@ -606,7 +629,8 @@ public class AssetServiceImpl implements AssetService {
             }
             AssetServiceDto.HoldingCommand normalized = new AssetServiceDto.HoldingCommand(
                 hc.rowId(), hc.holdingType(), hc.linked(), hc.marketCode(), symbol,
-                hc.quantity(), holdingName, hc.holdingValue(), hc.totalCost(), hc.sortOrder());
+                hc.quantity(), holdingName, hc.holdingValue(), hc.totalCost(), hc.sortOrder(),
+                normalizePatchText(hc.holdingAlias()));
             String key = AssetHolding.uniquenessKey(linked, linked ? symbol : holdingName);
             // 키를 못 만드는 입력(미연동인데 항목명이 없다)은 접지 않고 자리만 지킨다 —
             // 접으면 validateHoldings 가 거절할 입력이 조용히 사라진다. "?" 로 시작하는 자리표는
@@ -616,18 +640,46 @@ public class AssetServiceImpl implements AssetService {
         return List.copyOf(folded.values());
     }
 
-    /** 같은 종목으로 접힌 두 줄을 하나로 — 값은 뒤엣것, 행 식별자는 앞엣것. */
+    /**
+     * 같은 종목으로 접힌 두 줄을 하나로 — 값은 뒤엣것, 행 식별자는 앞엣것.
+     * "null = 유지" 칸(수동 줄의 종목코드 · 별칭)은 뒤엣줄이 안 실었으면 앞엣줄 값을 쓴다.
+     */
     private static AssetServiceDto.HoldingCommand mergeDuplicateHolding(
             AssetServiceDto.HoldingCommand first, AssetServiceDto.HoldingCommand later) {
+        boolean laterCode = later.symbol() != null;
         // rowId 만 앞엣것을 살린다. 뒤엣줄이 rowId 없이 왔다고 새 행을 만들면 기존 행이 삭제되고
         // 새 행이 생겨 거래(asset_trade)가 가리키던 보유가 끊긴다.
         // 자리(sortOrder)도 앞엣것이다 — 접힌 행은 목록에서 <b>앞엣줄이 있던 자리</b>에 남는다
         // (LinkedHashMap 이 첫 등장 위치를 지킨다). 뒤엣줄 값을 쓰면 화면에서 본 자리와 어긋난다.
         return new AssetServiceDto.HoldingCommand(
             first.rowId() != null ? first.rowId() : later.rowId(),
-            later.holdingType(), later.linked(), later.marketCode(), later.symbol(),
+            later.holdingType(), later.linked(),
+            laterCode ? later.marketCode() : first.marketCode(), laterCode ? later.symbol() : first.symbol(),
             later.quantity(), later.holdingName(), later.holdingValue(), later.totalCost(),
-            first.sortOrder() != null ? first.sortOrder() : later.sortOrder());
+            first.sortOrder() != null ? first.sortOrder() : later.sortOrder(),
+            later.holdingAlias() != null ? later.holdingAlias() : first.holdingAlias());
+    }
+
+    /** 수동 줄 종목코드의 Patch 다듬기 — null 은 null(유지), 공백뿐이면 ""(해제), 값이면 대문자 · 앞뒤공백 제거. */
+    private static String normalizePatchCode(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String key = AssetHolding.normalizeKey(raw);
+        return key == null ? "" : key;
+    }
+
+    /** 별칭의 Patch 다듬기 — null 은 null(유지), 공백뿐이면 ""(해제), 값이면 앞뒤공백 제거(대소문자는 그대로). */
+    private static String normalizePatchText(String raw) {
+        return raw == null ? null : raw.trim();
+    }
+
+    /** Patch 를 지금 값에 얹는다 — null = 유지, "" = 해제(null), 값 = 그 값. */
+    private static String applyPatch(String patch, String current) {
+        if (patch == null) {
+            return current;
+        }
+        return patch.isEmpty() ? null : patch;
     }
 
     /**
@@ -663,6 +715,15 @@ public class AssetServiceImpl implements AssetService {
                 throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
             }
             if (hc.totalCost() != null && hc.totalCost() < 0) {
+                throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
+            }
+            // 종목코드는 주식 줄만 가진다(결정 D) — 금 · 코인은 종목 마스터에 없다. 해제("")는 어느 유형이든 받는다.
+            boolean hasCode = (hc.symbol() != null && !hc.symbol().isBlank())
+                || (hc.marketCode() != null && !hc.marketCode().isBlank());
+            if (hasCode && type != HoldingType.STOCK) {
+                throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
+            }
+            if (hc.holdingAlias() != null && hc.holdingAlias().trim().length() > FieldLimits.WIDE_NAME_MAX) {
                 throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
             }
 
@@ -747,68 +808,268 @@ public class AssetServiceImpl implements AssetService {
     }
 
     /**
-     * 보유 목록을 맞춘다 — 있으면 제자리 수정, 없으면 신규, 안 온 건 삭제.
+     * 보유 한 줄의 저장 계획.
      *
-     * <p>짝을 찾는 순서는 <b>rowId → 종목 식별자</b> 다. row_id 가 유지돼야 거래(asset_trade)가
-     * 보유를 안정적으로 가리킬 수 있다. 통째로 갈아끼우면 id 가 매번 바뀌어 이름으로 묶게 되고,
-     * 종목명을 고치는 순간 끊긴다.
-     *
-     * <p>식별자로 한 번 더 찾는 이유: 편집 폼이 rowId 를 안 실어 보내는 경로(가져오기·구버전 앱·
-     * 폼이 줄을 다시 그린 경우)가 있고, 그때 같은 종목을 새 행으로 만들면 한 자산에 같은 종목이
-     * 두 줄로 남는다. 입력은 이미 {@link #normalizeHoldings} 가 접어 놓았으므로 여기 들어오는
-     * 목록에는 같은 식별자가 두 번 나오지 않는다.
+     * @param command        <b>완성된</b> 값 — 수동 줄의 "null = 유지"(종목코드 · 별칭)가 기존 값으로 채워져 있다
+     * @param target         제자리에서 고칠 기존 행. null 이면 새 행
+     * @param absorbed       이 줄로 합쳐 없앨 기존 행(승격 합치기). 보통 비어 있다
+     * @param relinkSources  매매의 보유 행 아이디를 {@code target} 으로 옮길 기존 행(합치기 그룹 전체). 보통 비어 있다
      */
-    private List<AssetServiceDto.HoldingInfo> syncHoldings(Asset asset, List<AssetHolding> existing,
-                                                           List<AssetServiceDto.HoldingCommand> holdings) {
+    private record HoldingPlan(AssetServiceDto.HoldingCommand command, AssetHolding target,
+                               List<AssetHolding> absorbed, List<AssetHolding> relinkSources) {
+        static HoldingPlan of(AssetServiceDto.HoldingCommand command, AssetHolding target) {
+            return new HoldingPlan(command, target, List.of(), List.of());
+        }
+    }
+
+    private static List<AssetServiceDto.HoldingCommand> commandsOf(List<HoldingPlan> plans) {
+        return plans == null ? null : plans.stream().map(HoldingPlan::command).toList();
+    }
+
+    /**
+     * 보유 입력(다듬고 접은 것)을 저장 계획으로 바꾼다 — 짝짓기 → Patch 채우기 → 승격 합치기.
+     *
+     * <ol>
+     *   <li><b>짝짓기</b> — rowId → 종목 식별자 순(종전 {@code syncHoldings} 와 같은 규칙).</li>
+     *   <li><b>Patch 채우기</b> — 수동 줄의 종목코드 · 별칭은 null 이면 짝 행의 값을 잇고, "" 이면 지운다.
+     *       옛 웹은 수동 줄에 {@code tossSymbol: null} 을, 옛 앱은 키 없이 보내므로 이게 없으면 편집 저장 한 번에
+     *       코드가 지워진다. 금 · 코인은 코드를 갖지 않는다.</li>
+     *   <li><b>승격 합치기</b> — 같은 종목코드의 연동 줄과 수동(코드 있음) 줄이 한 요청에 함께 오면 연동 한 줄로
+     *       합친다(수량 · 원가 합산). 구독 뒤 편집 폼에서 같은 종목을 검색해 연동 줄로 더한 경우다.</li>
+     * </ol>
+     */
+    private List<HoldingPlan> planHoldings(List<AssetHolding> existing, List<AssetServiceDto.HoldingCommand> holdings) {
+        List<AssetHolding> matched = matchExisting(existing, holdings);
+        List<AssetServiceDto.HoldingCommand> resolved = new ArrayList<>(holdings.size());
+        for (int i = 0; i < holdings.size(); i++) {
+            resolved.add(resolveHoldingPatches(holdings.get(i), matched.get(i)));
+        }
+        return mergePromotions(resolved, matched);
+    }
+
+    /**
+     * 요청 줄마다 고칠 기존 행을 찾는다 — <b>rowId → 종목 식별자</b> 순.
+     *
+     * <p>row_id 가 유지돼야 거래(asset_trade)가 보유를 안정적으로 가리킬 수 있다. 식별자로 한 번 더 찾는 이유:
+     * 편집 폼이 rowId 를 안 실어 보내는 경로(가져오기 · 구버전 앱 · 폼이 줄을 다시 그린 경우)가 있고, 그때 같은
+     * 종목을 새 행으로 만들면 삭제가 커밋되기 전에 새 행이 먼저 들어가 DB 유일성에 걸린다.
+     * 같은 행을 두 줄이 가져가면 뒤엣줄은 못 찾은 것으로 본다.
+     *
+     * @return 요청과 같은 길이 · 같은 순서. 못 찾은 자리는 null
+     */
+    private static List<AssetHolding> matchExisting(List<AssetHolding> existing,
+                                                    List<AssetServiceDto.HoldingCommand> holdings) {
         // existing 은 종목 줄만이다(외화 예수금 줄 제외) — 외화 줄은 목록에 없다는 이유로 지워지면 안 된다.
         Map<Long, AssetHolding> byId = existing.stream()
             .filter(h -> h.getRowId() != null)
             .collect(Collectors.toMap(AssetHolding::getRowId, h -> h, (a, b) -> a));
-        // 원가는 매수·매도가 쌓은 값이고 편집 폼이 늘 보내오지는 않는다. rowId 로 못 찾는
-        // 신규 행이면 종목 식별자로라도 이어 붙인다 — 안 그러면 다음 매도에서 대금 전액이 이익이 된다.
-        Map<String, Long> costByKey = existing.stream()
-            .filter(h -> h.uniquenessKey() != null && h.getTotalCost() != null)
-            .collect(Collectors.toMap(AssetHolding::uniquenessKey, AssetHolding::getTotalCost, (a, b) -> a));
-        // 원가만이 아니라 <b>행 자체</b>를 이어 붙일 자리. rowId 를 안 실어 보내는 요청
-        // (가져오기·구버전 앱·폼이 줄을 다시 그린 경우)이 오면 종전에는 같은 종목이 새 행으로
-        // 생기고 옛 행은 삭제됐다 — row_id 가 바뀌어 거래 연결이 끊기고, 삭제가 커밋되기 전에
-        // 새 행이 먼저 들어가면 DB 유일성에 걸려 저장 전체가 실패한다.
         Map<String, AssetHolding> byKey = new LinkedHashMap<>();
         for (AssetHolding h : existing) {
             if (h.uniquenessKey() != null) {
                 byKey.putIfAbsent(h.uniquenessKey(), h);
             }
         }
-
-        List<AssetServiceDto.HoldingInfo> result = new ArrayList<>(holdings.size());
-        Set<AssetHolding> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        for (int i = 0; i < holdings.size(); i++) {
-            AssetServiceDto.HoldingCommand hc = holdings.get(i);
+        Set<AssetHolding> taken = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        List<AssetHolding> matched = new ArrayList<>(holdings.size());
+        for (AssetServiceDto.HoldingCommand hc : holdings) {
             boolean linked = Boolean.TRUE.equals(hc.linked());
             AssetHolding found = hc.rowId() != null ? byId.get(hc.rowId()) : null;
-            // 같은 행을 두 줄이 가져가면(같은 rowId 를 두 번 보낸 요청) 뒤엣줄은 못 찾은 것으로 본다 —
-            // 한 행에 두 줄을 겹쳐 쓰면 응답에는 두 줄인데 DB 에는 한 행만 남는다.
-            if (found != null && kept.contains(found)) {
+            if (found != null && taken.contains(found)) {
                 found = null;
             }
             if (found == null) {
                 AssetHolding sameKey = byKey.get(
                     AssetHolding.uniquenessKey(linked, linked ? hc.symbol() : hc.holdingName()));
-                if (sameKey != null && !kept.contains(sameKey)) {
+                if (sameKey != null && !taken.contains(sameKey)) {
                     found = sameKey;
                 }
             }
             if (found != null) {
+                taken.add(found);
+            }
+            matched.add(found);
+        }
+        return matched;
+    }
+
+    /**
+     * 한 줄의 Patch 를 짝 행에 얹어 <b>완성된</b> 값으로 만든다.
+     *
+     * <ul>
+     *   <li>연동 줄 — 종목코드는 요청 그대로(필수), 시장코드는 보낸 값 또는 심볼로 1회 확정, 이름 · 평가액은 없음.</li>
+     *   <li>수동 STOCK 줄 — 종목코드: null = 짝 행의 코드 · 시장 유지 / "" = 둘 다 해제 / 값 = 그 코드(시장은
+     *       보낸 값 → 심볼로 확정 → 짝 행이 같은 코드면 그 시장). {@code tossSymbol} 이 null 이면 {@code marketCode}
+     *       도 보지 않는다.</li>
+     *   <li>수동 금 · 코인 줄 — 코드 없음(유형을 바꾼 줄도 코드가 떨어진다).</li>
+     *   <li>별칭 — null = 유지 / "" = 해제 / 값 = 그 값. 유형 · 연동 여부와 무관하다.</li>
+     * </ul>
+     */
+    private AssetServiceDto.HoldingCommand resolveHoldingPatches(AssetServiceDto.HoldingCommand hc, AssetHolding target) {
+        HoldingType type = hc.holdingType() != null ? hc.holdingType() : HoldingType.STOCK;
+        String alias = applyPatch(hc.holdingAlias(), target != null ? target.getHoldingAlias() : null);
+        if (Boolean.TRUE.equals(hc.linked())) {
+            return new AssetServiceDto.HoldingCommand(hc.rowId(), type, true,
+                stockMasterResolver.confirmMarketCode(hc.marketCode(), hc.symbol()), hc.symbol(),
+                hc.quantity(), null, null, hc.totalCost(), hc.sortOrder(), alias);
+        }
+        String symbol = null;
+        String market = null;
+        if (type == HoldingType.STOCK) {
+            if (hc.symbol() == null) {
+                if (target != null) {
+                    symbol = target.getSymbol();
+                    market = target.getMarketCode();
+                }
+            } else if (!hc.symbol().isEmpty()) {
+                symbol = hc.symbol();
+                market = stockMasterResolver.confirmMarketCode(hc.marketCode(), symbol);
+                if (market == null && target != null && symbol.equalsIgnoreCase(target.getSymbol())) {
+                    market = target.getMarketCode();
+                }
+            }
+        }
+        return new AssetServiceDto.HoldingCommand(hc.rowId(), type, false, market, symbol,
+            hc.quantity(), hc.holdingName(), hc.holdingValue(), hc.totalCost(), hc.sortOrder(), alias);
+    }
+
+    /**
+     * 같은 종목코드의 연동 줄과 수동(코드 있음) 줄을 연동 한 줄로 합친다 — <b>요청에 둘 다 있을 때만</b>.
+     *
+     * <p>목록에서 빠진 수동 줄은 사용자가 지운 것이라 합치지 않는다(종전대로 삭제). 합친 줄은
+     * <ul>
+     *   <li>자리 — 연동 줄이 있던 자리. 행 — 연동 줄의 기존 행, 없으면 수동 줄의 기존 행을 승격(row_id 유지),
+     *       둘 다 새 줄이면 새 행.</li>
+     *   <li>수량 · 원가 — 합(BigDecimal · long). 원가는 줄마다 보낸 값, 없으면 그 짝 행의 원가.</li>
+     *   <li>별칭 — 연동 줄의 것, 없으면 수동 줄의 것.</li>
+     *   <li>나머지 기존 행은 지우고, 그 행을 가리키던 매매는 남는 행으로 옮긴다({@link #relinkTrades}).</li>
+     * </ul>
+     * "보유 = 기초 + 매매 변동분 합" 이 줄마다 성립하므로 합친 줄에서도 성립한다 — 나중의 재계산(replay)이
+     * 기초 몫을 맞게 뺀다.
+     */
+    private static List<HoldingPlan> mergePromotions(List<AssetServiceDto.HoldingCommand> resolved,
+                                                     List<AssetHolding> matched) {
+        Map<String, Integer> linkedAt = new HashMap<>();
+        for (int i = 0; i < resolved.size(); i++) {
+            AssetServiceDto.HoldingCommand c = resolved.get(i);
+            if (Boolean.TRUE.equals(c.linked()) && c.symbol() != null) {
+                linkedAt.putIfAbsent(AssetHolding.normalizeKey(c.symbol()), i);
+            }
+        }
+        Map<Integer, List<Integer>> members = new HashMap<>();
+        Set<Integer> mergedAway = new HashSet<>();
+        if (!linkedAt.isEmpty()) {
+            for (int j = 0; j < resolved.size(); j++) {
+                AssetServiceDto.HoldingCommand c = resolved.get(j);
+                if (Boolean.TRUE.equals(c.linked()) || c.symbol() == null || c.holdingType() != HoldingType.STOCK) {
+                    continue;
+                }
+                Integer at = linkedAt.get(AssetHolding.normalizeKey(c.symbol()));
+                if (at != null) {
+                    members.computeIfAbsent(at, k -> new ArrayList<>()).add(j);
+                    mergedAway.add(j);
+                }
+            }
+        }
+        List<HoldingPlan> plans = new ArrayList<>(resolved.size());
+        for (int i = 0; i < resolved.size(); i++) {
+            if (mergedAway.contains(i)) {
+                continue;
+            }
+            List<Integer> group = members.get(i);
+            plans.add(group == null
+                ? HoldingPlan.of(resolved.get(i), matched.get(i))
+                : mergeGroup(i, group, resolved, matched));
+        }
+        return plans;
+    }
+
+    private static HoldingPlan mergeGroup(int linkedIndex, List<Integer> manualIndexes,
+                                          List<AssetServiceDto.HoldingCommand> resolved, List<AssetHolding> matched) {
+        List<Integer> parts = new ArrayList<>();
+        parts.add(linkedIndex);
+        parts.addAll(manualIndexes);
+
+        AssetHolding survivor = null;
+        BigDecimal quantity = BigDecimal.ZERO;
+        long cost = 0L;
+        String alias = null;
+        List<AssetHolding> sources = new ArrayList<>();
+        for (int p : parts) {
+            AssetServiceDto.HoldingCommand c = resolved.get(p);
+            AssetHolding row = matched.get(p);
+            if (row != null) {
+                sources.add(row);
+                if (survivor == null) {
+                    survivor = row; // 연동 줄의 행이 먼저 — 없으면 처음 나온 수동 줄의 행을 승격한다
+                }
+            }
+            if (c.quantity() != null) {
+                quantity = quantity.add(c.quantity());
+            }
+            if (c.totalCost() != null) {
+                cost += c.totalCost();
+            } else if (row != null && row.getTotalCost() != null) {
+                cost += row.getTotalCost();
+            }
+            if (alias == null) {
+                alias = c.holdingAlias();
+            }
+        }
+        AssetServiceDto.HoldingCommand linked = resolved.get(linkedIndex);
+        AssetServiceDto.HoldingCommand merged = new AssetServiceDto.HoldingCommand(
+            survivor != null ? survivor.getRowId() : null, HoldingType.STOCK, true,
+            linked.marketCode(), linked.symbol(), quantity, null, null, cost, linked.sortOrder(), alias);
+        AssetHolding target = survivor;
+        List<AssetHolding> absorbed = sources.stream().filter(h -> h != target).toList();
+        return new HoldingPlan(merged, survivor, absorbed, List.copyOf(sources));
+    }
+
+    /**
+     * 계획대로 보유를 맞춘다 — 있으면 제자리 수정, 없으면 신규, 계획에 없는 기존 행은 삭제.
+     *
+     * <p>통째로 갈아끼우지 않는 이유: row_id 가 매번 바뀌면 거래(asset_trade)를 이름으로 묶을 수밖에 없고,
+     * 종목명을 고치는 순간 원가와 이력이 끊긴다.
+     *
+     * <p>매매 옮기기(승격 합치기)는 <b>행을 하나라도 고치기 전에</b> 끝낸다 — 매매 조회가 자동 flush 를 부르는데,
+     * 그때 반쯤 고친 행이 내려가면 아직 안 지운 행과 유일성이 부딪힐 수 있다.
+     */
+    private List<AssetServiceDto.HoldingInfo> syncHoldings(Asset asset, List<AssetHolding> existing,
+                                                           List<HoldingPlan> plans) {
+        // 원가는 매수·매도가 쌓은 값이고 편집 폼이 늘 보내오지는 않는다. 짝을 못 찾은 신규 행이면
+        // 종목 식별자로라도 이어 붙인다 — 안 그러면 다음 매도에서 대금 전액이 이익이 된다.
+        Map<String, Long> costByKey = existing.stream()
+            .filter(h -> h.uniquenessKey() != null && h.getTotalCost() != null)
+            .collect(Collectors.toMap(AssetHolding::uniquenessKey, AssetHolding::getTotalCost, (a, b) -> a));
+
+        for (HoldingPlan plan : plans) {
+            if (plan.target() != null && !plan.relinkSources().isEmpty()) {
+                relinkTrades(asset, plan.relinkSources(), plan.target().getRowId());
+            }
+        }
+
+        List<AssetServiceDto.HoldingInfo> result = new ArrayList<>(plans.size());
+        Set<AssetHolding> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (int i = 0; i < plans.size(); i++) {
+            HoldingPlan plan = plans.get(i);
+            AssetServiceDto.HoldingCommand hc = plan.command();
+            boolean linked = Boolean.TRUE.equals(hc.linked());
+            for (AssetHolding gone : plan.absorbed()) {
+                gone.deleteHolding();
+                kept.add(gone);
+            }
+            AssetHolding found = plan.target();
+            if (found != null) {
                 found.updateHolding(
                     hc.holdingType() != null ? hc.holdingType() : HoldingType.STOCK,
                     linked ? YNType.Y : YNType.N,
-                    confirmMarketCode(hc),
-                    linked ? hc.symbol() : null,
+                    hc.marketCode(),
+                    hc.symbol(),
                     hc.quantity(),
                     linked ? null : hc.holdingName(),
                     linked ? null : hc.holdingValue(),
                     hc.totalCost(),
-                    holdingOrder(hc, i));
+                    holdingOrder(hc, i),
+                    hc.holdingAlias());
                 kept.add(found);
                 result.add(AssetServiceDto.HoldingInfo.from(found));
                 continue;
@@ -817,13 +1078,15 @@ public class AssetServiceImpl implements AssetService {
                 asset,
                 hc.holdingType() != null ? hc.holdingType() : HoldingType.STOCK,
                 linked ? YNType.Y : YNType.N,
-                confirmMarketCode(hc),
-                linked ? hc.symbol() : null,
+                hc.marketCode(),
+                hc.symbol(),
+                // 미연동도 수량을 남긴다 — 몇 주·몇 g·몇 개인지는 평가액과 별개로 기록 가치가 있다(선택 입력).
                 hc.quantity(),
                 linked ? null : hc.holdingName(),
                 linked ? null : hc.holdingValue(),
                 resolveCost(hc, costByKey),
                 holdingOrder(hc, i));
+            created.changeAlias(hc.holdingAlias());
             assetHoldingRepository.save(created);
             result.add(AssetServiceDto.HoldingInfo.from(created));
         }
@@ -834,6 +1097,25 @@ public class AssetServiceImpl implements AssetService {
             }
         }
         return result;
+    }
+
+    /**
+     * 합쳐지는 행들을 가리키던 매매를 남는 행으로 옮긴다 — 보유 행 아이디로 묶인 매매와, 아이디 없이 그 행의
+     * 이름 키로만 묶인 옛 매매 둘 다(재계산이 쓰는 {@code findForReplay} 와 같은 선택).
+     *
+     * <p>매매의 holdingKey · linked 는 그대로 둔다 — 실현손익 지출 설명이 그 키로 굳어 있고, 짝은 이제
+     * 아이디로 찾는다. 남는 행이 승격된 수동 행이면 키가 이름에서 종목코드로 바뀌므로 이름으로만 묶인 옛 매매도
+     * 아이디를 달아 둬야 한다.
+     */
+    private void relinkTrades(Asset asset, List<AssetHolding> sources, Long targetRowId) {
+        for (AssetHolding src : sources) {
+            for (io.groo.damda.asset.domain.AssetTrade t
+                    : assetTradeRepository.findForReplay(asset.getRowId(), src.getRowId(), src.holdingKey())) {
+                if (!Objects.equals(t.getHoldingRowId(), targetRowId)) {
+                    t.linkHolding(targetRowId);
+                }
+            }
+        }
     }
 
     /**
@@ -850,49 +1132,12 @@ public class AssetServiceImpl implements AssetService {
         return hc.sortOrder() != null ? hc.sortOrder() : index;
     }
 
-    /** 보유 신규 저장 — 자리는 {@link #holdingOrder}. 생성 경로 전용. */
-    private List<AssetServiceDto.HoldingInfo> saveHoldings(Asset asset, List<AssetServiceDto.HoldingCommand> holdings) {
-        if (holdings == null || holdings.isEmpty()) {
+    /** 보유 신규 저장 — 생성 경로 전용. 기존 행이 없으니 계획이 전부 새 행이다. */
+    private List<AssetServiceDto.HoldingInfo> saveHoldings(Asset asset, List<HoldingPlan> plans) {
+        if (plans == null || plans.isEmpty()) {
             return List.of();
         }
-        // 편집은 보유 목록을 통째로 갈아끼운다. 원가는 매수·매도가 쌓은 값이고 편집 폼은
-        // 그걸 입력받지 않으므로, 안 보내오면 종목 식별자로 이어 붙인다 — 안 그러면 편집을
-        // 저장하는 순간 원가가 0 이 되고 다음 매도에서 대금 전액이 이익으로 잡힌다.
-        Map<String, Long> costByKey = assetHoldingRepository.findActiveByAsset(asset.getRowId()).stream()
-            .filter(h -> h.uniquenessKey() != null && h.getTotalCost() != null)
-            .collect(Collectors.toMap(AssetHolding::uniquenessKey, AssetHolding::getTotalCost, (a, b) -> a));
-        List<AssetServiceDto.HoldingInfo> result = new ArrayList<>(holdings.size());
-        for (int i = 0; i < holdings.size(); i++) {
-            AssetServiceDto.HoldingCommand hc = holdings.get(i);
-            boolean linked = Boolean.TRUE.equals(hc.linked());
-            AssetHolding holding = AssetHolding.create(
-                asset,
-                hc.holdingType() != null ? hc.holdingType() : HoldingType.STOCK,
-                linked ? YNType.Y : YNType.N,
-                confirmMarketCode(hc),
-                linked ? hc.symbol() : null,
-                // 미연동도 수량을 남긴다 — 몇 주·몇 g·몇 개인지는 평가액과 별개로 기록 가치가 있다(선택 입력).
-                hc.quantity(),
-                linked ? null : hc.holdingName(),
-                linked ? null : hc.holdingValue(),
-                resolveCost(hc, costByKey),
-                holdingOrder(hc, i)
-            );
-            assetHoldingRepository.save(holding);
-            result.add(AssetServiceDto.HoldingInfo.from(holding));
-        }
-        return result;
-    }
-
-    /**
-     * 저장할 시장코드 — 미연동 보유는 종목이 없으니 null, 연동이면 클라가 보낸 값을 쓰고
-     * 안 보냈으면 심볼로 1회 해석한다. 여러 시장에 걸리는 심볼은 비운 채 남긴다.
-     */
-    private String confirmMarketCode(AssetServiceDto.HoldingCommand hc) {
-        if (!Boolean.TRUE.equals(hc.linked())) {
-            return null;
-        }
-        return stockMasterResolver.confirmMarketCode(hc.marketCode(), hc.symbol());
+        return syncHoldings(asset, List.of(), plans);
     }
 
     /** 원가 — 보내왔으면 그 값, 아니면 같은 종목의 기존 원가를 잇는다. */

@@ -80,9 +80,9 @@ public final class AssetTradeServiceDto {
         LocalDateTime tradeDate,
         String description,
         Long settlementAssetRowId,
-        /** 종목 마스터 한글명 — 연동 거래만, 못 찾으면 null(보유 응답과 같은 규칙). */
+        /** 종목 마스터 한글명 — 종목코드가 있는 거래(연동 · 코드 있는 수동), 못 찾으면 null(보유 응답과 같은 규칙). */
         String nameKr,
-        /** 종목 마스터 영문명 — 연동 거래만, 못 찾으면 null. */
+        /** 종목 마스터 영문명 — 종목코드가 있는 거래만, 못 찾으면 null. */
         String nameEn,
         /** 외화 예수금 결제 통화 — 원화 결제면 null. */
         String settlementCurrency,
@@ -91,7 +91,13 @@ public final class AssetTradeServiceDto {
         /** 외화 수수료. 원화 결제면 null. */
         BigDecimal fxFee,
         /** 적용 환율. 원화 결제면 null. */
-        BigDecimal fxRate
+        BigDecimal fxRate,
+        /** 시장코드 — 이 매매가 가리키는 보유 행(지워졌어도)에서 읽는다. 모르면 null. */
+        String marketCode,
+        /** 종목코드 — 연동 매매는 holdingKey, 수동 매매는 그 보유 행의 코드. 없으면 null. */
+        String symbol,
+        /** 그 보유 행의 사용자 별칭(지워진 행 포함). 없으면 null. */
+        String holdingAlias
     ) {
         /** 엔티티만으로 만든다 — 종목명은 비어 있고, 서비스가 {@link #withNames} 로 한 번에 채운다. */
         public static TradeInfo from(AssetTrade t) {
@@ -103,13 +109,21 @@ public final class AssetTradeServiceDto {
                 t.getSettlementAsset() != null ? t.getSettlementAsset().getRowId() : null,
                 null, null,
                 t.getSettlementCurrency(), t.getSettlementFxAmount(), t.getSettlementFxFee(),
-                t.getSettlementFxRate());
+                t.getSettlementFxRate(),
+                null, t.getLinked() == io.groo.core.type.YNType.Y ? t.getHoldingKey() : null, null);
         }
 
         public TradeInfo withNames(String nameKr, String nameEn) {
             return new TradeInfo(rowId, assetRowId, tradeType, holdingType, holdingKey, linked, quantity,
                 amount, fee, realizedPl, tradeDate, description, settlementAssetRowId, nameKr, nameEn,
-                settlementCurrency, fxAmount, fxFee, fxRate);
+                settlementCurrency, fxAmount, fxFee, fxRate, marketCode, symbol, holdingAlias);
+        }
+
+        /** 보유 행에서 읽은 종목 정체(시장 · 코드 · 별칭)를 싣는다. */
+        public TradeInfo withHolding(String marketCode, String symbol, String holdingAlias) {
+            return new TradeInfo(rowId, assetRowId, tradeType, holdingType, holdingKey, linked, quantity,
+                amount, fee, realizedPl, tradeDate, description, settlementAssetRowId, nameKr, nameEn,
+                settlementCurrency, fxAmount, fxFee, fxRate, marketCode, symbol, holdingAlias);
         }
     }
 

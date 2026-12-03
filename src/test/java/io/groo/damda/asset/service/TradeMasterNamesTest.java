@@ -107,7 +107,7 @@ class TradeMasterNamesTest {
         AssetHolding spy = AssetHolding.create(asset, HoldingType.STOCK, YNType.Y, "LSE", "SPY",
             BigDecimal.ONE, null, null, 0L, 0);
         ReflectionTestUtils.setField(spy, "rowId", 501L);
-        given(holdingRepository.findActiveByAsset(ASSET_ID)).willReturn(List.of(spy));
+        given(holdingRepository.findAllByAssetIncludingDeleted(ASSET_ID)).willReturn(List.of(spy));
 
         List<AssetTrade> trades = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
@@ -122,7 +122,8 @@ class TradeMasterNamesTest {
 
         List<AssetTradeServiceDto.TradeInfo> infos = sut.getTrades(ASSET_ID, USER_ID);
 
-        verify(holdingRepository, times(1)).findActiveByAsset(ASSET_ID);
+        verify(holdingRepository, times(1)).findAllByAssetIncludingDeleted(ASSET_ID);
+        verify(holdingRepository, never()).findActiveByAsset(any());
         ArgumentCaptor<Collection<MarketSymbol>> keys = ArgumentCaptor.forClass(Collection.class);
         verify(stockMasterResolver, times(1)).resolveAll(keys.capture());
         // 같은 종목 10건은 키 하나로 접힌다.
@@ -139,15 +140,57 @@ class TradeMasterNamesTest {
     }
 
     @Test
-    @DisplayName("미연동 거래만 있으면 보유 · 마스터를 읽지 않는다")
-    void unlinkedOnlySkipsLookups() {
+    @DisplayName("코드 없는 수동 거래만 있으면 보유는 1회 읽고 마스터는 읽지 않는다")
+    void codelessOnlySkipsMaster() {
         given(tradeRepository.findActiveByAsset(ASSET_ID, YNType.N))
             .willReturn(List.of(trade("금괴", false, null)));
 
         List<AssetTradeServiceDto.TradeInfo> infos = sut.getTrades(ASSET_ID, USER_ID);
 
-        assertThat(infos).singleElement().satisfies(t -> assertThat(t.nameKr()).isNull());
-        verify(holdingRepository, never()).findActiveByAsset(eq(ASSET_ID));
+        assertThat(infos).singleElement().satisfies(t -> {
+            assertThat(t.nameKr()).isNull();
+            assertThat(t.symbol()).isNull();
+        });
+        verify(holdingRepository, times(1)).findAllByAssetIncludingDeleted(eq(ASSET_ID));
         verify(stockMasterResolver, never()).resolveAll(any());
+    }
+
+    @Test
+    @DisplayName("거래가 없으면 보유 · 마스터를 읽지 않는다")
+    void noTradesSkipsLookups() {
+        given(tradeRepository.findActiveByAsset(ASSET_ID, YNType.N)).willReturn(List.of());
+
+        assertThat(sut.getTrades(ASSET_ID, USER_ID)).isEmpty();
+        verify(holdingRepository, never()).findAllByAssetIncludingDeleted(any());
+        verify(stockMasterResolver, never()).resolveAll(any());
+    }
+
+    @Test
+    @DisplayName("수동 거래 — 지워진 보유 행의 코드 · 시장 · 별칭을 읽고, 아이디 없는 옛 거래는 같은 이름의 활성 행을 본다")
+    void manualTradeReadsHoldingRow() {
+        AssetHolding gone = AssetHolding.create(asset, HoldingType.STOCK, YNType.N, "NAS", "AAPL",
+            BigDecimal.ZERO, "APPLE INC", null, 0L, 0);
+        ReflectionTestUtils.setField(gone, "rowId", 601L);
+        gone.changeAlias("내 애플");
+        gone.deleteHolding();
+        AssetHolding live = AssetHolding.create(asset, HoldingType.STOCK, YNType.N, "KOSPI", "005930",
+            BigDecimal.ONE, "삼전", null, 0L, 1);
+        ReflectionTestUtils.setField(live, "rowId", 602L);
+        given(holdingRepository.findAllByAssetIncludingDeleted(ASSET_ID)).willReturn(List.of(gone, live));
+        given(tradeRepository.findActiveByAsset(ASSET_ID, YNType.N))
+            .willReturn(List.of(trade("APPLE INC", false, 601L), trade("삼전", false, null)));
+        given(stockMasterResolver.resolveAll(any())).willReturn(Map.of(
+            new MarketSymbol("NAS", "AAPL"), master(StockMarket.NAS, "AAPL", "애플", "APPLE INC"),
+            new MarketSymbol("KOSPI", "005930"), master(StockMarket.KOSPI, "005930", "삼성전자", null)));
+
+        List<AssetTradeServiceDto.TradeInfo> infos = sut.getTrades(ASSET_ID, USER_ID);
+
+        assertThat(infos.get(0).symbol()).isEqualTo("AAPL");
+        assertThat(infos.get(0).marketCode()).isEqualTo("NAS");
+        assertThat(infos.get(0).holdingAlias()).isEqualTo("내 애플");
+        assertThat(infos.get(0).nameKr()).isEqualTo("애플");
+        assertThat(infos.get(1).symbol()).isEqualTo("005930");
+        assertThat(infos.get(1).nameKr()).isEqualTo("삼성전자");
+        assertThat(infos.get(1).holdingAlias()).isNull();
     }
 }
