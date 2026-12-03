@@ -191,19 +191,12 @@ public class AssetTradeServiceImpl implements AssetTradeService {
 
         // 과거 날짜 거래를 뒤늦게 넣으면 그 뒤 매도들의 원가·손익이 달라진다 — 맨 뒤에
         // 붙은 게 아니면 그 종목을 다시 쌓는다(맨 뒤면 방금 계산한 값이 이미 맞다).
-        boolean replayed = isBackdated(asset, trade);
-        if (replayed) {
+        if (isBackdated(asset, trade)) {
             replayHolding(asset, trade.getHoldingRowId(), holdingKey);
         }
         // 보유가 확정된 뒤에 평가금액을 맞춘다 — 안 하면 예수금만 빠지고 산 물건 값이
         // 어디에도 안 잡혀 순자산이 매수금액만큼 증발한다.
-        syncHoldingValuation(asset, trade.getTradeDate());
-        // 소급 매매(지난 날짜 · 중간 끼워 넣기)는 지금 시각에도 한 번 더 찍는다. 평가 앵커는 "가장 최근 앵커" 가
-        // 지금 값이라, 그 사이 찍힌 앵커(16시 스냅샷 · 다른 매매)가 있으면 과거 앵커만으로는 지금 평가가 안 바뀐다.
-        LocalDateTime now = userClock.now(command.userRowId());
-        if (replayed || (now != null && trade.getTradeDate().toLocalDate().isBefore(now.toLocalDate()))) {
-            syncHoldingValuation(asset, now);
-        }
+        syncValuationForTrade(asset, trade.getTradeDate(), userClock.now(command.userRowId()));
 
         log.info("투자 거래 등록: assetId={}, type={}, key={}, qty={}, amount={}, realized={}",
             asset.getRowId(), type, holdingKey, quantity, amount, realized);
@@ -277,7 +270,8 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         // 이동평균은 순서에 의존한다 — 중간 거래를 지우면 그 뒤 매도들의 원가·손익이 달라진다.
         // 그 종목만 처음부터 다시 쌓아 맞춘다.
         replayHolding(asset, trade.getHoldingRowId(), trade.getHoldingKey());
-        syncHoldingValuation(asset, userClock.now(userRowId));
+        // 생성과 같은 규칙 — 매매 시각의 앵커(생성 때 찍은, 이 매매가 든 값)를 덮고, 지금보다 이르면 지금에도.
+        syncValuationForTrade(asset, trade.getTradeDate(), userClock.now(userRowId));
         log.info("투자 거래 취소: tradeId={}, assetId={}", tradeRowId, asset.getRowId());
     }
 
@@ -433,6 +427,35 @@ public class AssetTradeServiceImpl implements AssetTradeService {
                     scaleValuation(holding.getHoldingValue(), holding.getQuantity(), quantity),
                     totalCost);
             }
+        }
+    }
+
+    /**
+     * 매매 하나가 생기거나(생성) 사라진(취소) 뒤 평가(HOLDING) 앵커를 맞춘다 — 두 경로가 같은 규칙을 쓴다.
+     *
+     * <ol>
+     *   <li><b>매매 시각</b>에 찍는다 — 그 시각부터 보유가 바뀌었다. 취소면 생성 때 이 시각에 찍은(이 매매가 든)
+     *       앵커를 같은 시각의 새 앵커가 덮는다(같은 시각이면 row_id 큰 쪽이 이긴다).</li>
+     *   <li>매매 시각이 <b>지금보다 이르면 지금에도</b> 찍는다. 평가는 "기준시각 이하 마지막 앵커" 라, 매매 시각과
+     *       지금 사이에 찍힌 앵커(자산 편집 · 16시 스냅샷 · 다른 매매)가 있으면 ① 은 지금 평가에서 가려진다.</li>
+     * </ol>
+     *
+     * <p>② 의 판정은 <b>시각</b>이다. 날짜로 보면(지난 날짜만) "오늘이지만 지금보다 이른 시각" 이 빠져,
+     * 17:26 에 자산을 편집한 뒤 같은 날 10:00 매매를 적으면 지금 평가가 편집 때 값으로 남았다(QA 2026-12-03).
+     * "그 사이에 앵커가 있을 때만" 으로 좁히지 않는다 — 앵커가 없으면 지금 찍는 값이 ① 과 같아 어떤 조회에도
+     * 차이가 없고, 좁히려면 무엇이 앵커인지(INIT · MANUAL · VALUATION, 채널)를 집계 SQL 과 따로 한 벌 더 들어야
+     * 한다. 그 두 벌이 어긋나는 순간 이 결함이 조용히 되살아난다.
+     *
+     * <p>지금보다 늦은 매매(오늘 이후 시각 · 미래 날짜)는 ② 를 하지 않는다 — 그 매매의 예수금 flow 도 그
+     * 시각에 잡히므로, 평가만 지금 앞당기면 그 사이 순자산이 매매 대금만큼 부푼다.
+     *
+     * @param tradeAt [userClock] 매매 시각
+     * @param now     [userClock] 지금 — {@link UserClock} 으로 잰 벽시계. DB NOW() 와 비교하지 않는다.
+     */
+    private void syncValuationForTrade(Asset asset, LocalDateTime tradeAt, LocalDateTime now) {
+        syncHoldingValuation(asset, tradeAt);
+        if (now != null && tradeAt.isBefore(now)) {
+            syncHoldingValuation(asset, now);
         }
     }
 
