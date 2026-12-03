@@ -50,4 +50,34 @@ class HoldingRequestCompatTest {
         assertThat(req.toCommand().holdingType()).isEqualTo(HoldingType.STOCK);
     }
 
+    @Test
+    @DisplayName("수동 줄 — 옛 웹(코드 null) · 옛 앱(키 없음)은 둘 다 null(유지), \"\" 는 해제 뜻 그대로 명령까지 간다")
+    void manualCodeAndAliasPatchShapes() throws Exception {
+        AssetApiDto.HoldingRequest oldWeb = mapper.readValue("""
+            {"rowId":3,"holdingType":"STOCK","linked":false,"marketCode":null,"tossSymbol":null,
+             "holdingName":"APPLE INC","holdingValue":100000}
+            """, AssetApiDto.HoldingRequest.class);
+        AssetApiDto.HoldingRequest oldApp = mapper.readValue("""
+            {"rowId":3,"holdingType":"STOCK","linked":false,"holdingName":"APPLE INC","holdingValue":100000}
+            """, AssetApiDto.HoldingRequest.class);
+        AssetApiDto.HoldingRequest clear = mapper.readValue("""
+            {"rowId":3,"linked":false,"tossSymbol":"","holdingAlias":"","holdingName":"APPLE INC","holdingValue":1}
+            """, AssetApiDto.HoldingRequest.class);
+        AssetApiDto.HoldingRequest set = mapper.readValue("""
+            {"linked":false,"marketCode":"NAS","tossSymbol":"AAPL","holdingAlias":"내 애플",
+             "holdingName":"APPLE INC","holdingValue":1}
+            """, AssetApiDto.HoldingRequest.class);
+
+        for (AssetApiDto.HoldingRequest keep : java.util.List.of(oldWeb, oldApp)) {
+            assertThat(keep.toCommand().symbol()).isNull();
+            assertThat(keep.toCommand().marketCode()).isNull();
+            assertThat(keep.toCommand().holdingAlias()).isNull();
+        }
+        assertThat(clear.toCommand().symbol()).isEmpty();
+        assertThat(clear.toCommand().holdingAlias()).isEmpty();
+        assertThat(set.toCommand().symbol()).isEqualTo("AAPL");
+        assertThat(set.toCommand().marketCode()).isEqualTo("NAS");
+        assertThat(set.toCommand().holdingAlias()).isEqualTo("내 애플");
+    }
+
 }

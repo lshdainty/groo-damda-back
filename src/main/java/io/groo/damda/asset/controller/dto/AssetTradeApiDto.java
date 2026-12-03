@@ -81,8 +81,9 @@ public final class AssetTradeApiDto {
         String description,
         Long settlementAssetRowId,
         /**
-         * 종목 마스터 한글명 — 연동 거래만. 시장은 같은 자산의 보유 행이 가진 값을 쓰고, 다 판 종목처럼
-         * 보유가 없으면 심볼 우선순위로 찾는다. 미연동·못 찾으면 null. 미국 종목은 영문이 든 경우가 많다.
+         * 종목 마스터 한글명 — 종목코드가 있는 거래(연동 · 종목 검색으로 고른 수동 줄). 코드와 시장은 이 매매의
+         * 보유 행(다 팔아 지워진 행 포함)에서 읽고, 보유 행을 모르는 옛 연동 매매는 심볼 우선순위로 찾는다.
+         * 코드가 없거나 못 찾으면 null. 미국 종목은 영문이 든 경우가 많다.
          */
         @Schema(nullable = true, example = "삼성전자")
         String nameKr,
@@ -100,14 +101,30 @@ public final class AssetTradeApiDto {
         BigDecimal fxFee,
         /** 적용 환율(통화 1단위당 원화) — JSON 숫자. 원화 결제면 null. */
         @Schema(nullable = true, example = "1385.5")
-        BigDecimal fxRate
+        BigDecimal fxRate,
+        /** 시장코드 — 보유 응답의 {@code marketCode} 와 같은 뜻. 모르면 null. */
+        @Schema(nullable = true, example = "NAS")
+        String marketCode,
+        /**
+         * 종목코드 — 보유 응답의 {@code tossSymbol} 과 같은 뜻(연동이면 holdingKey 와 같다). 수동 매매도
+         * 보유 행이 코드를 가졌으면 실린다. 없으면 null.
+         */
+        @Schema(nullable = true, example = "AAPL")
+        String tossSymbol,
+        /**
+         * 이 매매가 가리키는 보유의 사용자 별칭(지워진 보유 포함) — 없으면 null.
+         * 표시는 보유와 같은 순서: 별칭 → 언어별 마스터 이름 → holdingKey(수동 이름) → 코드.
+         */
+        @Schema(nullable = true, example = "내 애플")
+        String holdingAlias
     ) {
         public static TradeResponse from(AssetTradeServiceDto.TradeInfo t) {
             return new TradeResponse(t.rowId(), t.assetRowId(), t.tradeType(), t.holdingType(),
                 t.holdingKey(), t.linked(), t.quantity(), t.amount(), t.fee(),
                 t.realizedPl(), t.tradeDate(), t.description(), t.settlementAssetRowId(),
                 t.nameKr(), t.nameEn(),
-                t.settlementCurrency(), t.fxAmount(), t.fxFee(), t.fxRate());
+                t.settlementCurrency(), t.fxAmount(), t.fxFee(), t.fxRate(),
+                t.marketCode(), t.symbol(), t.holdingAlias());
         }
 
         public static List<TradeResponse> from(List<AssetTradeServiceDto.TradeInfo> list) {

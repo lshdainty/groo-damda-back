@@ -221,6 +221,9 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         }
 
         Asset asset = trade.getAsset();
+        // 지운 자산의 매매는 취소하지 않는다(결정 E 보강) — 취소가 보유 · 외화 예수금 줄을 되살리고 평가 앵커까지
+        // 찍어, 지운 자산에 활성 보유가 다시 매달린다. 매매 기록은 자산을 지울 때 일부러 남긴 것이다.
+        requireNotDeleted(asset);
         // 달러 결제 매매면 외화 예수금 줄을 정확히 되돌린다 — 저장해 둔 외화 금액 · 수수료로(원화에서 역산하지 않는다).
         // 줄을 지운 뒤 취소하면 그 매매의 환율로 줄을 다시 만든다. 0 이 돼도 줄은 지우지 않는다.
         if (trade.isFxSettled()) {
@@ -239,15 +242,21 @@ public class AssetTradeServiceImpl implements AssetTradeService {
                 holding.deleteHolding();
             }
         } else if (trade.getQuantityDelta().signum() < 0) {
-            // 전량 매도로 사라졌던 보유를 되살린다.
+            // 전량 매도로 사라졌던 보유를 되살린다. 매매에는 이름 키와 linked 만 남아 있어 그것만으로 만들면
+            // 수동 줄의 종목코드 · 별칭이 사라진다 — 지워진 원래 보유 행이 있으면 그 값을 잇는다.
+            AssetHolding origin = deletedOrigin(asset, trade.getHoldingRowId());
+            boolean linked = trade.getLinked() == YNType.Y;
+            boolean originMarketKnown = linked && origin != null && origin.getMarketCode() != null
+                && trade.getHoldingKey() != null && trade.getHoldingKey().equalsIgnoreCase(origin.getSymbol());
             AssetHolding revived = AssetHolding.create(asset, trade.getHoldingType(),
                 trade.getLinked(),
-                trade.getLinked() == YNType.Y
+                linked && !originMarketKnown
                     ? stockMasterResolver.confirmMarketCode(null, trade.getHoldingKey()) : null,
-                trade.getLinked() == YNType.Y ? trade.getHoldingKey() : null,
+                linked ? trade.getHoldingKey() : null,
                 trade.getQuantityDelta().negate(),
-                trade.getLinked() == YNType.Y ? null : trade.getHoldingKey(),
+                linked ? null : trade.getHoldingKey(),
                 null, -trade.getCostDelta(), 0);
+            revived.inheritIdentity(origin);
             holdingRepository.save(revived);
         }
 
@@ -279,51 +288,80 @@ public class AssetTradeServiceImpl implements AssetTradeService {
     }
 
     /**
-     * 거래 목록에 종목 마스터의 한글·영문명을 붙인다 — 거래 수와 무관하게 <b>질의 2회</b>(보유 1 · 마스터 1).
+     * 거래 목록에 종목 정체(시장코드 · 종목코드 · 별칭)와 마스터의 한글 · 영문명을 붙인다 —
+     * 거래 수와 무관하게 <b>질의 2회</b>(보유 1 · 마스터 1, 거래가 없으면 0 · 코드가 하나도 없으면 마스터 0).
      *
-     * <p>거래에는 시장코드가 없다. 같은 자산의 보유 행이 확정해 둔 시장코드를 먼저 쓰고(보유 응답과 같은
-     * 종목으로 풀리게), 다 판 종목처럼 보유가 없으면 시장 미지정으로 {@link StockMasterResolver} 우선순위를
-     * 따른다. 미연동 거래는 종목이 없어 비워 둔다.
+     * <p>거래에는 시장코드도, 수동 거래엔 종목코드도 없다. 그래서 거래의 보유 행 아이디(holding_row_id)로
+     * <b>지워진 행까지</b> 읽어 그 행의 코드 · 시장 · 별칭을 쓴다 — 다 판 종목도 이름이 언어를 따른다.
+     * <ul>
+     *   <li>연동 거래 — 종목코드는 holdingKey. 시장은 그 보유 행(같은 코드일 때) → 같은 코드의 활성 연동 행 →
+     *       미지정({@link StockMasterResolver} 우선순위).</li>
+     *   <li>수동 거래 — 종목코드 · 시장은 그 보유 행의 값. 보유 행 아이디가 없는 옛 거래는 같은 이름의 활성 행.</li>
+     * </ul>
      */
     private List<AssetTradeServiceDto.TradeInfo> withMasterNames(Long assetRowId, List<AssetTrade> trades) {
         List<AssetTradeServiceDto.TradeInfo> infos = trades.stream()
             .map(AssetTradeServiceDto.TradeInfo::from)
             .toList();
-        boolean anyLinked = infos.stream().anyMatch(t -> t.linked() && t.holdingKey() != null);
-        if (!anyLinked) {
+        if (infos.isEmpty()) {
             return infos;
         }
-        Map<Long, String> marketByHoldingRow = new java.util.HashMap<>();
+        Map<Long, AssetHolding> byRow = new java.util.HashMap<>();
         Map<String, String> marketBySymbol = new java.util.HashMap<>();
-        for (AssetHolding h : holdingRepository.findActiveByAsset(assetRowId)) {
-            if (!h.isLinked() || h.getSymbol() == null || h.getMarketCode() == null) {
+        Map<String, AssetHolding> activeByManualName = new java.util.HashMap<>();
+        for (AssetHolding h : holdingRepository.findAllByAssetIncludingDeleted(assetRowId)) {
+            if (h.isFxCash()) {
                 continue;
             }
-            marketByHoldingRow.put(h.getRowId(), h.getMarketCode());
-            marketBySymbol.putIfAbsent(h.getSymbol().trim().toUpperCase(java.util.Locale.ROOT), h.getMarketCode());
+            byRow.put(h.getRowId(), h);
+            if (h.getIsDeleted() != YNType.N) {
+                continue;
+            }
+            if (h.getSymbol() != null && h.getMarketCode() != null) {
+                marketBySymbol.putIfAbsent(AssetHolding.normalizeKey(h.getSymbol()), h.getMarketCode());
+            }
+            if (!h.isLinked() && h.getHoldingName() != null) {
+                activeByManualName.putIfAbsent(AssetHolding.normalizeKey(h.getHoldingName()), h);
+            }
         }
+
+        List<AssetTradeServiceDto.TradeInfo> withHolding = new ArrayList<>(infos.size());
         List<StockMasterResolver.MarketSymbol> keys = new ArrayList<>(infos.size());
         for (int i = 0; i < infos.size(); i++) {
             AssetTradeServiceDto.TradeInfo t = infos.get(i);
-            if (!t.linked() || t.holdingKey() == null || t.holdingKey().isBlank()) {
-                keys.add(null);
-                continue;
+            AssetHolding h = trades.get(i).getHoldingRowId() != null ? byRow.get(trades.get(i).getHoldingRowId()) : null;
+            String symbol;
+            String market = null;
+            if (t.linked()) {
+                symbol = t.holdingKey() == null || t.holdingKey().isBlank() ? null : t.holdingKey();
+                if (symbol != null && h != null && symbol.equalsIgnoreCase(h.getSymbol())) {
+                    market = h.getMarketCode();
+                }
+                if (symbol != null && market == null) {
+                    market = marketBySymbol.get(AssetHolding.normalizeKey(symbol));
+                }
+            } else {
+                if (h == null && t.holdingKey() != null) {
+                    h = activeByManualName.get(AssetHolding.normalizeKey(t.holdingKey()));
+                }
+                symbol = h != null ? h.getSymbol() : null;
+                market = h != null ? h.getMarketCode() : null;
             }
-            String market = marketByHoldingRow.get(trades.get(i).getHoldingRowId());
-            if (market == null) {
-                market = marketBySymbol.get(t.holdingKey().trim().toUpperCase(java.util.Locale.ROOT));
-            }
-            keys.add(new StockMasterResolver.MarketSymbol(market, t.holdingKey()));
+            withHolding.add(t.withHolding(market, symbol, h != null ? h.getHoldingAlias() : null));
+            keys.add(symbol == null ? null : new StockMasterResolver.MarketSymbol(market, symbol));
         }
-        Map<StockMasterResolver.MarketSymbol, StockMaster> masters = stockMasterResolver.resolveAll(
-            keys.stream().filter(Objects::nonNull).distinct().toList());
+        List<StockMasterResolver.MarketSymbol> distinct = keys.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return withHolding;
+        }
+        Map<StockMasterResolver.MarketSymbol, StockMaster> masters = stockMasterResolver.resolveAll(distinct);
         if (masters == null || masters.isEmpty()) {
-            return infos;
+            return withHolding;
         }
         List<AssetTradeServiceDto.TradeInfo> named = new ArrayList<>(infos.size());
-        for (int i = 0; i < infos.size(); i++) {
+        for (int i = 0; i < withHolding.size(); i++) {
             StockMaster m = keys.get(i) == null ? null : masters.get(keys.get(i));
-            named.add(m == null ? infos.get(i) : infos.get(i).withNames(m.getNameKr(), m.getNameEn()));
+            named.add(m == null ? withHolding.get(i) : withHolding.get(i).withNames(m.getNameKr(), m.getNameEn()));
         }
         return named;
     }
@@ -503,11 +541,15 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         long funding = 0L;
         String fundingCurrency = null;
         if (command.tradeType() == TradeType.BUY && command.settlementAssetRowId() != null) {
-            // 미리보기는 폼을 막지 않는다 — 결제 계좌를 못 찾으면 원화 계좌로 보고 계산한다.
+            // 없는(지운) 결제 계좌는 저장과 같이 404 다 — 미리보기만 통과시키면 저장에서야 막힌다(결정 E 보강).
+            // findById 는 지운 자산을 돌려주지 않으므로 "지움" 과 "없음" 이 같은 길로 온다.
+            // 남의 계좌는 종전대로 폼을 막지 않고 원화 계좌로 보고 계산한다(저장이 403 으로 막는다).
             Asset settlement = assetRepository.findById(command.settlementAssetRowId())
-                .filter(s -> s.getUser() != null
-                    && Objects.equals(s.getUser().getRowId(), command.userRowId()))
-                .orElse(null);
+                .orElseThrow(() -> new EntityNotFoundException(DeskErrorCode.ASSET_NOT_FOUND));
+            if (settlement.getUser() == null
+                    || !Objects.equals(settlement.getUser().getRowId(), command.userRowId())) {
+                settlement = null;
+            }
             fundingCurrency = settlement != null ? currencyOf(settlement) : "KRW";
             shortfall = Math.max(0L, -cashDelta - cashNow);
             if (shortfall > 0L) {
@@ -654,10 +696,32 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         if (!Objects.equals(asset.getUser().getRowId(), userRowId)) {
             throw new InvalidValueException(DeskErrorCode.ASSET_ACCESS_DENIED);
         }
+        // 지운 자산은 없는 자산이다(결정 E 보강) — 매매를 받으면 지운 자산에 보유 · 외화 줄이 다시 생긴다.
+        requireNotDeleted(asset);
         if (asset.getAssetType() != AssetType.INVESTMENT) {
             throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_NOT_INVESTMENT);
         }
         return asset;
+    }
+
+    private static void requireNotDeleted(Asset asset) {
+        if (asset.getIsDeleted() == YNType.Y) {
+            throw new EntityNotFoundException(DeskErrorCode.ASSET_NOT_FOUND);
+        }
+    }
+
+    /**
+     * 전량 매도로 지워진 원래 보유 행 — 되살릴 줄이 종목코드 · 별칭 · 자리를 잇는다.
+     * 같은 자산의 종목 줄일 때만(외화 줄 · 다른 자산 행은 무시). 아이디가 없으면 조회하지 않는다.
+     */
+    private AssetHolding deletedOrigin(Asset asset, Long holdingRowId) {
+        if (holdingRowId == null) {
+            return null;
+        }
+        return holdingRepository.findById(holdingRowId)
+            .filter(h -> h.getAsset() != null && Objects.equals(h.getAsset().getRowId(), asset.getRowId()))
+            .filter(h -> !h.isFxCash())
+            .orElse(null);
     }
 
     /** 결제 계좌 — 본인 자산이어야 한다. 유형은 가리지 않는다(통장·현금 어디서든 낼 수 있다). */
@@ -670,6 +734,9 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         if (!Objects.equals(settlement.getUser().getRowId(), userRowId)) {
             throw new InvalidValueException(DeskErrorCode.ASSET_ACCESS_DENIED);
         }
+        // 지운 계좌에서 돈이 나가게 두면 충당 이체가 지운 자산에 쌓인다(결정 E 보강). findById 가 이미 지운 자산을
+        // 빼지만(위 404), 저장소 구현에 기대지 않고 한 번 더 본다.
+        requireNotDeleted(settlement);
         return settlement;
     }
 

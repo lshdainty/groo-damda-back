@@ -80,7 +80,7 @@ class AssetHoldingMarketCodeTest {
         em.flush();
 
         holding.updateHolding(HoldingType.STOCK, YNType.Y, "NAS", "SPY",
-            BigDecimal.valueOf(5), null, null, null, 0);
+            BigDecimal.valueOf(5), null, null, null, 0, null);
         em.flush();
         em.clear();
 

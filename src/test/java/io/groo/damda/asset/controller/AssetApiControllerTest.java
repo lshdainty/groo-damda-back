@@ -179,10 +179,10 @@ class AssetApiControllerTest {
     void holdingResponseCarriesMasterNames() throws Exception {
         var samsung = new AssetServiceDto.HoldingInfo(
                 5L, HoldingType.STOCK, true, "KOSPI", "005930", new java.math.BigDecimal("0.00012345"),
-                null, null, 0L, null, 0, "삼성전자", null);
+                null, null, 0L, null, 0, "삼성전자", null, null);
         var gold = new AssetServiceDto.HoldingInfo(
                 6L, HoldingType.GOLD, false, null, null, java.math.BigDecimal.TEN,
-                "금괴", 1_000_000L, 0L, null, 1, null, null);
+                "금괴", 1_000_000L, 0L, null, 1, null, null, null);
         AssetServiceDto.AssetInfo base = sampleAsset();
         AssetServiceDto.AssetInfo info = new AssetServiceDto.AssetInfo(
                 base.rowId(), base.userRowId(), base.assetName(), AssetType.INVESTMENT, 1_500_000L, 1_500_000L, 0L,

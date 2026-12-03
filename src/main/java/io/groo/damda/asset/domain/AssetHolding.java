@@ -23,7 +23,11 @@ import java.math.BigDecimal;
 
 /**
  * 투자(INVESTMENT) 자산의 보유 종목.
- * linked=Y: 토스 종목코드×수량 — 시세 연동 평가. linked=N: 이름·평가액 수동 입력(수량은 선택).
+ * linked=Y: 종목코드×수량 — 실시간 시세로 평가. linked=N: 평가액을 손으로 적는다(수량은 선택).
+ *
+ * <p><b>linked 는 "실시간 시세로 평가하나" 하나만 뜻한다</b>(2026-12-03 사용자 결정 D). 종목코드
+ * (market_code · symbol)는 linked 와 별개다 — 구독 없이 종목 마스터 검색으로 고른 수동 줄(STOCK)도
+ * 코드를 가진다. 그래야 언어를 바꿀 때 종목명이 따라 바뀐다. 시세 평가 · 스냅샷은 여전히 linked=Y 만 본다.
  *
  * <p>유형(holdingType)마다 수량 단위가 다르다 — 주식 주 / 금 g / 코인 개.
  * 그래서 수량은 소수를 담는다(코인 0.05 BTC·금 3.75g).
@@ -64,8 +68,19 @@ public class AssetHolding extends AuditingFieldsWithIp {
     @Column(name = "quantity", precision = 28, scale = 8)
     private BigDecimal quantity;
 
+    /**
+     * 항목명 — 수동 줄의 <b>매매 키</b>다({@link #holdingKey()}). 사용자가 이름을 고쳐도 이 칸은 그대로 두고
+     * {@link #holdingAlias} 에 담는다 — 클라이언트가 이 이름으로 매매를 보내 와서, 바꾸면 매매 짝이 끊긴다.
+     */
     @Column(name = "holding_name", length = 100)
     private String holdingName;
+
+    /**
+     * 사용자가 붙인 별칭 — 있으면 화면은 이 이름을 먼저 보인다
+     * (별칭 → 언어별 마스터 이름 → holdingName → 코드). 코드 · 매매 키 · 유일성과 무관하다. 없으면 null.
+     */
+    @Column(name = "holding_alias", length = 100)
+    private String holdingAlias;
 
     @Column(name = "holding_value")
     private Long holdingValue;
@@ -312,10 +327,13 @@ public class AssetHolding extends AuditingFieldsWithIp {
     /**
      * 편집 폼이 보낸 값으로 제자리 수정 — row_id 가 그대로라 거래(asset_trade) 연결이 끊기지 않는다.
      * 원가는 매수·매도가 쌓은 값이라 안 보내오면(null) 유지한다.
+     *
+     * <p>나머지 칸은 <b>그대로 덮는다</b> — 요청의 "키 없음 = 유지"(종목코드 · 별칭)는 서비스가 기존 값과
+     * 합쳐 완성한 값으로 넘긴다({@code AssetServiceImpl#resolveHoldingPatches}).
      */
     public void updateHolding(HoldingType holdingType, YNType linked, String marketCode, String symbol,
                               BigDecimal quantity, String holdingName, Long holdingValue,
-                              Long totalCost, Integer sortOrder) {
+                              Long totalCost, Integer sortOrder, String holdingAlias) {
         this.holdingType = holdingType != null ? holdingType : this.holdingType;
         this.linked = linked != null ? linked : this.linked;
         this.marketCode = marketCode;
@@ -327,6 +345,36 @@ public class AssetHolding extends AuditingFieldsWithIp {
             this.totalCost = totalCost;
         }
         this.sortOrder = sortOrder != null ? sortOrder : this.sortOrder;
+        this.holdingAlias = holdingAlias;
+    }
+
+    /** 별칭을 바꾼다 — null 이면 해제. 매매 키(holding_name)는 건드리지 않는다. */
+    public void changeAlias(String holdingAlias) {
+        this.holdingAlias = holdingAlias;
+    }
+
+    /**
+     * 지워진 원래 보유 행에서 종목 정체(시장코드 · 종목코드 · 별칭)와 자리를 이어받는다 —
+     * 전량 매도를 취소해 줄을 되살릴 때. 매매에는 이름 키와 linked 만 남아 그것만으로 다시 만들면
+     * 수동 줄의 코드와 별칭이 사라진다.
+     */
+    public void inheritIdentity(AssetHolding origin) {
+        if (origin == null) {
+            return;
+        }
+        if (isLinked()) {
+            // 연동 줄의 종목코드는 매매 키 그 자체라 바꾸지 않는다 — 같은 종목일 때만 확정된 시장을 잇는다.
+            if (origin.marketCode != null && symbol != null && symbol.equalsIgnoreCase(origin.symbol)) {
+                this.marketCode = origin.marketCode;
+            }
+        } else if (holdingType == HoldingType.STOCK && origin.symbol != null) {
+            this.marketCode = origin.marketCode;
+            this.symbol = origin.symbol;
+        }
+        this.holdingAlias = origin.holdingAlias;
+        if (origin.sortOrder != null) {
+            this.sortOrder = origin.sortOrder;
+        }
     }
 
     /** 사용자가 보유를 직접 고칠 때 — 매수/매도를 거치지 않는 보정 경로. */

@@ -173,7 +173,8 @@ class FxCashApiControllerTest {
         given(assetTradeService.createTrade(any())).willReturn(new AssetTradeServiceDto.TradeInfo(
             1L, 11L, TradeType.BUY, HoldingType.STOCK, "AAPL", true, new BigDecimal("10"),
             1_710_483L, 1_704L, null, LocalDateTime.of(2026, 12, 3, 10, 0), null, null, "애플", "APPLE INC",
-            "USD", new BigDecimal("1234.56000000"), new BigDecimal("1.23000000"), new BigDecimal("1385.500000")));
+            "USD", new BigDecimal("1234.56000000"), new BigDecimal("1.23000000"), new BigDecimal("1385.500000"),
+            "NAS", "AAPL", null));
 
         mockMvc.perform(post("/api/v1/asset-trade")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -206,7 +207,7 @@ class FxCashApiControllerTest {
         given(assetTradeService.createTrade(any())).willReturn(new AssetTradeServiceDto.TradeInfo(
             1L, 11L, TradeType.BUY, HoldingType.STOCK, "005930", true, BigDecimal.ONE,
             70_000L, 0L, null, LocalDateTime.of(2026, 12, 3, 10, 0), null, null, null, null,
-            null, null, null, null));
+            null, null, null, null, null, null, null));
 
         mockMvc.perform(post("/api/v1/asset-trade")
                         .contentType(MediaType.APPLICATION_JSON)

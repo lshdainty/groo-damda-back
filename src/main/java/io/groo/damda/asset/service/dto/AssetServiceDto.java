@@ -243,8 +243,22 @@ public class AssetServiceDto {
         /** 총 매수원가 (원화). null 이면 기존 값 유지 — 실현손익 계산의 기준이다. */
         Long totalCost,
         /** 목록에서의 자리. null 이면 보낸 배열의 인덱스가 자리가 된다(QA 2026-09-07 #91). */
-        Integer sortOrder
-    ) {}
+        Integer sortOrder,
+        /**
+         * 사용자 별칭 — <b>null 이면 유지, 빈 문자열이면 해제</b>, 값이면 그 이름(앞뒤 공백 제거).
+         * 종목코드(수동 줄의 {@code symbol} · {@code marketCode})도 같은 규칙이다 — 옛 클라이언트는 수동 줄에
+         * 코드를 안 싣거나 null 로 실어 보내므로, null 을 "지움" 으로 읽으면 편집 저장 한 번에 코드가 사라진다.
+         */
+        String holdingAlias
+    ) {
+        /** 별칭을 모르는 호출자 — 별칭은 유지(null). */
+        public HoldingCommand(Long rowId, HoldingType holdingType, Boolean linked, String marketCode, String symbol,
+                              BigDecimal quantity, String holdingName, Long holdingValue, Long totalCost,
+                              Integer sortOrder) {
+            this(rowId, holdingType, linked, marketCode, symbol, quantity, holdingName, holdingValue, totalCost,
+                sortOrder, null);
+        }
+    }
 
     public record HoldingInfo(
         Long rowId,
@@ -267,7 +281,9 @@ public class AssetServiceDto {
          */
         String nameKr,
         /** 종목 마스터의 영문명 — 국내 종목은 대개 null. 고르는 순서는 클라이언트 몫이다. */
-        String nameEn
+        String nameEn,
+        /** 사용자 별칭 — 없으면 null. 표시 순서: 별칭 → 언어별 마스터 이름 → holdingName → 코드. */
+        String holdingAlias
     ) {
         /** 엔티티만으로 만든다 — 종목명은 비어 있고, 서비스가 {@link #withNames} 로 한 번에 채운다. */
         public static HoldingInfo from(AssetHolding h) {
@@ -275,12 +291,12 @@ public class AssetServiceDto {
                 h.getRowId(), h.getHoldingType(), h.isLinked(), h.getMarketCode(), h.getSymbol(),
                 h.getQuantity(),
                 h.getHoldingName(), h.getHoldingValue(), h.getTotalCost(), h.avgPrice(),
-                h.getSortOrder(), null, null);
+                h.getSortOrder(), null, null, h.getHoldingAlias());
         }
 
         public HoldingInfo withNames(String nameKr, String nameEn) {
             return new HoldingInfo(rowId, holdingType, linked, marketCode, symbol, quantity, holdingName,
-                holdingValue, totalCost, avgPrice, sortOrder, nameKr, nameEn);
+                holdingValue, totalCost, avgPrice, sortOrder, nameKr, nameEn, holdingAlias);
         }
     }
 
