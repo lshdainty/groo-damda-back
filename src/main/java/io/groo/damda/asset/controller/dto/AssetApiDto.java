@@ -89,7 +89,13 @@ public class AssetApiDto {
         @Min(value = -AmountLimits.MAX_BALANCE, message = "잔액은 1,000억원까지 입력할 수 있어요")
         @Max(value = AmountLimits.MAX_BALANCE, message = "잔액은 1,000억원까지 입력할 수 있어요")
         @Schema(nullable = true, example = "1500000")
-        Long cashBalance
+        Long cashBalance,
+        /**
+         * 외화 예수금 줄(2-C) — <b>선택</b>, 원화 투자 자산 전용. 통화당 한 줄(지금은 USD 만).
+         * {@code holdings} 에 넣지 않는다 — {@code holdings} 안의 {@code CASH_FX} 는 400(AST_043).
+         */
+        @Schema(nullable = true)
+        List<FxCashRequest> fxCash
     ) {}
 
     /**
@@ -169,8 +175,62 @@ public class AssetApiDto {
         @Schema(nullable = true, example = "1500000")
         Optional<@Min(value = -AmountLimits.MAX_BALANCE, message = "잔액은 1,000억원까지 입력할 수 있어요")
                  @Max(value = AmountLimits.MAX_BALANCE, message = "잔액은 1,000억원까지 입력할 수 있어요")
-                 Long> cashBalance
+                 Long> cashBalance,
+        /**
+         * 외화 예수금 줄(2-C) — {@code holdings} 와 같은 계약이다: <b>키가 없거나 null 이면 그대로</b>,
+         * 리스트면 그 목록으로 맞춘다(rowId → 통화 순으로 짝짓기, 목록에 없는 줄은 삭제, 빈 리스트=전부 삭제).
+         * {@code holdings} 만 보내는 옛 앱은 외화 줄을 건드리지 못한다.
+         */
+        @Schema(nullable = true)
+        List<FxCashRequest> fxCash
     ) {}
+
+    /**
+     * 외화 예수금 한 줄 입력(2-C).
+     *
+     * <p>{@code amount} · {@code exchangeRate} 는 JSON 숫자 · 문자열 어느 쪽으로 보내도 BigDecimal 로 정확히 읽힌다.
+     */
+    public record FxCashRequest(
+        /** 기존 줄 아이디 — 보내면 그 줄을 제자리 수정한다. 없으면 같은 통화 줄을 찾고, 그래도 없으면 새로 만든다. */
+        Long rowId,
+        /** ISO 4217 통화 — 지금은 "USD" 만(AST_039). 대소문자 · 앞뒤 공백은 서버가 맞춘다. */
+        @Schema(example = "USD")
+        String currency,
+        /** 외화 금액(통화 단위) — 음수 허용. 소수 자릿수는 통화 기본 자릿수까지(USD 2, 넘으면 AST_041). */
+        @Schema(example = "1234.56")
+        BigDecimal amount,
+        /** 환율 — 통화 1단위당 원화. 0 초과, 소수 6자리까지(AST_040). */
+        @Schema(example = "1385.5")
+        BigDecimal exchangeRate,
+        /** 외화 줄 사이의 자리 — 선택. 안 보내면 배열 인덱스. */
+        Integer sortOrder
+    ) {
+        public AssetServiceDto.FxCashCommand toCommand() {
+            return new AssetServiceDto.FxCashCommand(rowId, currency, amount, exchangeRate, sortOrder);
+        }
+
+        public static List<AssetServiceDto.FxCashCommand> toCommands(List<FxCashRequest> requests) {
+            return requests == null ? null : requests.stream().map(FxCashRequest::toCommand).toList();
+        }
+    }
+
+    /** 외화 예수금 한 줄 응답(2-C). */
+    public record FxCashResponse(
+        Long rowId,
+        String currency,
+        /** 외화 금액(통화 단위, 음수 가능) — JSON 숫자. 저장 후 다시 읽으면 소수 8자리 꼴(예: 1234.56000000). */
+        BigDecimal amount,
+        /** 환율(통화 1단위당 원화) — JSON 숫자. 저장 후 다시 읽으면 소수 6자리 꼴(예: 1385.500000). */
+        BigDecimal exchangeRate,
+        /** 원화 평가 = round(amount × exchangeRate), HALF_UP 1회. holdingBalance 에 들어간 값과 같다. */
+        Long krwValue,
+        Integer sortOrder
+    ) {
+        public static FxCashResponse from(AssetServiceDto.FxCashInfo f) {
+            return new FxCashResponse(f.rowId(), f.currency(), f.amount(), f.exchangeRate(),
+                f.krwValue(), f.sortOrder());
+        }
+    }
 
     /**
      * 투자 보유 입력 — linked=true: tossSymbol+quantity / false: holdingName+holdingValue(quantity 선택).
@@ -325,7 +385,14 @@ public class AssetApiDto {
          * 원화 환산 합계 = round(cashBalance × exchangeRate) + holdingBalance. 예수금만 자산 통화, 보유 평가는 원화.
          * 순자산·요약과 같은 식이다. 원화 자산은 balance 와 같다. (기존 칸은 그대로 — 더하기만 했다.)
          */
-        Long balanceInKrw
+        Long balanceInKrw,
+        /** 외화 예수금 줄(2-C). 없으면 빈 배열. {@code holdings} 에는 나오지 않는다. */
+        List<FxCashResponse> fxCash,
+        /**
+         * 외화 예수금 원화 평가 합 — {@code holdingBalance} 안에 들어 있는 몫(원화). 없으면 0.
+         * 주식 · 금 · 코인을 다 지울 때 예수금으로 흡수할 몫은 {@code holdingBalance − fxCashBalance} 다.
+         */
+        Long fxCashBalance
     ) {
         public static AssetResponse from(AssetServiceDto.AssetInfo info) {
             return new AssetResponse(
@@ -343,7 +410,9 @@ public class AssetApiDto {
                 info.carryoverAmount(), info.carryoverLocked(), info.cardClosedThrough(),
                 info.nextPaymentDate(),
                 DueCarryoverResponse.from(info.dueCarryover()),
-                info.balanceInKrw()
+                info.balanceInKrw(),
+                info.fxCash() != null ? info.fxCash().stream().map(FxCashResponse::from).toList() : List.of(),
+                info.fxCashBalance() != null ? info.fxCashBalance() : 0L
             );
         }
     }

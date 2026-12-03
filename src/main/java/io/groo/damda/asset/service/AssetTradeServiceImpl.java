@@ -77,12 +77,18 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         Asset asset = findInvestmentAsset(command.assetRowId(), command.userRowId());
 
         TradeType type = command.tradeType();
+        // 외화 예수금 줄은 종목이 아니다 — 사고팔 대상으로 오면 끊는다.
+        if (command.holdingType() == HoldingType.CASH_FX) {
+            throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_FX_LINE_NOT_TRADABLE);
+        }
         BigDecimal quantity = command.quantity();
         if (quantity == null || quantity.signum() <= 0) {
             throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_INVALID_QUANTITY);
         }
-        long amount = command.amount() != null ? command.amount() : 0L;
-        long fee = command.fee() != null ? command.fee() : 0L;
+        // 달러 결제(2-C)면 원화 대금 · 수수료를 서버가 외화 × 환율로 정한다 — 요청의 원화 칸은 보지 않는다.
+        FxSettlement fx = command.fxSettled() ? resolveFxSettlement(asset, command, true) : null;
+        long amount = fx != null ? fx.amountKrw() : (command.amount() != null ? command.amount() : 0L);
+        long fee = fx != null ? fx.feeKrw() : (command.fee() != null ? command.fee() : 0L);
         if (amount <= 0 || fee < 0) {
             throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_INVALID_AMOUNT);
         }
@@ -117,7 +123,8 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         }
 
         // 예수금 증감은 자산 통화다 — 원화 대금을 외화 계좌 환율로 나눈다(원화 계좌는 그대로).
-        long cashDelta = AssetTrade.cashDeltaOf(asset, type, amount, fee);
+        // 달러 결제면 원화 예수금은 움직이지 않는다(0) — 돈은 외화 예수금 줄에서 오간다.
+        long cashDelta = fx != null ? 0L : AssetTrade.cashDeltaOf(asset, type, amount, fee);
         // 결제 계좌는 매수에만 쓴다 — 매도 대금은 예수금에 남기고 사용자가 이체로 관리한다
         // (팔았다고 통장으로 자동 이체되지는 않는다).
         Asset settlement = type == TradeType.BUY
@@ -133,7 +140,17 @@ public class AssetTradeServiceImpl implements AssetTradeService {
             quantity, amount, fee, quantityDelta, costDelta,
             command.tradeDate() != null ? command.tradeDate() : userClock.now(command.userRowId()),
             command.description());
+        if (fx != null) {
+            trade.settleInFx(fx.currency(), fx.fxAmount(), fx.fxFee(), fx.rate());
+        }
         tradeRepository.save(trade);
+
+        // 외화 예수금 줄 — 없으면 이 매매의 환율로 0 에서 만들고(마이너스로 시작해도 막지 않는다) 증감을 더한다.
+        // 줄의 환율은 바꾸지 않는다 — 줄의 환율은 평가용 설정이고, 바꾸면 취소로 되돌릴 수 없다.
+        if (fx != null) {
+            AssetHolding line = fx.line() != null ? fx.line() : createFxLine(asset, fx.currency(), fx.rate());
+            line.applyFxDelta(trade.fxDeltaOf());
+        }
 
         AssetHolding applied = applyToHolding(asset, command, holdingKey, holding, quantityDelta, costDelta);
         // 이 거래가 어느 보유를 건드렸는지 id 로 남긴다 — 이름이 바뀌어도 안 끊긴다.
@@ -174,12 +191,19 @@ public class AssetTradeServiceImpl implements AssetTradeService {
 
         // 과거 날짜 거래를 뒤늦게 넣으면 그 뒤 매도들의 원가·손익이 달라진다 — 맨 뒤에
         // 붙은 게 아니면 그 종목을 다시 쌓는다(맨 뒤면 방금 계산한 값이 이미 맞다).
-        if (isBackdated(asset, trade)) {
+        boolean replayed = isBackdated(asset, trade);
+        if (replayed) {
             replayHolding(asset, trade.getHoldingRowId(), holdingKey);
         }
         // 보유가 확정된 뒤에 평가금액을 맞춘다 — 안 하면 예수금만 빠지고 산 물건 값이
         // 어디에도 안 잡혀 순자산이 매수금액만큼 증발한다.
         syncHoldingValuation(asset, trade.getTradeDate());
+        // 소급 매매(지난 날짜 · 중간 끼워 넣기)는 지금 시각에도 한 번 더 찍는다. 평가 앵커는 "가장 최근 앵커" 가
+        // 지금 값이라, 그 사이 찍힌 앵커(16시 스냅샷 · 다른 매매)가 있으면 과거 앵커만으로는 지금 평가가 안 바뀐다.
+        LocalDateTime now = userClock.now(command.userRowId());
+        if (replayed || (now != null && trade.getTradeDate().toLocalDate().isBefore(now.toLocalDate()))) {
+            syncHoldingValuation(asset, now);
+        }
 
         log.info("투자 거래 등록: assetId={}, type={}, key={}, qty={}, amount={}, realized={}",
             asset.getRowId(), type, holdingKey, quantity, amount, realized);
@@ -197,6 +221,15 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         }
 
         Asset asset = trade.getAsset();
+        // 달러 결제 매매면 외화 예수금 줄을 정확히 되돌린다 — 저장해 둔 외화 금액 · 수수료로(원화에서 역산하지 않는다).
+        // 줄을 지운 뒤 취소하면 그 매매의 환율로 줄을 다시 만든다. 0 이 돼도 줄은 지우지 않는다.
+        if (trade.isFxSettled()) {
+            AssetHolding line = findFxLine(asset.getRowId(), trade.getSettlementCurrency());
+            if (line == null) {
+                line = createFxLine(asset, trade.getSettlementCurrency(), trade.getSettlementFxRate());
+            }
+            line.applyFxDelta(trade.fxDeltaOf().negate());
+        }
         AssetHolding holding = findHolding(asset.getRowId(), trade.getHoldingRowId(), trade.getHoldingKey());
         if (holding != null) {
             // 남겨 둔 변동분을 부호만 뒤집어 되돌린다 — 현재 원가로 다시 계산하면 어긋난다.
@@ -437,12 +470,16 @@ public class AssetTradeServiceImpl implements AssetTradeService {
     @Override
     public AssetTradeServiceDto.TradePreview previewTrade(AssetTradeServiceDto.CreateTradeCommand command) {
         Asset asset = findInvestmentAsset(command.assetRowId(), command.userRowId());
-        long amount = command.amount() != null ? command.amount() : 0L;
-        long fee = command.fee() != null ? command.fee() : 0L;
+        // 달러 결제 — 저장과 같은 계산이되 폼을 막지 않는다(입력이 덜 찼으면 원화 칸만 비운다).
+        FxSettlement fx = command.fxSettled() ? resolveFxSettlement(asset, command, false) : null;
+        long amount = fx != null && fx.amountKrw() != null ? fx.amountKrw()
+            : (command.amount() != null && fx == null ? command.amount() : 0L);
+        long fee = fx != null && fx.feeKrw() != null ? fx.feeKrw()
+            : (command.fee() != null && fx == null ? command.fee() : 0L);
         BigDecimal quantity = command.quantity() != null ? command.quantity() : BigDecimal.ZERO;
 
-        // 저장 때와 같은 식 — 예수금 증감 · 거래 후 예수금은 자산 통화다.
-        long cashDelta = AssetTrade.cashDeltaOf(asset, command.tradeType(), amount, fee);
+        // 저장 때와 같은 식 — 예수금 증감 · 거래 후 예수금은 자산 통화다. 달러 결제면 원화 예수금은 그대로(0).
+        long cashDelta = fx != null ? 0L : AssetTrade.cashDeltaOf(asset, command.tradeType(), amount, fee);
         long cashNow = balanceHistoryService
             .balanceAt(asset, command.tradeDate() != null
                 ? command.tradeDate() : userClock.now(command.userRowId())).cash();
@@ -480,9 +517,108 @@ public class AssetTradeServiceImpl implements AssetTradeService {
             }
         }
 
+        if (fx != null) {
+            BigDecimal before = fx.line() != null && fx.line().getQuantity() != null
+                ? fx.line().getQuantity() : BigDecimal.ZERO;
+            BigDecimal delta = fx.delta(command.tradeType());
+            return new AssetTradeServiceDto.TradePreview(
+                soldCost, realized, cashDelta, cashNow + cashDelta, 0L, currencyOf(asset), null,
+                fx.currency(), before, delta, delta != null ? before.add(delta) : null,
+                fx.amountKrw(), fx.feeKrw(), fx.line() == null);
+        }
         return new AssetTradeServiceDto.TradePreview(
             soldCost, realized, cashDelta, cashNow + shortfall + cashDelta, funding,
             currencyOf(asset), fundingCurrency);
+    }
+
+    /**
+     * 달러 결제 한 건의 계산 결과.
+     *
+     * @param line      지금 그 통화의 외화 예수금 줄(없으면 null — 저장 때 새로 만든다)
+     * @param amountKrw 원화 거래대금(수수료 제외). 미리보기에서 환율을 모르면 null
+     * @param feeKrw    원화 수수료. 미리보기에서 환율을 모르면 null
+     */
+    private record FxSettlement(String currency, BigDecimal fxAmount, BigDecimal fxFee, BigDecimal rate,
+                                AssetHolding line, Long amountKrw, Long feeKrw) {
+        /** 외화 줄 증감 — {@link AssetTrade#fxDeltaOf()} 와 같은 식. 금액을 모르면 null. */
+        BigDecimal delta(TradeType type) {
+            if (fxAmount == null) {
+                return null;
+            }
+            return switch (type) {
+                case BUY -> fxAmount.add(fxFee).negate();
+                case SELL -> fxAmount.subtract(fxFee);
+                case OPENING -> BigDecimal.ZERO;
+            };
+        }
+    }
+
+    /**
+     * 달러 결제 입력을 검증하고 원화 금액을 정한다.
+     *
+     * <pre>
+     *   매수  costKrw     = round((금액 + 수수료) × 환율),  feeKrw = round(수수료 × 환율),  amountKrw = costKrw − feeKrw
+     *   매도  proceedsKrw = round((금액 − 수수료) × 환율),  feeKrw = round(수수료 × 환율),  amountKrw = proceedsKrw + feeKrw
+     * </pre>
+     * 반올림은 원가(매수) · 받은 돈(매도)과 수수료에 각 1회이고, 거래대금은 그 차로 정한다 — 그래야 원가 = amount + fee,
+     * 매도 대금 = amount − fee 가 반올림 없이 정확히 맞는다(실현손익 · 이동평균은 원화 그대로).
+     *
+     * @param strict 저장이면 true(어긋나면 400). 미리보기는 false — 통화 · 상호배제 · 자산 규칙만 400, 금액 · 환율이
+     *               덜 찼으면 원화 칸을 null 로 둔다
+     */
+    private FxSettlement resolveFxSettlement(Asset asset, AssetTradeServiceDto.CreateTradeCommand command,
+                                             boolean strict) {
+        if (command.settlementAssetRowId() != null || command.tradeType() == TradeType.OPENING) {
+            throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_FX_SETTLEMENT_INVALID);
+        }
+        FxCashRules.requireKrwInvestment(asset);
+        String currency = FxCashRules.requireSupportedCurrency(command.settlementCurrency());
+        BigDecimal amount = command.fxAmount();
+        BigDecimal fee = command.fxFee() != null ? command.fxFee() : BigDecimal.ZERO;
+        AssetHolding line = findFxLine(asset.getRowId(), currency);
+        BigDecimal rate = command.fxRate() != null ? command.fxRate() : (line != null ? line.getExchangeRate() : null);
+
+        boolean amountOk = amount != null && amount.signum() > 0 && fee.signum() >= 0;
+        if (strict) {
+            if (!amountOk) {
+                throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_INVALID_AMOUNT);
+            }
+            FxCashRules.requireAmountScale(currency, amount);
+            FxCashRules.requireAmountScale(currency, fee);
+            FxCashRules.requireValidRate(rate);
+        } else if (!amountOk || rate == null || rate.signum() <= 0) {
+            return new FxSettlement(currency, amountOk ? amount : null, fee, rate, line, null, null);
+        }
+
+        long feeKrw = FxCashRules.toKrw(fee, rate);
+        long amountKrw = command.tradeType() == TradeType.SELL
+            ? FxCashRules.toKrw(amount.subtract(fee), rate) + feeKrw
+            : FxCashRules.toKrw(amount.add(fee), rate) - feeKrw;
+        return new FxSettlement(currency, amount, fee, rate, line, amountKrw, feeKrw);
+    }
+
+    /** 자산의 그 통화 외화 예수금 줄(활성). 없으면 null. */
+    private AssetHolding findFxLine(Long assetRowId, String currency) {
+        String key = AssetHolding.fxUniquenessKey(currency);
+        if (key == null) {
+            return null;
+        }
+        return holdingRepository.findActiveByAsset(assetRowId).stream()
+            .filter(h -> h.getIsDeleted() == YNType.N && h.isFxCash())
+            .filter(h -> key.equals(h.uniquenessKey()))
+            .findFirst()
+            .orElse(null);
+    }
+
+    /** 외화 예수금 줄을 금액 0 으로 새로 만든다 — 자리는 외화 줄들의 맨 뒤. */
+    private AssetHolding createFxLine(Asset asset, String currency, BigDecimal rate) {
+        int order = holdingRepository.findActiveByAsset(asset.getRowId()).stream()
+            .filter(h -> h.getIsDeleted() == YNType.N && h.isFxCash())
+            .mapToInt(h -> h.getSortOrder() != null ? h.getSortOrder() : 0)
+            .max().orElse(-1) + 1;
+        AssetHolding line = AssetHolding.createFxCash(asset, currency, BigDecimal.ZERO, rate, order);
+        holdingRepository.save(line);
+        return line;
     }
 
     private static String currencyOf(Asset a) {
@@ -545,8 +681,9 @@ public class AssetTradeServiceImpl implements AssetTradeService {
      * 이름 경로는 id 가 없는 기존 거래와, 아직 보유가 없는 첫 매수를 위해 남긴다.
      */
     private AssetHolding findHolding(Long assetRowId, Long holdingRowId, String holdingKey) {
+        // 외화 예수금 줄은 종목이 아니다 — 빼 두지 않으면 holdingKey "USD" 매매가 달러 예수금 줄에 붙는다.
         List<AssetHolding> active = holdingRepository.findActiveByAsset(assetRowId).stream()
-            .filter(h -> h.getIsDeleted() == YNType.N)
+            .filter(h -> h.getIsDeleted() == YNType.N && !h.isFxCash())
             .toList();
         if (holdingRowId != null) {
             AssetHolding byId = active.stream()
@@ -633,7 +770,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
 
     private int nextSortOrder(Long assetRowId) {
         return holdingRepository.findActiveByAsset(assetRowId).stream()
-            .filter(h -> h.getIsDeleted() == YNType.N)
+            .filter(h -> h.getIsDeleted() == YNType.N && !h.isFxCash())
             .mapToInt(h -> h.getSortOrder() != null ? h.getSortOrder() : 0)
             .max().orElse(-1) + 1;
     }

@@ -38,8 +38,33 @@ public final class AssetTradeServiceDto {
          * 이체를 먼저 적지 않아도 매수 한 번으로 끝난다. 통장이 마이너스가 되는 건 막지 않는다 —
          * 초기 잔액을 안 채우고 쓰는 가계부에선 정상적인 상태다.
          */
-        Long settlementAssetRowId
-    ) {}
+        Long settlementAssetRowId,
+        /**
+         * 외화 예수금 결제 통화(2-C) — 값이 있으면 원화 예수금 대신 같은 자산의 그 통화 외화 줄에서 돈이 오간다.
+         * 그때 {@code amount} · {@code fee}(원화)는 무시하고 서버가 아래 외화 값 × 환율로 1회 반올림해 정한다.
+         */
+        String settlementCurrency,
+        /** 외화 체결 금액(수수료 제외, 양수). */
+        BigDecimal fxAmount,
+        /** 외화 수수료(0 이상, null=0). 외화 줄에서 함께 빠진다. */
+        BigDecimal fxFee,
+        /** 적용 환율(통화 1단위당 원화). null 이면 외화 줄의 환율 — 줄도 없으면 400. */
+        BigDecimal fxRate
+    ) {
+        /** 외화 결제를 모르는 호출자 — 원화 결제. */
+        public CreateTradeCommand(Long userRowId, Long assetRowId, TradeType tradeType, HoldingType holdingType,
+                                  Long holdingRowId, String holdingKey, Boolean linked, BigDecimal quantity,
+                                  Long amount, Long fee, LocalDateTime tradeDate, String description,
+                                  Long settlementAssetRowId) {
+            this(userRowId, assetRowId, tradeType, holdingType, holdingRowId, holdingKey, linked, quantity,
+                amount, fee, tradeDate, description, settlementAssetRowId, null, null, null, null);
+        }
+
+        /** 외화 결제 요청인가 — 통화 칸이 비어 있지 않다. */
+        public boolean fxSettled() {
+            return settlementCurrency != null && !settlementCurrency.isBlank();
+        }
+    }
 
     public record TradeInfo(
         Long rowId,
@@ -58,7 +83,15 @@ public final class AssetTradeServiceDto {
         /** 종목 마스터 한글명 — 연동 거래만, 못 찾으면 null(보유 응답과 같은 규칙). */
         String nameKr,
         /** 종목 마스터 영문명 — 연동 거래만, 못 찾으면 null. */
-        String nameEn
+        String nameEn,
+        /** 외화 예수금 결제 통화 — 원화 결제면 null. */
+        String settlementCurrency,
+        /** 외화 체결 금액(수수료 제외). 원화 결제면 null. */
+        BigDecimal fxAmount,
+        /** 외화 수수료. 원화 결제면 null. */
+        BigDecimal fxFee,
+        /** 적용 환율. 원화 결제면 null. */
+        BigDecimal fxRate
     ) {
         /** 엔티티만으로 만든다 — 종목명은 비어 있고, 서비스가 {@link #withNames} 로 한 번에 채운다. */
         public static TradeInfo from(AssetTrade t) {
@@ -68,12 +101,15 @@ public final class AssetTradeServiceDto {
                 t.getQuantity(), t.getAmount(), t.getFee(), t.getRealizedPl(),
                 t.getTradeDate(), t.getDescription(),
                 t.getSettlementAsset() != null ? t.getSettlementAsset().getRowId() : null,
-                null, null);
+                null, null,
+                t.getSettlementCurrency(), t.getSettlementFxAmount(), t.getSettlementFxFee(),
+                t.getSettlementFxRate());
         }
 
         public TradeInfo withNames(String nameKr, String nameEn) {
             return new TradeInfo(rowId, assetRowId, tradeType, holdingType, holdingKey, linked, quantity,
-                amount, fee, realizedPl, tradeDate, description, settlementAssetRowId, nameKr, nameEn);
+                amount, fee, realizedPl, tradeDate, description, settlementAssetRowId, nameKr, nameEn,
+                settlementCurrency, fxAmount, fxFee, fxRate);
         }
     }
 
@@ -98,6 +134,27 @@ public final class AssetTradeServiceDto {
         /** cashDelta · cashAfter 의 통화 — 투자 계좌 통화(예: USD). soldCost · realizedPl 은 늘 원화 */
         String cashCurrency,
         /** fundingAmount 의 통화 — 결제 계좌 통화. 결제 계좌를 안 골랐으면 null */
-        String fundingCurrency
-    ) {}
+        String fundingCurrency,
+        /** 외화 결제 통화 — 원화 결제면 null(아래 외화 칸도 전부 null) */
+        String fxCurrency,
+        /** 거래 전 외화 예수금 줄 금액(줄이 없으면 0) */
+        BigDecimal fxBefore,
+        /** 외화 예수금 증감 — 매수 −(금액+수수료), 매도 +(금액−수수료) */
+        BigDecimal fxDelta,
+        /** 거래 후 외화 예수금 줄 금액 */
+        BigDecimal fxAfter,
+        /** 서버가 정할 원화 거래대금(수수료 제외) — 매수 round((금액+수수료)×환율) − round(수수료×환율) */
+        Long amountKrw,
+        /** 서버가 정할 원화 수수료 = round(수수료 × 환율) */
+        Long feeKrw,
+        /** 저장하면 외화 예수금 줄이 새로 생긴다(지금 그 통화 줄이 없다) */
+        Boolean fxLineCreated
+    ) {
+        /** 원화 결제 미리보기 — 외화 칸은 비운다. */
+        public TradePreview(Long soldCost, Long realizedPl, Long cashDelta, Long cashAfter, Long fundingAmount,
+                            String cashCurrency, String fundingCurrency) {
+            this(soldCost, realizedPl, cashDelta, cashAfter, fundingAmount, cashCurrency, fundingCurrency,
+                null, null, null, null, null, null, null);
+        }
+    }
 }
