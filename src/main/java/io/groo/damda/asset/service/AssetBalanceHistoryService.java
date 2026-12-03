@@ -110,6 +110,17 @@ public class AssetBalanceHistoryService {
         return asset != null && asset.getAssetType() == AssetType.CREDIT_CARD;
     }
 
+    /**
+     * 자산의 시작 잔액(INIT) 앵커 시각 — [userClock]. 없으면(앵커가 생기기 전의 옛 자산) null.
+     *
+     * <p>이보다 이른 flow 는 INIT 앵커에 가려 잔액에 안 잡힌다 — 매매가 이 시각 앞으로 못 오게 막는 기준이다.
+     * 같은 시각은 괜찮다: 집계가 같은 시각을 row_id 로 가르고, INIT 가 먼저 저장돼 뒤의 flow 가 포함된다.
+     */
+    public LocalDateTime initAnchorAt(Asset asset) {
+        return asset == null || asset.getRowId() == null ? null
+            : repository.findInitAnchorAt(asset.getRowId(), YNType.N);
+    }
+
     /** 사용자의 수동 잔액 수정 — 절대 앵커(점프). 가계부 통계엔 영향 없음. */
     public void recordManual(Asset asset, long newBalance, LocalDateTime effectiveAt) {
         repository.save(AssetBalanceHistory.of(

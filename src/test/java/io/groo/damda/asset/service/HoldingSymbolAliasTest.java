@@ -120,7 +120,8 @@ class HoldingSymbolAliasTest {
             new PaymentScheduleService(mock(AssetPaymentDayHistoryRepository.class)),
             new ServiceClock("Asia/Seoul"), tradeRepository);
         trades = new AssetTradeServiceImpl(tradeRepository, holdingRepository, assetRepository, users,
-            mock(ExpenseRepository.class), balances, userClock, mock(AssetService.class), resolver);
+            mock(ExpenseRepository.class), balances, userClock, mock(AssetService.class), resolver,
+            mock(io.groo.core.util.MessageResolver.class));
 
         master(StockMarket.NAS, "AAPL", "애플", "APPLE INC");
         master(StockMarket.KOSPI, "005930", "삼성전자", null);

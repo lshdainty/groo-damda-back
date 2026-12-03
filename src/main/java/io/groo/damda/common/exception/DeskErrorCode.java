@@ -193,6 +193,12 @@ public enum DeskErrorCode implements ErrorCodeProvider {
     ASSET_TRADE_FX_SETTLEMENT_INVALID("AST_044", "error.asset.trade.fx.settlement.invalid", HttpStatus.BAD_REQUEST),
     // 외화 예수금 줄은 매매 대상이 아니다
     ASSET_TRADE_FX_LINE_NOT_TRADABLE("AST_045", "error.asset.trade.fx.line.not.tradable", HttpStatus.BAD_REQUEST),
+    /**
+     * 자산을 만든 시각(INIT 앵커)보다 이른 매매 — 시작 잔액은 "만든 시각의 잔액" 이라 그 앞의 예수금 flow 는
+     * INIT 앵커에 가려져 잔액에 안 잡힌다. 메시지에 만든 시각({0}, yyyy-MM-dd HH:mm)을 넣는다.
+     * 기초 보유(OPENING)는 예수금을 안 움직여 막지 않는다. 매매 취소는 막지 않는다.
+     */
+    ASSET_TRADE_BEFORE_ASSET_CREATED("AST_046", "error.asset.trade.before.asset.created", HttpStatus.BAD_REQUEST),
 
     // Asset
     ASSET_NOT_FOUND("ASSET_001", "error.notfound.asset", HttpStatus.NOT_FOUND),

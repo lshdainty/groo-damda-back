@@ -224,7 +224,7 @@ class FxCashApiControllerTest {
         given(assetTradeService.previewTrade(any())).willReturn(new AssetTradeServiceDto.TradePreview(
             0L, null, 0L, 5_000L, 0L, "KRW", null,
             "USD", new BigDecimal("50.00"), new BigDecimal("-1235.79"), new BigDecimal("-1185.79"),
-            1_710_483L, 1_704L, false));
+            1_710_483L, 1_704L, false, null));
 
         mockMvc.perform(post("/api/v1/asset-trade/preview")
                         .contentType(MediaType.APPLICATION_JSON)
