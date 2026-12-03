@@ -29,6 +29,14 @@ public interface StockMasterRepository {
     List<StockMaster> findAllActiveBySymbol(String symbol);
 
     /**
+     * 심볼 여러 개를 <b>한 번에</b>(IN 1회) 읽는다 — 유효 종목만. 보유 목록의 종목명을 채울 때 쓴다.
+     *
+     * <p>보유마다 {@link #findAllActiveBySymbol} 을 부르면 보유 수만큼 질의가 나간다(N+1).
+     * 시장 매칭과 우선순위는 호출하는 쪽({@code StockMasterResolver#resolveAll})이 자바에서 한다.
+     */
+    List<StockMaster> findAllActiveBySymbolIn(Collection<String> symbols);
+
+    /**
      * 국가 단위로 유효 종목을 통째로 읽는다. NH 보강 대조용.
      *
      * <p>심볼 하나씩 조회하면 해외 파일 하나에 3만여 번 질의가 나간다. 그리고 시장이 아니라

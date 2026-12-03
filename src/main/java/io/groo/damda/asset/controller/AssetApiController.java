@@ -48,7 +48,8 @@ public class AssetApiController {
             request.cardCatalogRowId(),
             request.creditLimit(), request.paymentDay(), request.paymentAssetRowId(),
             AssetApiDto.HoldingRequest.toCommands(request.holdings()),
-            request.dueCarryoverAmount()
+            request.dueCarryoverAmount(),
+            request.cashBalance()
         ));
         return ApiResponse.success(AssetApiDto.AssetResponse.from(info));
     }
@@ -85,7 +86,8 @@ public class AssetApiController {
             Patch.from(request.paymentAssetRowId()),
             AssetApiDto.HoldingRequest.toCommands(request.holdings()),
             Patch.from(request.carryoverAmount()),
-            Patch.from(request.dueCarryoverAmount())
+            Patch.from(request.dueCarryoverAmount()),
+            Patch.from(request.cashBalance())
         ));
         return ApiResponse.success(AssetApiDto.AssetResponse.from(info));
     }

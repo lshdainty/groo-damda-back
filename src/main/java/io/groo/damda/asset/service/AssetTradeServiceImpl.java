@@ -19,6 +19,7 @@ import io.groo.core.exception.InvalidValueException;
 import io.groo.damda.expense.domain.Expense;
 import io.groo.damda.expense.repository.ExpenseRepository;
 import io.groo.damda.expense.type.ExpenseType;
+import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.service.StockMasterResolver;
 import io.groo.damda.user.domain.User;
 import io.groo.damda.user.repository.UserRepository;
@@ -30,7 +31,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -180,7 +183,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
 
         log.info("투자 거래 등록: assetId={}, type={}, key={}, qty={}, amount={}, realized={}",
             asset.getRowId(), type, holdingKey, quantity, amount, realized);
-        return AssetTradeServiceDto.TradeInfo.from(trade);
+        return withMasterNames(asset.getRowId(), List.of(trade)).get(0);
     }
 
     @Override
@@ -239,9 +242,57 @@ public class AssetTradeServiceImpl implements AssetTradeService {
     @Override
     public List<AssetTradeServiceDto.TradeInfo> getTrades(Long assetRowId, Long userRowId) {
         findInvestmentAsset(assetRowId, userRowId);
-        return tradeRepository.findActiveByAsset(assetRowId, YNType.N).stream()
+        return withMasterNames(assetRowId, tradeRepository.findActiveByAsset(assetRowId, YNType.N));
+    }
+
+    /**
+     * 거래 목록에 종목 마스터의 한글·영문명을 붙인다 — 거래 수와 무관하게 <b>질의 2회</b>(보유 1 · 마스터 1).
+     *
+     * <p>거래에는 시장코드가 없다. 같은 자산의 보유 행이 확정해 둔 시장코드를 먼저 쓰고(보유 응답과 같은
+     * 종목으로 풀리게), 다 판 종목처럼 보유가 없으면 시장 미지정으로 {@link StockMasterResolver} 우선순위를
+     * 따른다. 미연동 거래는 종목이 없어 비워 둔다.
+     */
+    private List<AssetTradeServiceDto.TradeInfo> withMasterNames(Long assetRowId, List<AssetTrade> trades) {
+        List<AssetTradeServiceDto.TradeInfo> infos = trades.stream()
             .map(AssetTradeServiceDto.TradeInfo::from)
             .toList();
+        boolean anyLinked = infos.stream().anyMatch(t -> t.linked() && t.holdingKey() != null);
+        if (!anyLinked) {
+            return infos;
+        }
+        Map<Long, String> marketByHoldingRow = new java.util.HashMap<>();
+        Map<String, String> marketBySymbol = new java.util.HashMap<>();
+        for (AssetHolding h : holdingRepository.findActiveByAsset(assetRowId)) {
+            if (!h.isLinked() || h.getSymbol() == null || h.getMarketCode() == null) {
+                continue;
+            }
+            marketByHoldingRow.put(h.getRowId(), h.getMarketCode());
+            marketBySymbol.putIfAbsent(h.getSymbol().trim().toUpperCase(java.util.Locale.ROOT), h.getMarketCode());
+        }
+        List<StockMasterResolver.MarketSymbol> keys = new ArrayList<>(infos.size());
+        for (int i = 0; i < infos.size(); i++) {
+            AssetTradeServiceDto.TradeInfo t = infos.get(i);
+            if (!t.linked() || t.holdingKey() == null || t.holdingKey().isBlank()) {
+                keys.add(null);
+                continue;
+            }
+            String market = marketByHoldingRow.get(trades.get(i).getHoldingRowId());
+            if (market == null) {
+                market = marketBySymbol.get(t.holdingKey().trim().toUpperCase(java.util.Locale.ROOT));
+            }
+            keys.add(new StockMasterResolver.MarketSymbol(market, t.holdingKey()));
+        }
+        Map<StockMasterResolver.MarketSymbol, StockMaster> masters = stockMasterResolver.resolveAll(
+            keys.stream().filter(Objects::nonNull).distinct().toList());
+        if (masters == null || masters.isEmpty()) {
+            return infos;
+        }
+        List<AssetTradeServiceDto.TradeInfo> named = new ArrayList<>(infos.size());
+        for (int i = 0; i < infos.size(); i++) {
+            StockMaster m = keys.get(i) == null ? null : masters.get(keys.get(i));
+            named.add(m == null ? infos.get(i) : infos.get(i).withNames(m.getNameKr(), m.getNameEn()));
+        }
+        return named;
     }
 
 
