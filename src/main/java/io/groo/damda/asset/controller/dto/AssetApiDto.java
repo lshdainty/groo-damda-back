@@ -80,7 +80,16 @@ public class AssetApiDto {
          */
         @Min(value = 0, message = "결제될 금액은 0원 이상이어야 해요")
         @Max(value = AmountLimits.MAX_BALANCE, message = "결제될 금액은 1,000억원까지 입력할 수 있어요")
-        Long dueCarryoverAmount
+        Long dueCarryoverAmount,
+        /**
+         * 예수금(현금) 시작값 — <b>선택</b>, 자산 통화 기준 정수(응답의 {@code cashBalance} 와 같은 단위).
+         * 오면 {@code balance} 대신 이 값이 예수금이 된다 — 보유가 있는 투자 자산도(없으면 0 으로 시작).
+         * 같이 온 {@code balance} 는 무시한다. 신용카드는 무시한다.
+         */
+        @Min(value = -AmountLimits.MAX_BALANCE, message = "잔액은 1,000억원까지 입력할 수 있어요")
+        @Max(value = AmountLimits.MAX_BALANCE, message = "잔액은 1,000억원까지 입력할 수 있어요")
+        @Schema(nullable = true, example = "1500000")
+        Long cashBalance
     ) {}
 
     /**
@@ -150,7 +159,17 @@ public class AssetApiDto {
          */
         Optional<@Min(value = 0, message = "결제될 금액은 0원 이상이어야 해요")
                  @Max(value = AmountLimits.MAX_BALANCE, message = "결제될 금액은 1,000억원까지 입력할 수 있어요")
-                 Long> dueCarryoverAmount
+                 Long> dueCarryoverAmount,
+        /**
+         * 예수금(현금) 기준값 — <b>선택</b>, 자산 통화 기준 정수(응답의 {@code cashBalance} 와 같은 단위).
+         * 값이 오면 보유 종목이 있어도 예수금을 이 값으로 맞춘다(지금 예수금과 다를 때만 기준값을 찍는다).
+         * 그때 같은 요청의 {@code balance}(총액 뜻)는 무시한다 — 두 번 계산되지 않게.
+         * 키가 없거나 null 이면 종전 {@code balance} 규칙 그대로. 신용카드는 무시한다.
+         */
+        @Schema(nullable = true, example = "1500000")
+        Optional<@Min(value = -AmountLimits.MAX_BALANCE, message = "잔액은 1,000억원까지 입력할 수 있어요")
+                 @Max(value = AmountLimits.MAX_BALANCE, message = "잔액은 1,000억원까지 입력할 수 있어요")
+                 Long> cashBalance
     ) {}
 
     /**
@@ -220,12 +239,22 @@ public class AssetApiDto {
         @com.fasterxml.jackson.databind.annotation.JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
         @Schema(type = "string", format = "decimal", example = "72150.5")
         BigDecimal avgPrice,
-        Integer sortOrder
+        Integer sortOrder,
+        /**
+         * 종목 마스터 한글명 — (시장, 심볼)로 찾은 값 그대로. 심볼이 없거나(미연동 직접 입력) 마스터에
+         * 없으면 null. 미국 종목은 영문이 든 경우가 많다. {@code holdingName} 과 별개 칸이다.
+         */
+        @Schema(nullable = true, example = "삼성전자")
+        String nameKr,
+        /** 종목 마스터 영문명 — 국내 종목은 대개 null. 로케일에 따라 고르는 건 클라이언트 몫이다. */
+        @Schema(nullable = true, example = "SAMSUNG ELECTRONICS")
+        String nameEn
     ) {
         public static HoldingResponse from(AssetServiceDto.HoldingInfo h) {
             return new HoldingResponse(
                 h.rowId(), h.holdingType(), h.linked(), h.marketCode(), h.symbol(), h.quantity(),
-                h.holdingName(), h.holdingValue(), h.totalCost(), h.avgPrice(), h.sortOrder());
+                h.holdingName(), h.holdingValue(), h.totalCost(), h.avgPrice(), h.sortOrder(),
+                h.nameKr(), h.nameEn());
         }
     }
 

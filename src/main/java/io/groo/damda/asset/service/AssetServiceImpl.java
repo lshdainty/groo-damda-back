@@ -27,6 +27,7 @@ import io.groo.damda.securities.service.SecuritiesPriceProvider;
 import io.groo.damda.securities.service.SecuritiesPriceProviders;
 import io.groo.damda.securities.service.dto.InstrumentRef;
 import io.groo.damda.securities.service.dto.PriceQuote;
+import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.service.StockMasterResolver;
 import io.groo.damda.expense.domain.Expense;
 import io.groo.damda.expense.domain.ExpenseAggregates;
@@ -125,6 +126,13 @@ public class AssetServiceImpl implements AssetService {
             holdingValuation = computed != null ? computed : manualHoldingsSum(holdingCommands);
             balance = 0L; // 예수금은 비어서 시작 — 증권계좌에 넣은 돈은 이체로 들어온다
         }
+        // 예수금 시작값을 따로 받았으면 그 값이 예수금이다(2026-12-03) — 보유가 있어도 0 대신 이 값.
+        // 같이 온 balance(총액 뜻)는 버린다: 둘을 다 쓰면 보유 평가액이 예수금에 한 번 더 들어간다.
+        // 신용카드는 잔액 앵커가 없는 자산이라(D4) 이 칸을 보지 않는다.
+        if (command.cashBalance() != null && command.assetType() != AssetType.CREDIT_CARD) {
+            balance = AssetSignPolicy.normalizeBalance(
+                command.assetType(), command.isOverdraft(), command.cashBalance());
+        }
 
         Asset asset = Asset.createAsset(
             user,
@@ -149,7 +157,7 @@ public class AssetServiceImpl implements AssetService {
         assetRepository.save(asset);
         // 신용카드는 처음부터 이 결제일 — 나중에 바꾸면 그 뒤 회차부터만 바뀐다(D5).
         paymentScheduleService.initialize(asset);
-        List<AssetServiceDto.HoldingInfo> holdings = saveHoldings(asset, holdingCommands);
+        List<AssetServiceDto.HoldingInfo> holdings = withMasterNames(saveHoldings(asset, holdingCommands));
         // 잔액 이력: 초기 예수금 절대 앵커 + (보유가 있으면) 평가금액 앵커
         LocalDateTime createdAt = userClock.now(command.userRowId());
         balanceHistoryService.recordInit(asset, createdAt);
@@ -260,10 +268,15 @@ public class AssetServiceImpl implements AssetService {
         }
         // 보유는 in-query 1회 일괄 로딩 — 자산별 N+1 금지.
         List<Long> ids = assets.stream().map(Asset::getRowId).toList();
-        Map<Long, List<AssetServiceDto.HoldingInfo>> holdingsByAsset =
-            assetHoldingRepository.findActiveByAssets(ids).stream()
-                .collect(Collectors.groupingBy(h -> h.getAsset().getRowId(),
-                    Collectors.mapping(AssetServiceDto.HoldingInfo::from, Collectors.toList())));
+        // 종목명도 자산 전체를 모아 한 번에 채운다(종목 마스터 IN 1회) — 보유 수와 무관하게 고정.
+        List<AssetHolding> activeHoldings = assetHoldingRepository.findActiveByAssets(ids);
+        List<AssetServiceDto.HoldingInfo> named = withMasterNames(
+            activeHoldings.stream().map(AssetServiceDto.HoldingInfo::from).toList());
+        Map<Long, List<AssetServiceDto.HoldingInfo>> holdingsByAsset = new HashMap<>();
+        for (int i = 0; i < activeHoldings.size(); i++) {
+            holdingsByAsset.computeIfAbsent(activeHoldings.get(i).getAsset().getRowId(), k -> new ArrayList<>())
+                .add(named.get(i));
+        }
 
         // 잔액은 캐시 컬럼이 아니라 이력에서 산정한다 — 요약·순자산·추이가 쓰는 것과 같은 계산이라
         // 목록 금액과 총합이 어긋날 여지가 없다(캐시가 낡아 있어도 스스로 맞춰진다).
@@ -320,7 +333,7 @@ public class AssetServiceImpl implements AssetService {
         Asset asset = findAssetOrThrow(assetId);
         validateAssetOwnership(asset, userRowId);
         LocalDateTime now = userClock.now(userRowId);
-        return withCardState(AssetServiceDto.AssetInfo.from(asset, activeHoldingInfos(assetId),
+        return withCardState(AssetServiceDto.AssetInfo.from(asset, withMasterNames(activeHoldingInfos(assetId)),
                 balanceHistoryService.balanceAt(asset, now))
             .withMonthlyUsedAmount(
                 checkCardMonthlyUsed(List.of(asset), userRowId, now).get(asset.getRowId())), asset);
@@ -435,6 +448,11 @@ public class AssetServiceImpl implements AssetService {
         Long requestedBalance = command.balance().value();
         Long newBalance = requestedBalance == null ? null
             : AssetSignPolicy.normalizeBalance(asset.getAssetType(), command.isOverdraft().value(), requestedBalance);
+        // 예수금 기준값(2026-12-03) — 이 키로 온 값은 총액이 아니라 예수금 그 자체라서, 보유가 있어도
+        // 그대로 CASH 앵커로 찍을 수 있다. 이 키가 오면 balance 는 보지 않는다(두 번 계산 금지).
+        Long requestedCash = command.cashBalance().value();
+        Long newCash = requestedCash == null ? null
+            : AssetSignPolicy.normalizeBalance(asset.getAssetType(), command.isOverdraft().value(), requestedCash);
         if (asset.getAssetType() == AssetType.CREDIT_CARD) {
             // 카드는 잔액 앵커를 쓰지 않는다(D4). 이월 금액("이전 미결제 사용액")은 제 키로만 고친다(D7) —
             // balance 는 무시한다. 옛 폼이 그 칸을 지금 잔액으로 채워 보내 이월 거래를 덮어썼다.
@@ -445,6 +463,10 @@ public class AssetServiceImpl implements AssetService {
             Long dueCarryover = command.dueCarryoverAmount().value();
             if (command.dueCarryoverAmount().present() && dueCarryover != null) {
                 syncDueCarryover(asset, dueCarryover, registeredDate(asset));
+            }
+        } else if (newCash != null) {
+            if (!Objects.equals(current.cash(), newCash)) {
+                balanceHistoryService.recordManual(asset, newCash, userClock.now(userRowId));
             }
         } else if (!hasHoldings && newBalance != null
             && !Objects.equals(current.cash(), newBalance)) {
@@ -468,6 +490,7 @@ public class AssetServiceImpl implements AssetService {
         } else {
             holdings = activeHoldingInfos(assetId);
         }
+        holdings = withMasterNames(holdings);
 
         log.info("자산 수정 완료: assetId={}", assetId);
         return withCardState(AssetServiceDto.AssetInfo.from(asset, holdings,
@@ -832,6 +855,39 @@ public class AssetServiceImpl implements AssetService {
         boolean linked = Boolean.TRUE.equals(hc.linked());
         String key = AssetHolding.uniquenessKey(linked, linked ? hc.symbol() : hc.holdingName());
         return key != null ? costByKey.get(key) : null;
+    }
+
+    /**
+     * 보유 목록에 종목 마스터의 한글·영문명을 붙인다 — <b>종목 마스터 질의 1회</b>(심볼이 없으면 0회).
+     *
+     * <p>(저장된 시장코드, 심볼)로 찾고, 시장코드가 비었으면 {@link StockMasterResolver} 의 우선순위로
+     * 고른다 — 평가·관심목록과 같은 종목으로 풀린다. 이름은 마스터 값을 그대로 싣는다(미국 종목은
+     * 한글명 칸에 영문이 든 경우가 많다). 어느 이름을 보일지는 클라이언트가 로케일로 고른다.
+     * 미연동 보유는 심볼을 저장하지 않으므로 이름이 비고, 화면은 {@code holdingName} 을 쓴다.
+     */
+    private List<AssetServiceDto.HoldingInfo> withMasterNames(List<AssetServiceDto.HoldingInfo> holdings) {
+        if (holdings == null || holdings.isEmpty()) {
+            return holdings;
+        }
+        List<StockMasterResolver.MarketSymbol> keys = holdings.stream()
+            .filter(h -> h.symbol() != null && !h.symbol().isBlank())
+            .map(h -> new StockMasterResolver.MarketSymbol(h.marketCode(), h.symbol()))
+            .distinct()
+            .toList();
+        if (keys.isEmpty()) {
+            return holdings;
+        }
+        Map<StockMasterResolver.MarketSymbol, StockMaster> masters = stockMasterResolver.resolveAll(keys);
+        if (masters == null || masters.isEmpty()) {
+            return holdings;
+        }
+        return holdings.stream()
+            .map(h -> {
+                StockMaster m = h.symbol() == null ? null
+                    : masters.get(new StockMasterResolver.MarketSymbol(h.marketCode(), h.symbol()));
+                return m == null ? h : h.withNames(m.getNameKr(), m.getNameEn());
+            })
+            .toList();
     }
 
     private List<AssetServiceDto.HoldingInfo> activeHoldingInfos(Long assetId) {

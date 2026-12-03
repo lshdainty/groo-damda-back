@@ -54,15 +54,26 @@ public final class AssetTradeServiceDto {
         Long realizedPl,
         LocalDateTime tradeDate,
         String description,
-        Long settlementAssetRowId
+        Long settlementAssetRowId,
+        /** 종목 마스터 한글명 — 연동 거래만, 못 찾으면 null(보유 응답과 같은 규칙). */
+        String nameKr,
+        /** 종목 마스터 영문명 — 연동 거래만, 못 찾으면 null. */
+        String nameEn
     ) {
+        /** 엔티티만으로 만든다 — 종목명은 비어 있고, 서비스가 {@link #withNames} 로 한 번에 채운다. */
         public static TradeInfo from(AssetTrade t) {
             return new TradeInfo(
                 t.getRowId(), t.getAsset().getRowId(), t.getTradeType(), t.getHoldingType(),
                 t.getHoldingKey(), t.getLinked() == io.groo.core.type.YNType.Y,
                 t.getQuantity(), t.getAmount(), t.getFee(), t.getRealizedPl(),
                 t.getTradeDate(), t.getDescription(),
-                t.getSettlementAsset() != null ? t.getSettlementAsset().getRowId() : null);
+                t.getSettlementAsset() != null ? t.getSettlementAsset().getRowId() : null,
+                null, null);
+        }
+
+        public TradeInfo withNames(String nameKr, String nameEn) {
+            return new TradeInfo(rowId, assetRowId, tradeType, holdingType, holdingKey, linked, quantity,
+                amount, fee, realizedPl, tradeDate, description, settlementAssetRowId, nameKr, nameEn);
         }
     }
 

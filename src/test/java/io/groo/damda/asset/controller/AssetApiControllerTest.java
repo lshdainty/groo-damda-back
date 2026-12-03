@@ -8,6 +8,7 @@ import io.groo.damda.security.resolver.LoginUserArgumentResolver;
 import io.groo.damda.support.security.WithLoginUser;
 import io.groo.damda.asset.service.dto.AssetServiceDto;
 import io.groo.damda.asset.type.AssetType;
+import io.groo.damda.asset.type.HoldingType;
 import io.groo.core.type.YNType;
 import io.groo.damda.common.patch.Patch;
 import org.junit.jupiter.api.DisplayName;
@@ -37,6 +38,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -126,6 +128,79 @@ class AssetApiControllerTest {
                 ArgumentCaptor.forClass(AssetServiceDto.CreateTransferCommand.class);
         verify(assetService).createTransfer(captor.capture());
         assertThat(captor.getValue().toAmount()).isNull();
+    }
+
+    @Test
+    @DisplayName("POST · PUT /asset — cashBalance 키를 그대로 넘긴다(없으면 null · absent), 상한 밖은 400")
+    void cashBalanceKeyReachesCommand() throws Exception {
+        given(assetService.createAsset(any())).willReturn(sampleAsset());
+        given(assetService.updateAsset(any(Long.class), any(Long.class), any())).willReturn(sampleAsset());
+
+        mockMvc.perform(post("/api/v1/asset")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"assetName\":\"증권\",\"assetType\":\"INVESTMENT\",\"cashBalance\":1500000}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/asset/{id}", 100L)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cashBalance\":-300000,\"balance\":50000000}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/asset/{id}", 101L)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"assetName\":\"이름만\"}"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<AssetServiceDto.CreateAssetCommand> created =
+                ArgumentCaptor.forClass(AssetServiceDto.CreateAssetCommand.class);
+        verify(assetService).createAsset(created.capture());
+        assertThat(created.getValue().cashBalance()).isEqualTo(1_500_000L);
+        assertThat(created.getValue().balance()).isNull();
+
+        ArgumentCaptor<AssetServiceDto.UpdateAssetCommand> updated =
+                ArgumentCaptor.forClass(AssetServiceDto.UpdateAssetCommand.class);
+        verify(assetService).updateAsset(eq(100L), eq(1L), updated.capture());
+        // 음수(미수)도 그대로 — 기록 앱이라 막지 않는다. balance 를 버리는 건 서비스 몫이다.
+        assertThat(updated.getValue().cashBalance()).isEqualTo(Patch.set(-300_000L));
+        assertThat(updated.getValue().balance()).isEqualTo(Patch.set(50_000_000L));
+        verify(assetService).updateAsset(eq(101L), eq(1L), updated.capture());
+        assertThat(updated.getValue().cashBalance()).isEqualTo(Patch.absent());
+
+        mockMvc.perform(put("/api/v1/asset/{id}", 102L)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cashBalance\":99999999999999}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/asset")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"assetName\":\"증권\",\"assetType\":\"INVESTMENT\",\"cashBalance\":99999999999999}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("GET /asset/{id} — 보유에 nameKr · nameEn 이 실리고(없으면 null) 수량 자릿수는 그대로")
+    void holdingResponseCarriesMasterNames() throws Exception {
+        var samsung = new AssetServiceDto.HoldingInfo(
+                5L, HoldingType.STOCK, true, "KOSPI", "005930", new java.math.BigDecimal("0.00012345"),
+                null, null, 0L, null, 0, "삼성전자", null);
+        var gold = new AssetServiceDto.HoldingInfo(
+                6L, HoldingType.GOLD, false, null, null, java.math.BigDecimal.TEN,
+                "금괴", 1_000_000L, 0L, null, 1, null, null);
+        AssetServiceDto.AssetInfo base = sampleAsset();
+        AssetServiceDto.AssetInfo info = new AssetServiceDto.AssetInfo(
+                base.rowId(), base.userRowId(), base.assetName(), AssetType.INVESTMENT, 1_500_000L, 1_500_000L, 0L,
+                "KRW", java.math.BigDecimal.ONE, null, null, null, 0, YNType.Y, YNType.N,
+                null, null, null, null, null, null, null,
+                List.of(samsung, gold), null, null, null);
+        given(assetService.getAsset(100L, 1L)).willReturn(info);
+
+        mockMvc.perform(get("/api/v1/asset/{id}", 100L))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.cashBalance").value(1500000))
+                .andExpect(jsonPath("$.data.holdings[0].nameKr").value("삼성전자"))
+                .andExpect(jsonPath("$.data.holdings[0].nameEn").doesNotExist())
+                // 수량 자릿수가 그대로 간다(지수 표기 · 반올림 없이). 웹 MVC 는 Jackson 3 라 Jackson 2
+                // 어노테이션(ToStringSerializer)이 안 먹어 지금은 숫자로 나간다 — 그 모양 그대로 고정한다.
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"quantity\":0.00012345")))
+                .andExpect(jsonPath("$.data.holdings[1].nameKr").doesNotExist())
+                .andExpect(jsonPath("$.data.holdings[1].holdingName").value("금괴"));
     }
 
     private AssetServiceDto.AssetInfo sampleAsset() {

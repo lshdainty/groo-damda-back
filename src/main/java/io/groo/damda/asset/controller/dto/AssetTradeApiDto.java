@@ -56,12 +56,22 @@ public final class AssetTradeApiDto {
         Long realizedPl,
         LocalDateTime tradeDate,
         String description,
-        Long settlementAssetRowId
+        Long settlementAssetRowId,
+        /**
+         * 종목 마스터 한글명 — 연동 거래만. 시장은 같은 자산의 보유 행이 가진 값을 쓰고, 다 판 종목처럼
+         * 보유가 없으면 심볼 우선순위로 찾는다. 미연동·못 찾으면 null. 미국 종목은 영문이 든 경우가 많다.
+         */
+        @Schema(nullable = true, example = "삼성전자")
+        String nameKr,
+        /** 종목 마스터 영문명 — 국내 종목은 대개 null. 로케일에 따라 고르는 건 클라이언트 몫이다. */
+        @Schema(nullable = true, example = "SAMSUNG ELECTRONICS")
+        String nameEn
     ) {
         public static TradeResponse from(AssetTradeServiceDto.TradeInfo t) {
             return new TradeResponse(t.rowId(), t.assetRowId(), t.tradeType(), t.holdingType(),
                 t.holdingKey(), t.linked(), t.quantity(), t.amount(), t.fee(),
-                t.realizedPl(), t.tradeDate(), t.description(), t.settlementAssetRowId());
+                t.realizedPl(), t.tradeDate(), t.description(), t.settlementAssetRowId(),
+                t.nameKr(), t.nameEn());
         }
 
         public static List<TradeResponse> from(List<AssetTradeServiceDto.TradeInfo> list) {

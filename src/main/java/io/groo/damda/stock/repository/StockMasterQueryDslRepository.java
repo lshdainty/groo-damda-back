@@ -97,6 +97,20 @@ public class StockMasterQueryDslRepository implements StockMasterRepository {
     }
 
     @Override
+    public List<StockMaster> findAllActiveBySymbolIn(Collection<String> symbols) {
+        if (symbols == null || symbols.isEmpty()) {
+            return List.of();
+        }
+        return queryFactory.selectFrom(stockMaster)
+            .where(
+                stockMaster.symbol.in(symbols),
+                stockMaster.isActive.eq(YNType.Y),
+                stockMaster.isDeleted.eq(YNType.N)
+            )
+            .fetch();
+    }
+
+    @Override
     public List<StockMaster> findAllActiveByCountryCodeIn(Collection<String> countryCodes) {
         if (countryCodes == null || countryCodes.isEmpty()) {
             return List.of();

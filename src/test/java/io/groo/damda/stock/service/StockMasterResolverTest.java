@@ -20,6 +20,9 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
 
@@ -172,5 +175,39 @@ class StockMasterResolverTest {
         assertThat(sut.resolve((StockMarket) null, "NOPE")).isEmpty();
         assertThat(sut.resolve((StockMarket) null, "  ")).isEmpty();
         assertThat(sut.resolve((StockMarket) null, null)).isEmpty();
+    }
+    @Test
+    @DisplayName("resolveAll — 심볼을 모아 질의 1회, 시장이 있으면 그 시장 · 없으면 같은 우선순위 · 모르는 시장코드는 미지정")
+    void resolveAllUsesOneQueryAndSameRules() {
+        StockMaster lse = stock(StockMarket.LSE, "SPY");
+        StockMaster nys = stock(StockMarket.NYS, "SPY");
+        StockMaster kospi = stock(StockMarket.KOSPI, "005930");
+        given(stockMasterRepository.findAllActiveBySymbolIn(any())).willReturn(List.of(lse, nys, kospi));
+
+        var lseKey = new StockMasterResolver.MarketSymbol("LSE", "SPY");
+        var unknownMarket = new StockMasterResolver.MarketSymbol(null, "SPY");
+        var futureMarket = new StockMasterResolver.MarketSymbol("MARS", "spy ");   // 앱이 앞서 나간 코드 · 소문자
+        var samsung = new StockMasterResolver.MarketSymbol("KOSPI", "005930");
+        var wrongMarket = new StockMasterResolver.MarketSymbol("NAS", "005930");  // 그 시장엔 없다
+        var missing = new StockMasterResolver.MarketSymbol(null, "NOPE");
+        var blank = new StockMasterResolver.MarketSymbol(null, " ");
+
+        var out = sut.resolveAll(List.of(lseKey, unknownMarket, futureMarket, samsung, wrongMarket, missing, blank));
+
+        assertThat(out.get(lseKey)).isSameAs(lse);
+        assertThat(out.get(unknownMarket)).isSameAs(nys);
+        assertThat(out.get(futureMarket)).isSameAs(nys);
+        assertThat(out.get(samsung)).isSameAs(kospi);
+        assertThat(out).doesNotContainKeys(wrongMarket, missing, blank);
+        verify(stockMasterRepository, times(1)).findAllActiveBySymbolIn(any());
+    }
+
+    @Test
+    @DisplayName("resolveAll — 심볼이 하나도 없으면 질의하지 않는다")
+    void resolveAllSkipsQueryWithoutSymbols() {
+        assertThat(sut.resolveAll(List.of())).isEmpty();
+        assertThat(sut.resolveAll(null)).isEmpty();
+        assertThat(sut.resolveAll(List.of(new StockMasterResolver.MarketSymbol("KOSPI", null)))).isEmpty();
+        verify(stockMasterRepository, never()).findAllActiveBySymbolIn(any());
     }
 }

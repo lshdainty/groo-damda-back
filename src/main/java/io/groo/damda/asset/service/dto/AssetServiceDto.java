@@ -50,8 +50,25 @@ public class AssetServiceDto {
          * 청구된다 — {@code balance} 는 그 뒤 쓴 금액이다. 결제 대기 청구분이 없을 때(이번 달 결제일이
          * 지났거나 오늘) 0 보다 크면 거절한다. null·0 이면 없음.
          */
-        Long dueCarryoverAmount
+        Long dueCarryoverAmount,
+        /**
+         * 예수금(CASH 채널) 시작값 — 선택(2026-12-03). 오면 {@code balance} 대신 이 값이 예수금이 된다.
+         * 보유가 있는 투자 자산도 마찬가지다(없으면 종전대로 0 으로 시작). 신용카드는 무시한다(D4).
+         */
+        Long cashBalance
     ) {
+        /** 예수금 시작값을 모르는 호출자 — {@code balance} 규칙 그대로. */
+        public CreateAssetCommand(Long userRowId, String assetName, AssetType assetType, Long balance,
+                                  Boolean isOverdraft, String currency, java.math.BigDecimal exchangeRate,
+                                  String color, String institution, String memo, Integer sortOrder,
+                                  YNType isIncludedInTotal, YNType isAmountHidden, Long cardCatalogRowId,
+                                  Long creditLimit, Integer paymentDay, Long paymentAssetRowId,
+                                  List<HoldingCommand> holdings, Long dueCarryoverAmount) {
+            this(userRowId, assetName, assetType, balance, isOverdraft, currency, exchangeRate, color,
+                institution, memo, sortOrder, isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit,
+                paymentDay, paymentAssetRowId, holdings, dueCarryoverAmount, null);
+        }
+
         /** 결제 대기 청구분을 모르는 호출자 — 없음으로 본다. */
         public CreateAssetCommand(Long userRowId, String assetName, AssetType assetType, Long balance,
                                   Boolean isOverdraft, String currency, java.math.BigDecimal exchangeRate,
@@ -61,7 +78,7 @@ public class AssetServiceDto {
                                   List<HoldingCommand> holdings) {
             this(userRowId, assetName, assetType, balance, isOverdraft, currency, exchangeRate, color,
                 institution, memo, sortOrder, isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit,
-                paymentDay, paymentAssetRowId, holdings, null);
+                paymentDay, paymentAssetRowId, holdings, null, null);
         }
     }
 
@@ -103,8 +120,28 @@ public class AssetServiceDto {
          * 신용카드: 결제를 기다리던 지난달 청구분({@link CreateAssetCommand#dueCarryoverAmount()}) — 키가
          * 없거나 null 이면 그대로. 등록한 달의 그 회차 결제일 전까지만 넣고 고칠 수 있다.
          */
-        Patch<Long> dueCarryoverAmount
+        Patch<Long> dueCarryoverAmount,
+        /**
+         * 예수금(CASH 채널) 기준값 — 선택(2026-12-03). 값이 오면 보유가 있어도 예수금 앵커를 찍고,
+         * 같은 요청의 {@code balance}(총액 뜻)는 무시한다 — 두 번 계산되지 않게. 키가 없거나 null 이면
+         * 종전 {@code balance} 규칙 그대로. 신용카드는 무시한다(D4).
+         */
+        Patch<Long> cashBalance
     ) {
+        /** 예수금 기준값 칸을 모르는 호출자 — {@code balance} 규칙 그대로. */
+        public UpdateAssetCommand(Patch<String> assetName, Patch<AssetType> assetType, Patch<Long> balance,
+                                  Patch<Boolean> isOverdraft, Patch<String> currency,
+                                  Patch<java.math.BigDecimal> exchangeRate, Patch<String> color,
+                                  Patch<String> institution, Patch<String> memo, Patch<YNType> isIncludedInTotal,
+                                  Patch<YNType> isAmountHidden, Patch<Long> cardCatalogRowId,
+                                  Patch<Long> creditLimit, Patch<Integer> paymentDay,
+                                  Patch<Long> paymentAssetRowId, List<HoldingCommand> holdings,
+                                  Patch<Long> carryoverAmount, Patch<Long> dueCarryoverAmount) {
+            this(assetName, assetType, balance, isOverdraft, currency, exchangeRate, color, institution, memo,
+                isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit, paymentDay, paymentAssetRowId,
+                holdings, carryoverAmount, dueCarryoverAmount, Patch.absent());
+        }
+
         /** 결제 대기 청구분 칸을 모르는 호출자 — 그대로 둔다. */
         public UpdateAssetCommand(Patch<String> assetName, Patch<AssetType> assetType, Patch<Long> balance,
                                   Patch<Boolean> isOverdraft, Patch<String> currency,
@@ -116,7 +153,7 @@ public class AssetServiceDto {
                                   Patch<Long> carryoverAmount) {
             this(assetName, assetType, balance, isOverdraft, currency, exchangeRate, color, institution, memo,
                 isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit, paymentDay, paymentAssetRowId,
-                holdings, carryoverAmount, Patch.absent());
+                holdings, carryoverAmount, Patch.absent(), Patch.absent());
         }
 
         /** 이월 금액 칸을 모르는 호출자 — 이월은 그대로 둔다. */
@@ -129,7 +166,7 @@ public class AssetServiceDto {
                                   Patch<Long> paymentAssetRowId, List<HoldingCommand> holdings) {
             this(assetName, assetType, balance, isOverdraft, currency, exchangeRate, color, institution, memo,
                 isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit, paymentDay, paymentAssetRowId,
-                holdings, Patch.absent(), Patch.absent());
+                holdings, Patch.absent(), Patch.absent(), Patch.absent());
         }
     }
 
@@ -186,14 +223,27 @@ public class AssetServiceDto {
         Long totalCost,
         /** 평단가 — 총원가 / 수량. 수량이 없으면 null. */
         BigDecimal avgPrice,
-        Integer sortOrder
+        Integer sortOrder,
+        /**
+         * 종목 마스터의 한글명 — (시장, 심볼)로 찾은 값 그대로. 심볼이 없거나 마스터에 없으면 null.
+         * 미국 종목은 영문이 들어 있는 경우가 많다(마스터 값을 가공하지 않는다).
+         */
+        String nameKr,
+        /** 종목 마스터의 영문명 — 국내 종목은 대개 null. 고르는 순서는 클라이언트 몫이다. */
+        String nameEn
     ) {
+        /** 엔티티만으로 만든다 — 종목명은 비어 있고, 서비스가 {@link #withNames} 로 한 번에 채운다. */
         public static HoldingInfo from(AssetHolding h) {
             return new HoldingInfo(
                 h.getRowId(), h.getHoldingType(), h.isLinked(), h.getMarketCode(), h.getSymbol(),
                 h.getQuantity(),
                 h.getHoldingName(), h.getHoldingValue(), h.getTotalCost(), h.avgPrice(),
-                h.getSortOrder());
+                h.getSortOrder(), null, null);
+        }
+
+        public HoldingInfo withNames(String nameKr, String nameEn) {
+            return new HoldingInfo(rowId, holdingType, linked, marketCode, symbol, quantity, holdingName,
+                holdingValue, totalCost, avgPrice, sortOrder, nameKr, nameEn);
         }
     }
 

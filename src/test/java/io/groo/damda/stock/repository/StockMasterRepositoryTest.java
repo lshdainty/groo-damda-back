@@ -160,4 +160,21 @@ class StockMasterRepositoryTest {
 
         assertThat(page.getTotalElements()).isEqualTo(2);
     }
+    @Test
+    @DisplayName("findAllActiveBySymbolIn — 여러 심볼을 한 번에, 비활성 · 삭제는 빼고, 빈 목록은 빈 결과")
+    void findAllActiveBySymbolIn() {
+        persist(StockMarket.NAS, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.KOSPI, "005930", "삼성전자", null, StockSecurityType.STOCK, "KRW");
+        persist(StockMarket.NYS, "SPY", "SPDR", "SPDR", StockSecurityType.ETF, "USD");
+        StockMaster inactive = persist(StockMarket.AMS, "SPY", "옛 SPY", "OLD SPY", StockSecurityType.ETF, "USD");
+        ReflectionTestUtils.setField(inactive, "isActive", YNType.N);
+        persist(StockMarket.NAS, "MSFT", "마이크로소프트", "MICROSOFT", StockSecurityType.STOCK, "USD");
+        em.flush();
+        em.clear();
+
+        assertThat(repository.findAllActiveBySymbolIn(java.util.Set.of("AAPL", "005930", "SPY", "NOPE")))
+            .extracting(s -> s.getMarketCode().name() + ":" + s.getSymbol())
+            .containsExactlyInAnyOrder("NAS:AAPL", "KOSPI:005930", "NYS:SPY");
+        assertThat(repository.findAllActiveBySymbolIn(java.util.List.of())).isEmpty();
+    }
 }

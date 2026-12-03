@@ -8,10 +8,15 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 심볼(+시장)로 종목 마스터 1건을 특정한다. <b>같은 심볼은 어디서 물어도 같은 종목으로 풀려야 한다.</b>
@@ -63,6 +68,53 @@ public class StockMasterResolver {
                 candidates.stream().map(s -> s.getMarketCode().name()).toList());
         }
         return candidates.stream().min(PRIORITY);
+    }
+
+    /** 보유 한 줄이 가리키는 종목 — 저장된 시장코드(없으면 null)와 심볼. */
+    public record MarketSymbol(String marketCode, String symbol) {}
+
+    /**
+     * 여러 (시장, 심볼)을 <b>질의 1회</b>로 푼다 — 규칙은 {@link #resolve(String, String)} 와 같다.
+     *
+     * <p>시장을 알면 그 시장의 행만, 모르면(null · 모르는 코드) 같은 우선순위로 하나를 고른다.
+     * 보유 목록에 종목명을 붙일 때 보유마다 {@link #resolve} 를 부르면 보유 수만큼 질의가 나가므로
+     * 심볼을 모아 IN 1회로 읽고 짝짓기는 자바에서 한다. 못 찾은 키는 결과에 없다.
+     *
+     * @return 찾은 키 → 종목. 심볼이 하나도 없으면 질의 없이 빈 맵
+     */
+    public Map<MarketSymbol, StockMaster> resolveAll(Collection<MarketSymbol> keys) {
+        if (keys == null || keys.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> symbols = keys.stream()
+            .map(MarketSymbol::symbol)
+            .filter(sym -> sym != null && !sym.isBlank())
+            .map(String::trim)
+            .collect(Collectors.toSet());
+        if (symbols.isEmpty()) {
+            return Map.of();
+        }
+        // DB 콜레이션이 대소문자를 안 가리므로(utf8mb4_unicode_ci) 자바 짝짓기도 대문자로 맞춘다.
+        Map<String, List<StockMaster>> bySymbol = stockMasterRepository.findAllActiveBySymbolIn(symbols).stream()
+            .collect(Collectors.groupingBy(s -> symbolKey(s.getSymbol())));
+
+        Map<MarketSymbol, StockMaster> resolved = new HashMap<>();
+        for (MarketSymbol key : keys) {
+            if (key.symbol() == null || key.symbol().isBlank()) {
+                continue;
+            }
+            List<StockMaster> candidates = bySymbol.getOrDefault(symbolKey(key.symbol()), List.of());
+            StockMarket market = toMarket(key.marketCode());
+            Optional<StockMaster> hit = market != null
+                ? candidates.stream().filter(s -> s.getMarketCode() == market).findFirst()
+                : candidates.stream().min(PRIORITY);
+            hit.ifPresent(s -> resolved.put(key, s));
+        }
+        return resolved;
+    }
+
+    private static String symbolKey(String symbol) {
+        return symbol.trim().toUpperCase(Locale.ROOT);
     }
 
     /** 시장을 문자열로 받는 자리(자산 연동 컬럼)용. 모르는 코드는 시장 미지정으로 본다. */
