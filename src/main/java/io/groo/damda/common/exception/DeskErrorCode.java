@@ -181,6 +181,18 @@ public enum DeskErrorCode implements ErrorCodeProvider {
     ASSET_FOREIGN_RATE_REQUIRED("AST_036", "error.asset.foreign.rate.required", HttpStatus.BAD_REQUEST),
     // 신용 · 체크카드는 원화만 — 청구 · 상계 · 결제 장부가 원화다. 해외 결제는 거래의 통화 칸으로 적는다
     ASSET_CARD_FOREIGN_CURRENCY("AST_037", "error.asset.card.foreign.currency", HttpStatus.BAD_REQUEST),
+    // 외화 예수금(2-C, CASH_FX) — 원화 투자 계좌에 통화당 한 줄. 지원 통화 · 환율 · 자릿수 · 중복을 400 으로 끊는다
+    ASSET_FX_CASH_NOT_ALLOWED("AST_038", "error.asset.fx.cash.not.allowed", HttpStatus.BAD_REQUEST),
+    ASSET_FX_CURRENCY_UNSUPPORTED("AST_039", "error.asset.fx.currency.unsupported", HttpStatus.BAD_REQUEST),
+    ASSET_FX_RATE_INVALID("AST_040", "error.asset.fx.rate.invalid", HttpStatus.BAD_REQUEST),
+    ASSET_FX_AMOUNT_SCALE("AST_041", "error.asset.fx.amount.scale", HttpStatus.BAD_REQUEST),
+    ASSET_FX_CASH_DUPLICATE("AST_042", "error.asset.fx.cash.duplicate", HttpStatus.BAD_REQUEST),
+    // holdings 목록 안에 CASH_FX 가 왔다 — 외화 예수금은 fxCash 키로만 오간다(옛 앱 보호)
+    ASSET_FX_CASH_IN_HOLDINGS("AST_043", "error.asset.fx.cash.in.holdings", HttpStatus.BAD_REQUEST),
+    // 달러 결제 매매 — 결제 계좌와 동시 · 기초 보유(OPENING)는 안 된다
+    ASSET_TRADE_FX_SETTLEMENT_INVALID("AST_044", "error.asset.trade.fx.settlement.invalid", HttpStatus.BAD_REQUEST),
+    // 외화 예수금 줄은 매매 대상이 아니다
+    ASSET_TRADE_FX_LINE_NOT_TRADABLE("AST_045", "error.asset.trade.fx.line.not.tradable", HttpStatus.BAD_REQUEST),
 
     // Asset
     ASSET_NOT_FOUND("ASSET_001", "error.notfound.asset", HttpStatus.NOT_FOUND),

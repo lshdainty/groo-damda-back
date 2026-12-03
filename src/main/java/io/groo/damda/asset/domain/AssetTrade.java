@@ -194,6 +194,57 @@ public class AssetTrade extends AuditingFieldsWithIp {
     @Column(name = "holding_row_id")
     private Long holdingRowId;
 
+    /**
+     * 외화 예수금 결제 통화 — 값이 있으면 이 매매의 돈은 원화 예수금(CASH)이 아니라 같은 자산의
+     * 외화 예수금 줄({@link io.groo.damda.asset.type.HoldingType#CASH_FX})에서 오간다(2-C). null 이면 종전 원화 결제.
+     */
+    @Column(name = "settlement_currency", length = 10)
+    private String settlementCurrency;
+
+    /** 외화 체결 금액 — 결제 통화 단위, 수수료 제외, 양수. */
+    @Column(name = "settlement_fx_amount", precision = 28, scale = 8)
+    private BigDecimal settlementFxAmount;
+
+    /** 외화 수수료 — 결제 통화 단위, 0 이상. 외화 예수금 줄에서 함께 빠진다. */
+    @Column(name = "settlement_fx_fee", precision = 28, scale = 8)
+    private BigDecimal settlementFxFee;
+
+    /** 적용 환율 — 통화 1단위당 원화. 원화 {@code amount} · {@code fee} 는 이 환율로 서버가 정했다. */
+    @Column(name = "settlement_fx_rate", precision = 18, scale = 6)
+    private BigDecimal settlementFxRate;
+
+    /**
+     * 외화 결제 칸을 채운다 — 원화 칸({@code amount} · {@code fee})은 호출부가 같은 환율로 미리 계산해 넣었다.
+     * 취소 · 재계산은 이 값으로 외화 예수금 줄을 정확히 되돌린다(원화에서 역산하지 않는다).
+     */
+    public void settleInFx(String currency, BigDecimal amount, BigDecimal fee, BigDecimal rate) {
+        this.settlementCurrency = currency;
+        this.settlementFxAmount = amount;
+        this.settlementFxFee = fee != null ? fee : BigDecimal.ZERO;
+        this.settlementFxRate = rate;
+    }
+
+    /** 외화 예수금으로 결제한 매매인가. */
+    public boolean isFxSettled() {
+        return settlementCurrency != null && !settlementCurrency.isBlank();
+    }
+
+    /**
+     * 이 매매가 외화 예수금 줄에 준 증감(결제 통화 단위) — 매수 {@code −(금액 + 수수료)},
+     * 매도 {@code +(금액 − 수수료)}. 외화 결제가 아니거나 기초 보유면 0. 반올림하지 않는다(덧셈만).
+     */
+    public BigDecimal fxDeltaOf() {
+        if (!isFxSettled() || settlementFxAmount == null) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal fee = settlementFxFee != null ? settlementFxFee : BigDecimal.ZERO;
+        return switch (tradeType) {
+            case BUY -> settlementFxAmount.add(fee).negate();
+            case SELL -> settlementFxAmount.subtract(fee);
+            case OPENING -> BigDecimal.ZERO;
+        };
+    }
+
     public void linkHolding(Long holdingRowId) {
         this.holdingRowId = holdingRowId;
     }

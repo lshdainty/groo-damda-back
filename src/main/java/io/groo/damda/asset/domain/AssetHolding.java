@@ -70,6 +70,18 @@ public class AssetHolding extends AuditingFieldsWithIp {
     @Column(name = "holding_value")
     private Long holdingValue;
 
+    /** 외화 예수금({@link HoldingType#CASH_FX}) 줄의 통화 — ISO 4217 대문자. 그 외 줄은 null. */
+    @Column(name = "currency", length = 10)
+    private String currency;
+
+    /**
+     * 외화 예수금 줄의 환율 — 통화 1단위당 원화(0 초과). 그 외 줄은 null.
+     *
+     * <p>기본은 사용자가 손으로 적은 값이다. 증권 연동 구독자는 16시 스냅샷이 provider 환율로 갈아 끼운다.
+     */
+    @Column(name = "exchange_rate", precision = 18, scale = 6)
+    private BigDecimal exchangeRate;
+
     /** 총 매수원가 (원화, 수수료 포함). 평단가는 {@link #avgPrice()} 로 파생한다. */
     @Column(name = "total_cost", nullable = false)
     private Long totalCost;
@@ -104,6 +116,67 @@ public class AssetHolding extends AuditingFieldsWithIp {
         return holding;
     }
 
+    /**
+     * 외화 예수금 줄을 만든다 — 통화 + 금액(수량 칸) + 환율. 원화 평가는 {@link #recomputeFxValue()} 가 채운다.
+     *
+     * @param amount 외화 금액(통화 단위). 음수 허용 — 잔액 부족으로 막지 않는다. null 은 0.
+     */
+    public static AssetHolding createFxCash(Asset asset, String currency, BigDecimal amount,
+                                            BigDecimal exchangeRate, Integer sortOrder) {
+        AssetHolding holding = create(asset, HoldingType.CASH_FX, YNType.N, null, null,
+            amount != null ? amount : BigDecimal.ZERO, null, null, 0L, sortOrder);
+        holding.currency = normalizeKey(currency);
+        holding.exchangeRate = exchangeRate;
+        holding.recomputeFxValue();
+        return holding;
+    }
+
+    /** 외화 예수금 줄인가 — 종목이 아니라 돈이다. 매매 · 종목 목록에서 빠진다. */
+    public boolean isFxCash() {
+        return holdingType == HoldingType.CASH_FX;
+    }
+
+    /**
+     * 외화 예수금 금액을 움직인다 — 달러 결제 매수는 {@code −(금액+수수료)}, 매도는 {@code +(금액−수수료)},
+     * 취소는 그 부호를 뒤집은 값이 들어온다. 덧셈만 하므로 왕복이 정확히 대칭이다.
+     *
+     * <p>0 이하가 돼도 <b>지우지 않는다</b>. 줄은 사용자가 만든(또는 매매가 만든) 계좌의 칸이고, 마이너스는
+     * "입금을 아직 안 적었다" 는 정상 상태다. 지우면 다음 취소가 줄을 다시 만들며 환율을 잃는다.
+     */
+    public void applyFxDelta(BigDecimal delta) {
+        if (delta == null || delta.signum() == 0) {
+            return;
+        }
+        BigDecimal base = quantity != null ? quantity : BigDecimal.ZERO;
+        this.quantity = base.add(delta);
+        recomputeFxValue();
+    }
+
+    /** 편집 폼이 보낸 금액 · 환율로 제자리 수정 — row_id 가 그대로라 매매 기록과의 연결이 안 끊긴다. */
+    public void updateFxCash(BigDecimal amount, BigDecimal exchangeRate, Integer sortOrder) {
+        this.quantity = amount != null ? amount : BigDecimal.ZERO;
+        this.exchangeRate = exchangeRate;
+        this.sortOrder = sortOrder != null ? sortOrder : this.sortOrder;
+        recomputeFxValue();
+    }
+
+    /** 환율만 바꾼다 — 16시 스냅샷이 provider 환율을 받아 왔을 때(매매는 줄의 환율을 바꾸지 않는다). */
+    public void updateFxRate(BigDecimal exchangeRate) {
+        this.exchangeRate = exchangeRate;
+        recomputeFxValue();
+    }
+
+    /**
+     * 원화 평가 = {@code 금액 × 환율} 을 원 단위로 <b>한 번</b> 반올림(HALF_UP). 원가는 없다(0).
+     * 환율이 없으면 평가도 0 이다(검증이 환율 없는 줄을 막으므로 실제로는 생기지 않는다).
+     */
+    public void recomputeFxValue() {
+        BigDecimal amount = quantity != null ? quantity : BigDecimal.ZERO;
+        this.holdingValue = exchangeRate == null ? 0L
+            : amount.multiply(exchangeRate).setScale(0, java.math.RoundingMode.HALF_UP).longValueExact();
+        this.totalCost = 0L;
+    }
+
     public boolean isLinked() {
         return linked == YNType.Y;
     }
@@ -113,6 +186,9 @@ public class AssetHolding extends AuditingFieldsWithIp {
      * 보유 목록은 편집할 때마다 통째로 재생성돼서 row_id 로는 묶을 수 없다.
      */
     public String holdingKey() {
+        if (isFxCash()) {
+            return currency;
+        }
         return isLinked() ? symbol : holdingName;
     }
 
@@ -132,7 +208,19 @@ public class AssetHolding extends AuditingFieldsWithIp {
      * @return 키를 만들 수 없으면(종목코드·항목명이 비었으면) null
      */
     public String uniquenessKey() {
+        if (isFxCash()) {
+            return fxUniquenessKey(currency);
+        }
         return uniquenessKey(isLinked(), holdingKey());
+    }
+
+    /**
+     * 외화 예수금 줄의 유일성 키 — {@code "F:"+통화}. DB 생성 컬럼의 {@code CASH_FX} 분기와 같은 판정이다.
+     * 접두사가 달라 종목 이름이 "USD" 인 수동 보유({@code "M:USD"})나 연동 종목({@code "L:USD"})과 겹치지 않는다.
+     */
+    public static String fxUniquenessKey(String currency) {
+        String normalized = normalizeKey(currency);
+        return normalized == null ? null : "F:" + normalized;
     }
 
     /** @see #uniquenessKey() */

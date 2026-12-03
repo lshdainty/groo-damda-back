@@ -98,6 +98,9 @@ public class AssetServiceImpl implements AssetService {
         // 저장 전에 한 번 다듬는다 — 종목코드는 대문자·앞뒤공백 제거, 항목명은 trim,
         // 그리고 같은 종목이 두 줄로 온 요청은 여기서 한 줄로 접힌다.
         List<AssetServiceDto.HoldingCommand> holdingCommands = normalizeHoldings(command.holdings());
+        // 외화 예수금 줄(2-C) — 원화 투자 자산 전용. 종목과 따로 검증 · 저장한다.
+        List<AssetServiceDto.FxCashCommand> fxCommands = validateFxCash(
+            command.assetType(), command.currency(), command.fxCash());
 
         // 신용카드는 결제일이 있어야 회차가 선다(D8) — 없으면 닫힌 회차 판정·결제 배치가 전부 비껴간다.
         if (command.assetType() == AssetType.CREDIT_CARD && command.paymentDay() == null) {
@@ -125,6 +128,11 @@ public class AssetServiceImpl implements AssetService {
             Long computed = computeInvestmentBalance(command.userRowId(), holdingCommands);
             holdingValuation = computed != null ? computed : manualHoldingsSum(holdingCommands);
             balance = 0L; // 예수금은 비어서 시작 — 증권계좌에 넣은 돈은 이체로 들어온다
+        }
+        // 외화 예수금의 원화 평가도 HOLDING 앵커에 들어간다(길 A — 평가는 원화). 원화 예수금(CASH)과는 다른 칸이다.
+        long fxValuation = fxValueSum(fxCommands);
+        if (fxCommands != null && !fxCommands.isEmpty()) {
+            holdingValuation = (holdingValuation != null ? holdingValuation : 0L) + fxValuation;
         }
         // 예수금 시작값을 따로 받았으면 그 값이 예수금이다(2026-12-03) — 보유가 있어도 0 대신 이 값.
         // 같이 온 balance(총액 뜻)는 버린다: 둘을 다 쓰면 보유 평가액이 예수금에 한 번 더 들어간다.
@@ -158,6 +166,7 @@ public class AssetServiceImpl implements AssetService {
         // 신용카드는 처음부터 이 결제일 — 나중에 바꾸면 그 뒤 회차부터만 바뀐다(D5).
         paymentScheduleService.initialize(asset);
         List<AssetServiceDto.HoldingInfo> holdings = withMasterNames(saveHoldings(asset, holdingCommands));
+        List<AssetServiceDto.FxCashInfo> fxLines = saveFxCash(asset, fxCommands);
         // 잔액 이력: 초기 예수금 절대 앵커 + (보유가 있으면) 평가금액 앵커
         LocalDateTime createdAt = userClock.now(command.userRowId());
         balanceHistoryService.recordInit(asset, createdAt);
@@ -172,7 +181,8 @@ public class AssetServiceImpl implements AssetService {
         log.info("자산 등록 완료: assetId={}, userRowId={}", asset.getRowId(), command.userRowId());
 
         return withCardState(AssetServiceDto.AssetInfo.from(asset, holdings,
-            balanceHistoryService.balanceAt(asset, userClock.now(command.userRowId()))), asset);
+            balanceHistoryService.balanceAt(asset, userClock.now(command.userRowId())))
+            .withFxCash(fxLines), asset);
     }
 
     /**
@@ -269,7 +279,18 @@ public class AssetServiceImpl implements AssetService {
         // 보유는 in-query 1회 일괄 로딩 — 자산별 N+1 금지.
         List<Long> ids = assets.stream().map(Asset::getRowId).toList();
         // 종목명도 자산 전체를 모아 한 번에 채운다(종목 마스터 IN 1회) — 보유 수와 무관하게 고정.
-        List<AssetHolding> activeHoldings = assetHoldingRepository.findActiveByAssets(ids);
+        // 외화 예수금 줄(CASH_FX)도 같은 질의 결과에서 갈라낸다 — 질의를 늘리지 않는다. 종목 마스터 이름은 종목에만.
+        List<AssetHolding> allHoldings = assetHoldingRepository.findActiveByAssets(ids);
+        List<AssetHolding> activeHoldings = new ArrayList<>(allHoldings.size());
+        Map<Long, List<AssetServiceDto.FxCashInfo>> fxByAsset = new HashMap<>();
+        for (AssetHolding h : allHoldings) {
+            if (h.isFxCash()) {
+                fxByAsset.computeIfAbsent(h.getAsset().getRowId(), k -> new ArrayList<>())
+                    .add(AssetServiceDto.FxCashInfo.from(h));
+            } else {
+                activeHoldings.add(h);
+            }
+        }
         List<AssetServiceDto.HoldingInfo> named = withMasterNames(
             activeHoldings.stream().map(AssetServiceDto.HoldingInfo::from).toList());
         Map<Long, List<AssetServiceDto.HoldingInfo>> holdingsByAsset = new HashMap<>();
@@ -290,7 +311,8 @@ public class AssetServiceImpl implements AssetService {
                     a,
                     holdingsByAsset.getOrDefault(a.getRowId(), List.of()),
                     balances.getOrDefault(a.getRowId(), AssetBalanceHistoryService.Split.ZERO))
-                .withMonthlyUsedAmount(checkCardUsed.get(a.getRowId())), a))
+                .withMonthlyUsedAmount(checkCardUsed.get(a.getRowId()))
+                .withFxCash(fxByAsset.getOrDefault(a.getRowId(), List.of())), a))
             .toList();
     }
 
@@ -333,10 +355,12 @@ public class AssetServiceImpl implements AssetService {
         Asset asset = findAssetOrThrow(assetId);
         validateAssetOwnership(asset, userRowId);
         LocalDateTime now = userClock.now(userRowId);
-        return withCardState(AssetServiceDto.AssetInfo.from(asset, withMasterNames(activeHoldingInfos(assetId)),
+        List<AssetHolding> all = assetHoldingRepository.findActiveByAsset(assetId);
+        return withCardState(AssetServiceDto.AssetInfo.from(asset, withMasterNames(holdingInfos(tradableOf(all))),
                 balanceHistoryService.balanceAt(asset, now))
             .withMonthlyUsedAmount(
-                checkCardMonthlyUsed(List.of(asset), userRowId, now).get(asset.getRowId())), asset);
+                checkCardMonthlyUsed(List.of(asset), userRowId, now).get(asset.getRowId()))
+            .withFxCash(fxInfos(fxOf(all))), asset);
     }
 
     @Override
@@ -375,6 +399,9 @@ public class AssetServiceImpl implements AssetService {
         // 생성 경로와 같은 자리에서 다듬고 접는다. 평가액 산정도 접은 목록을 봐야
         // 같은 종목이 두 줄로 오면 평가액이 두 번 더해지는 일이 없다.
         List<AssetServiceDto.HoldingCommand> holdingCommands = normalizeHoldings(command.holdings());
+        // 외화 예수금 — null(키 없음)=그대로. 판정은 이번 요청이 정하는 종류 · 통화로 한다.
+        List<AssetServiceDto.FxCashCommand> fxCommands = validateFxCash(
+            effectiveType, command.currency().orKeep(asset.getCurrency()), command.fxCash());
         boolean investHoldings = holdingCommands != null && effectiveType == AssetType.INVESTMENT;
         // 보유가 남아 있는지 — 빈 리스트(전량 매도·전부 삭제)와 구분해야 한다.
         boolean hasHoldings = investHoldings && !holdingCommands.isEmpty();
@@ -382,10 +409,19 @@ public class AssetServiceImpl implements AssetService {
         // 말지를 낡은 값으로 판단하면 멀쩡한 입력이 버려지거나 헛 앵커가 쌓인다.
         AssetBalanceHistoryService.Split current =
             balanceHistoryService.balanceAt(asset, userClock.now(userRowId));
+        // 보유 행은 한 번만 읽어 종목 · 외화 줄로 나눈다(동기화 · 응답이 같은 목록을 쓴다).
+        List<AssetHolding> existingAll = assetHoldingRepository.findActiveByAsset(assetId);
+        List<AssetHolding> existingFx = fxOf(existingAll);
+        long oldFx = existingFx.stream()
+            .mapToLong(h -> h.getHoldingValue() != null ? h.getHoldingValue() : 0L).sum();
+        long newFx = fxCommands != null ? fxValueSum(fxCommands) : oldFx;
         Long holdingValuation = null;
         if (investHoldings) {
             Long computed = computeInvestmentBalance(userRowId, holdingCommands);
-            holdingValuation = computed != null ? computed : current.holding();
+            // 시세를 못 구하면 지금 평가를 유지하되 외화 몫만 새 값으로 바꾼다 — 외화 평가는 시세와 무관하다.
+            holdingValuation = computed != null ? computed + newFx : current.holding() - oldFx + newFx;
+        } else if (fxCommands != null && effectiveType == AssetType.INVESTMENT) {
+            holdingValuation = current.holding() - oldFx + newFx;
         }
         Long oldPaymentAssetRowId = asset.getPaymentAsset() != null
             ? asset.getPaymentAsset().getRowId() : null;
@@ -429,7 +465,7 @@ public class AssetServiceImpl implements AssetService {
 
         // 평가금액(HOLDING)과 예수금(CASH)은 서로 다른 칸이라 각각 반영한다.
         // 한쪽 가지가 다른 쪽을 막으면 전량 매도처럼 두 칸이 동시에 바뀌는 상황에서 입력이 버려진다.
-        if (investHoldings && !Objects.equals(current.holding(), holdingValuation)) {
+        if (holdingValuation != null && !Objects.equals(current.holding(), holdingValuation)) {
             balanceHistoryService.recordValuation(asset, holdingValuation, userClock.now(userRowId));
         }
         // 예수금은 보유가 없을 때만 잔액칸으로 조정한다 — 보유가 있으면 그 값은 평가금액을 포함한
@@ -486,15 +522,20 @@ public class AssetServiceImpl implements AssetService {
         // 거래(asset_trade)를 이름으로 묶을 수밖에 없고, 종목명을 고치는 순간 원가와 이력이 끊긴다.
         List<AssetServiceDto.HoldingInfo> holdings;
         if (holdingCommands != null) {
-            holdings = syncHoldings(asset, holdingCommands);
+            holdings = syncHoldings(asset, tradableOf(existingAll), holdingCommands);
         } else {
-            holdings = activeHoldingInfos(assetId);
+            holdings = holdingInfos(tradableOf(existingAll));
         }
         holdings = withMasterNames(holdings);
+        // 외화 예수금 동기화 — holdings 와 따로다. 외화 줄을 지워도 원화 예수금(CASH)은 움직이지 않는다
+        // (R6 흡수는 주식 · 금 · 코인만 — 외화는 돈이 그 줄에 있을 뿐 예수금으로 옮겨 갈 몫이 아니다).
+        List<AssetServiceDto.FxCashInfo> fxLines = fxCommands != null
+            ? syncFxCash(asset, existingFx, fxCommands)
+            : fxInfos(existingFx);
 
         log.info("자산 수정 완료: assetId={}", assetId);
         return withCardState(AssetServiceDto.AssetInfo.from(asset, holdings,
-            balanceHistoryService.balanceAt(asset, userClock.now(userRowId))), asset);
+            balanceHistoryService.balanceAt(asset, userClock.now(userRowId))).withFxCash(fxLines), asset);
     }
 
     @Override
@@ -596,6 +637,13 @@ public class AssetServiceImpl implements AssetService {
     private void validateHoldings(AssetType assetType, List<AssetServiceDto.HoldingCommand> holdings) {
         if (holdings == null || holdings.isEmpty()) {
             return;
+        }
+        // 외화 예수금은 fxCash 키로만 오간다 — holdings 에 섞여 오면 옛 앱의 "모르는 유형 = STOCK" 읽기와
+        // "목록에 없는 줄은 삭제" 가 겹쳐 외화 줄이 사라진다. 조용히 무시하지 않고 400 으로 끊는다.
+        for (AssetServiceDto.HoldingCommand hc : holdings) {
+            if (hc.holdingType() == HoldingType.CASH_FX) {
+                throw new InvalidValueException(DeskErrorCode.ASSET_FX_CASH_IN_HOLDINGS);
+            }
         }
         if (assetType != AssetType.INVESTMENT) {
             throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
@@ -710,9 +758,9 @@ public class AssetServiceImpl implements AssetService {
      * 두 줄로 남는다. 입력은 이미 {@link #normalizeHoldings} 가 접어 놓았으므로 여기 들어오는
      * 목록에는 같은 식별자가 두 번 나오지 않는다.
      */
-    private List<AssetServiceDto.HoldingInfo> syncHoldings(Asset asset,
+    private List<AssetServiceDto.HoldingInfo> syncHoldings(Asset asset, List<AssetHolding> existing,
                                                            List<AssetServiceDto.HoldingCommand> holdings) {
-        List<AssetHolding> existing = assetHoldingRepository.findActiveByAsset(asset.getRowId());
+        // existing 은 종목 줄만이다(외화 예수금 줄 제외) — 외화 줄은 목록에 없다는 이유로 지워지면 안 된다.
         Map<Long, AssetHolding> byId = existing.stream()
             .filter(h -> h.getRowId() != null)
             .collect(Collectors.toMap(AssetHolding::getRowId, h -> h, (a, b) -> a));
@@ -890,12 +938,159 @@ public class AssetServiceImpl implements AssetService {
             .toList();
     }
 
-    private List<AssetServiceDto.HoldingInfo> activeHoldingInfos(Long assetId) {
-        return assetHoldingRepository.findActiveByAsset(assetId).stream()
-            .map(AssetServiceDto.HoldingInfo::from)
-            .toList();
+    private static List<AssetServiceDto.HoldingInfo> holdingInfos(List<AssetHolding> holdings) {
+        return holdings.stream().map(AssetServiceDto.HoldingInfo::from).toList();
     }
 
+    private static List<AssetServiceDto.FxCashInfo> fxInfos(List<AssetHolding> lines) {
+        return lines.stream().map(AssetServiceDto.FxCashInfo::from).toList();
+    }
+
+    /** 종목 줄(주식 · 금 · 코인)만 — 외화 예수금 줄을 뺀다. */
+    private static List<AssetHolding> tradableOf(List<AssetHolding> all) {
+        return all.stream().filter(h -> !h.isFxCash()).toList();
+    }
+
+    /** 외화 예수금 줄만. */
+    private static List<AssetHolding> fxOf(List<AssetHolding> all) {
+        return all.stream().filter(AssetHolding::isFxCash).toList();
+    }
+
+    // === 외화 예수금(2-C) ======================================================
+
+    /**
+     * 외화 예수금 입력을 검증하고 통화 표기를 맞춘다.
+     *
+     * <ul>
+     *   <li>원화 투자 자산이어야 한다(빈 리스트는 어느 자산이든 통과 — 지울 줄이 없을 뿐).</li>
+     *   <li>지원 통화 · 환율 0 초과(소수 6자리) · 금액 소수 자릿수 ≤ 통화 기본 자릿수.</li>
+     *   <li>같은 통화가 두 번 오면 <b>합치지 않고</b> 400 — 어느 금액이 맞는지 서버가 고를 수 없다.</li>
+     * </ul>
+     *
+     * @return null 이면 null(무변경), 아니면 통화를 다듬은 명령 목록(sortOrder 는 보낸 값 또는 인덱스)
+     */
+    private List<AssetServiceDto.FxCashCommand> validateFxCash(AssetType assetType, String assetCurrency,
+                                                               List<AssetServiceDto.FxCashCommand> fxCash) {
+        if (fxCash == null) {
+            return null;
+        }
+        if (fxCash.isEmpty()) {
+            return List.of();
+        }
+        FxCashRules.requireKrwInvestment(assetType, assetCurrency);
+        Set<String> seen = new HashSet<>();
+        List<AssetServiceDto.FxCashCommand> normalized = new ArrayList<>(fxCash.size());
+        for (int i = 0; i < fxCash.size(); i++) {
+            AssetServiceDto.FxCashCommand c = fxCash.get(i);
+            if (c == null || c.amount() == null) {
+                throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
+            }
+            String currency = FxCashRules.requireSupportedCurrency(c.currency());
+            FxCashRules.requireValidRate(c.exchangeRate());
+            FxCashRules.requireAmountScale(currency, c.amount());
+            if (!seen.add(currency)) {
+                throw new InvalidValueException(DeskErrorCode.ASSET_FX_CASH_DUPLICATE);
+            }
+            normalized.add(new AssetServiceDto.FxCashCommand(c.rowId(), currency, c.amount(),
+                c.exchangeRate(), c.sortOrder() != null ? c.sortOrder() : i));
+        }
+        return normalized;
+    }
+
+    /** 외화 줄들의 원화 평가 합 — 줄마다 1회 반올림한 값의 합(저장되는 holding_value 의 합과 같다). */
+    private static long fxValueSum(List<AssetServiceDto.FxCashCommand> fx) {
+        if (fx == null) {
+            return 0L;
+        }
+        long sum = 0L;
+        for (AssetServiceDto.FxCashCommand c : fx) {
+            sum += FxCashRules.toKrw(c.amount(), c.exchangeRate());
+        }
+        return sum;
+    }
+
+    /** 생성 경로 — 외화 줄을 새로 만든다. 자리는 외화 줄 사이의 순서(보낸 값 또는 인덱스). */
+    private List<AssetServiceDto.FxCashInfo> saveFxCash(Asset asset, List<AssetServiceDto.FxCashCommand> fx) {
+        if (fx == null || fx.isEmpty()) {
+            return List.of();
+        }
+        List<AssetServiceDto.FxCashInfo> result = new ArrayList<>(fx.size());
+        for (AssetServiceDto.FxCashCommand c : fx) {
+            AssetHolding line = AssetHolding.createFxCash(asset, c.currency(), c.amount(), c.exchangeRate(),
+                c.sortOrder());
+            assetHoldingRepository.save(line);
+            result.add(AssetServiceDto.FxCashInfo.from(line));
+        }
+        return result;
+    }
+
+    /**
+     * 외화 줄을 맞춘다 — <b>rowId → 통화</b> 순으로 짝을 찾아 있으면 제자리 수정, 없으면 새로, 목록에 없으면 삭제.
+     *
+     * <p>row_id 를 지키는 이유는 종목과 같다 — 달러 결제 매매가 이 줄을 가리키고, 통째로 갈아끼우면
+     * 삭제가 커밋되기 전에 같은 통화 새 줄이 들어가 DB 유일성(F:통화)에 걸린다.
+     * rowId 가 다른 통화 줄을 가리키면 그 짝은 버리고 통화로 다시 찾는다(통화는 줄의 정체성이다).
+     */
+    private List<AssetServiceDto.FxCashInfo> syncFxCash(Asset asset, List<AssetHolding> existing,
+                                                        List<AssetServiceDto.FxCashCommand> fx) {
+        Map<Long, AssetHolding> byId = new HashMap<>();
+        Map<String, AssetHolding> byCurrency = new HashMap<>();
+        for (AssetHolding h : existing) {
+            if (h.getRowId() != null) {
+                byId.put(h.getRowId(), h);
+            }
+            byCurrency.putIfAbsent(FxCashRules.normalizeCurrency(h.getCurrency()), h);
+        }
+        Set<AssetHolding> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        List<AssetServiceDto.FxCashInfo> result = new ArrayList<>(fx.size());
+        for (AssetServiceDto.FxCashCommand c : fx) {
+            AssetHolding found = c.rowId() != null ? byId.get(c.rowId()) : null;
+            if (found != null && (kept.contains(found)
+                    || !c.currency().equals(FxCashRules.normalizeCurrency(found.getCurrency())))) {
+                found = null;
+            }
+            if (found == null) {
+                AssetHolding sameCurrency = byCurrency.get(c.currency());
+                if (sameCurrency != null && !kept.contains(sameCurrency)) {
+                    found = sameCurrency;
+                }
+            }
+            if (found != null) {
+                found.updateFxCash(c.amount(), c.exchangeRate(), c.sortOrder());
+                kept.add(found);
+                result.add(AssetServiceDto.FxCashInfo.from(found));
+                continue;
+            }
+            AssetHolding created = AssetHolding.createFxCash(asset, c.currency(), c.amount(), c.exchangeRate(),
+                c.sortOrder());
+            assetHoldingRepository.save(created);
+            result.add(AssetServiceDto.FxCashInfo.from(created));
+        }
+        for (AssetHolding h : existing) {
+            if (!kept.contains(h)) {
+                h.deleteHolding();
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 16시 증권 평가 스냅샷 — 자산마다 HOLDING 앵커를 <b>그 자산의 보유 전체</b>로 다시 찍는다.
+     *
+     * <pre>
+     *   앵커 = round(Σ 연동 시세 × 수량)        ← 원 단위 반올림은 합친 뒤 1회
+     *        + Σ 수동 줄 평가(holdingValue, 없으면 원가)
+     *        + Σ 외화 예수금 줄 round(금액 × 새 환율)
+     * </pre>
+     *
+     * <p>종전엔 연동 줄 합만으로 앵커를 찍어서, 같은 계좌의 수동 금 · 코인 줄 평가가 16시마다 사라졌다.
+     *
+     * <p>대상은 연동 줄 · 레거시 단일 연동 · 외화 예수금 줄 중 하나라도 있는 자산이다. 게이트(구독 + 증권사 연결)는
+     * 그대로라 미구독자는 아무것도 바뀌지 않는다 — 외화 줄은 사용자가 적은 수동 환율 그대로 남는다.
+     *
+     * <p>자산 단위로 <b>전부 아니면 전무</b>다. 시세나 환율이 하나라도 비면 그 자산은 환율도 앵커도 건드리지
+     * 않는다 — 환율만 바꾸고 앵커를 안 찍으면 줄의 평가와 앵커가 어긋난다. 통화별 환율은 사용자당 1회만 묻는다.
+     */
     @Override
     @Transactional
     public void snapshotSecuritiesValuations() {
@@ -903,29 +1098,35 @@ public class AssetServiceImpl implements AssetService {
         if (investments.isEmpty()) {
             return;
         }
-        // 자산별 유효 평가 소스: 활성 linked 보유(holdings)가 있으면 그 합산,
-        // 없으면 레거시 단일 연동(toss_symbol×toss_quantity). 이관 전후 모두 안전.
-        Map<Long, List<AssetHolding>> linkedHoldingsByAsset =
+        // 보유는 in-query 1회 — 자산별로 연동 · 수동 · 외화 줄을 나눠 둔다.
+        Map<Long, List<AssetHolding>> holdingsByAsset =
             assetHoldingRepository.findActiveByAssets(investments.stream().map(Asset::getRowId).toList())
                 .stream()
-                .filter(AssetHolding::isLinked)
                 .collect(Collectors.groupingBy(h -> h.getAsset().getRowId()));
+        Map<Long, List<AssetHolding>> linkedHoldingsByAsset = new HashMap<>();
+        holdingsByAsset.forEach((assetId, list) -> {
+            List<AssetHolding> linkedOnly = list.stream().filter(AssetHolding::isLinked).toList();
+            if (!linkedOnly.isEmpty()) {
+                linkedHoldingsByAsset.put(assetId, linkedOnly);
+            }
+        });
 
-        List<Asset> linked = investments.stream()
-            .filter(a -> linkedHoldingsByAsset.containsKey(a.getRowId()) || a.isSecuritiesLinked())
+        List<Asset> targets = investments.stream()
+            .filter(a -> linkedHoldingsByAsset.containsKey(a.getRowId()) || a.isSecuritiesLinked()
+                || holdingsByAsset.getOrDefault(a.getRowId(), List.of()).stream().anyMatch(AssetHolding::isFxCash))
             .toList();
-        if (linked.isEmpty()) {
+        if (targets.isEmpty()) {
             return;
         }
-        // 사용자별로 묶어 시세를 1회 조회 → 종목별 (현재가 × 보유수량)을 VALUATION 앵커로 적재.
-        Map<Long, List<Asset>> byUser = linked.stream()
+        // 사용자별로 묶어 시세를 1회 조회 → 자산별 앵커를 VALUATION 으로 적재.
+        Map<Long, List<Asset>> byUser = targets.stream()
             .collect(Collectors.groupingBy(a -> a.getUser().getRowId()));
 
         for (Map.Entry<Long, List<Asset>> entry : byUser.entrySet()) {
             Long userRowId = entry.getKey();
             List<Asset> userAssets = entry.getValue();
             try {
-                // 게이트: 구독 만료/토스 해제된 사용자는 스냅샷 생략.
+                // 게이트: 구독 만료/증권사 해제된 사용자는 스냅샷 생략 — 외화 줄 환율도 수동 값 그대로.
                 if (!entitlementService.hasFeature(userRowId, FEATURE_SECURITIES)) {
                     continue;
                 }
@@ -934,53 +1135,101 @@ public class AssetServiceImpl implements AssetService {
                 }
                 SecuritiesPriceProvider provider = priceProviders.forUser(userRowId);
                 // 저장된 시장코드를 그대로 태운다 — 같은 티커가 여러 시장에 걸려도 종목이 확정된다.
-                // 저장은 연결·편집·매매 세 경로에서 한다(confirmMarketCode). 확정 못 한 행은
-                // null 로 나가고, 그때는 provider 쪽 우선순위 해석에 맡긴다.
+                // 확정 못 한 행은 null 로 나가고, 그때는 provider 쪽 우선순위 해석에 맡긴다.
                 List<InstrumentRef> instruments = userAssets.stream()
                     .flatMap(a -> valuationPairs(a, linkedHoldingsByAsset).stream())
                     .map(p -> InstrumentRef.of(p.marketCode(), p.symbol()))
                     .distinct()
                     .toList();
                 Map<String, PriceQuote> priceBySymbol = new HashMap<>();
-                for (PriceQuote q : provider.getPrices(userRowId, instruments)) {
-                    priceBySymbol.put(q.symbol(), q);
+                if (!instruments.isEmpty()) {
+                    for (PriceQuote q : provider.getPrices(userRowId, instruments)) {
+                        priceBySymbol.put(q.symbol(), q);
+                    }
                 }
-                // 외화가 섞여 있으면 통화마다 환율을 받는다. 예전엔 USD 하나만 받아 곱했는데,
-                // 나무를 붙이며 JPY·HKD·CNY 보유가 가능해져 엔화에 달러 환율을 곱하는 일이 생긴다.
+                // 통화별 환율 캐시 — 시세 환산과 외화 예수금 줄이 같은 맵을 쓴다(사용자당 통화마다 1회).
                 Map<String, BigDecimal> fxByCurrency = new HashMap<>();
                 LocalDateTime now = userClock.now(userRowId);
                 for (Asset a : userAssets) {
-                    // 보유(linked) 합산 평가 — 한 종목이라도 시세/환율 미확보면 자산 전체 생략(부분합 왜곡 방지).
-                    // 소수 수량이 섞여도 어긋나지 않게 합산을 BigDecimal 로 한다(원 단위 반올림은 마지막에 1회).
-                    BigDecimal sum = BigDecimal.ZERO;
-                    boolean complete = true;
-                    List<SymbolQty> pairs = valuationPairs(a, linkedHoldingsByAsset);
-                    if (pairs.isEmpty()) {
-                        continue;
-                    }
-                    for (SymbolQty pair : pairs) {
-                        PriceQuote q = priceBySymbol.get(pair.symbol());
-                        if (q == null) {
-                            complete = false;
-                            break;
-                        }
-                        BigDecimal krw = toKrw(userRowId, provider, q, fxByCurrency);
-                        if (krw == null) {
-                            complete = false; // 외화인데 환율 미확보
-                            break;
-                        }
-                        sum = sum.add(krw.multiply(pair.qty()));
-                    }
-                    if (!complete) {
-                        continue;
-                    }
-                    balanceHistoryService.recordValuation(a, toWon(sum), now);
+                    snapshotAsset(a, userRowId, provider, priceBySymbol, fxByCurrency,
+                        holdingsByAsset.getOrDefault(a.getRowId(), List.of()), linkedHoldingsByAsset, now);
                 }
             } catch (Exception ex) {
-                // 사용자 단위 격리 — 한 명의 토스 조회 실패가 전체를 막지 않게.
-                log.warn("토스 평가액 스냅샷 실패 - userRowId={}: {}", userRowId, ex.getMessage());
+                // 사용자 단위 격리 — 한 명의 증권사 조회 실패가 전체를 막지 않게.
+                log.warn("증권 평가액 스냅샷 실패 - userRowId={}: {}", userRowId, ex.getMessage());
             }
         }
+    }
+
+    /** 자산 하나의 스냅샷 — 하나라도 비면 아무것도 안 바꾼다(전부 아니면 전무). */
+    private void snapshotAsset(Asset a, Long userRowId, SecuritiesPriceProvider provider,
+                               Map<String, PriceQuote> priceBySymbol, Map<String, BigDecimal> fxByCurrency,
+                               List<AssetHolding> holdings, Map<Long, List<AssetHolding>> linkedHoldingsByAsset,
+                               LocalDateTime now) {
+        List<SymbolQty> pairs = valuationPairs(a, linkedHoldingsByAsset);
+        List<AssetHolding> fxLines = fxOf(holdings);
+        if (pairs.isEmpty() && fxLines.isEmpty()) {
+            return;
+        }
+        // 연동 합 — 소수 수량이 섞여도 어긋나지 않게 BigDecimal 로 더하고 원 단위 반올림은 마지막에 1회.
+        BigDecimal linkedSum = BigDecimal.ZERO;
+        for (SymbolQty pair : pairs) {
+            PriceQuote q = priceBySymbol.get(pair.symbol());
+            if (q == null) {
+                return;
+            }
+            BigDecimal krw = toKrw(userRowId, provider, q, fxByCurrency);
+            if (krw == null) {
+                return; // 외화인데 환율 미확보
+            }
+            linkedSum = linkedSum.add(krw.multiply(pair.qty()));
+        }
+        // 외화 줄 환율 — 먼저 전부 구해 두고, 하나라도 못 구하면 어느 줄도 바꾸지 않는다.
+        Map<AssetHolding, BigDecimal> newRates = new java.util.IdentityHashMap<>();
+        for (AssetHolding line : fxLines) {
+            BigDecimal rate = fxRate(userRowId, provider, line.getCurrency(), fxByCurrency);
+            if (rate == null) {
+                return;
+            }
+            newRates.put(line, rate.setScale(FxCashRules.RATE_SCALE, RoundingMode.HALF_UP));
+        }
+        newRates.forEach(AssetHolding::updateFxRate);
+
+        long anchor = toWon(linkedSum);
+        for (AssetHolding h : holdings) {
+            if (h.isLinked()) {
+                continue; // 위에서 시세로 셌다
+            }
+            if (h.getHoldingValue() != null) {
+                anchor += h.getHoldingValue(); // 수동 줄 평가 · 외화 줄 원화 평가(방금 새 환율로 다시 셈)
+            } else if (!h.isFxCash() && h.getTotalCost() != null) {
+                anchor += h.getTotalCost(); // 평가액을 안 적은 수동 줄은 원가 — 매매 직후 앵커와 같은 규칙
+            }
+        }
+        balanceHistoryService.recordValuation(a, anchor, now);
+    }
+
+    /**
+     * 통화 → 원화 환율(통화 1단위당 원화). {@code fxByCurrency} 에 실패(null)까지 캐시해 같은 통화를 다시 묻지 않는다.
+     *
+     * @return 못 구했거나 0 이하면 null
+     */
+    private BigDecimal fxRate(Long userRowId, SecuritiesPriceProvider provider, String currency,
+                              Map<String, BigDecimal> fxByCurrency) {
+        if (currency == null) {
+            return null;
+        }
+        if (!fxByCurrency.containsKey(currency)) {
+            BigDecimal fetched = null;
+            try {
+                fetched = provider.getFxRate(userRowId, currency, "KRW");
+            } catch (Exception ex) {
+                log.warn("환율 조회 실패 - userRowId={}, {}→KRW: {}", userRowId, currency, ex.getMessage());
+            }
+            fxByCurrency.put(currency, fetched);
+        }
+        BigDecimal rate = fxByCurrency.get(currency);
+        return rate == null || rate.signum() <= 0 ? null : rate;
     }
 
     /** 자산의 평가 대상 (종목코드, 수량) 목록 — 활성 linked 보유 우선, 없으면 레거시 단일 연동. */
@@ -1025,20 +1274,10 @@ public class AssetServiceImpl implements AssetService {
         if (quote.isKrw()) {
             return quote.price();
         }
-        String currency = quote.currency();
         // computeIfAbsent 는 null 을 저장하지 않아 실패한 통화를 매번 다시 묻는다 —
-        // 나무는 환율 조회가 잔고 2콜이라 그게 비싸다. containsKey 로 직접 캐시한다.
-        if (!fxByCurrency.containsKey(currency)) {
-            BigDecimal fetched = null;
-            try {
-                fetched = provider.getFxRate(userRowId, currency, "KRW");
-            } catch (Exception ex) {
-                log.warn("환율 조회 실패 - userRowId={}, {}→KRW: {}", userRowId, currency, ex.getMessage());
-            }
-            fxByCurrency.put(currency, fetched);
-        }
-        BigDecimal rate = fxByCurrency.get(currency);
-        return rate == null || rate.signum() <= 0 ? null : quote.price().multiply(rate);
+        // 나무는 환율 조회가 잔고 2콜이라 그게 비싸다. fxRate 가 containsKey 로 직접 캐시한다.
+        BigDecimal rate = fxRate(userRowId, provider, quote.currency(), fxByCurrency);
+        return rate == null ? null : quote.price().multiply(rate);
     }
 
     /** 기본 소스 증권사가 이 종목 시세를 주는지 — 유효 종목 검증(미인식/조회실패 시 false). */

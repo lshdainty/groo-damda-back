@@ -30,11 +30,7 @@ public class AssetTradeApiController {
             @LoginUser UserPrincipal loginUser,
             @RequestBody AssetTradeApiDto.CreateTradeRequest request) {
         AssetTradeServiceDto.TradeInfo info = assetTradeService.createTrade(
-            new AssetTradeServiceDto.CreateTradeCommand(
-                loginUser.getRowId(), request.assetRowId(), request.tradeType(),
-                request.holdingType(), request.holdingRowId(), request.holdingKey(), request.linked(),
-                request.quantity(), request.amount(), request.fee(),
-                request.tradeDate(), request.description(), request.settlementAssetRowId()));
+            request.toCommand(loginUser.getRowId()));
         return ApiResponse.success(AssetTradeApiDto.TradeResponse.from(info));
     }
 
@@ -49,11 +45,7 @@ public class AssetTradeApiController {
             @LoginUser UserPrincipal loginUser,
             @RequestBody AssetTradeApiDto.CreateTradeRequest request) {
         AssetTradeServiceDto.TradePreview preview = assetTradeService.previewTrade(
-            new AssetTradeServiceDto.CreateTradeCommand(
-                loginUser.getRowId(), request.assetRowId(), request.tradeType(),
-                request.holdingType(), request.holdingRowId(), request.holdingKey(), request.linked(),
-                request.quantity(), request.amount(), request.fee(),
-                request.tradeDate(), request.description(), request.settlementAssetRowId()));
+            request.toCommand(loginUser.getRowId()));
         return ApiResponse.success(AssetTradeApiDto.TradePreviewResponse.from(preview));
     }
 

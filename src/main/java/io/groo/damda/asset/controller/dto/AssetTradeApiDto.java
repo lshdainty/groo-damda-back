@@ -36,8 +36,31 @@ public final class AssetTradeApiDto {
          * 결제 계좌 — 지정하면 증권계좌 예수금 대신 이 계좌에서 나가고 들어온다.
          * 예수금을 따로 관리하지 않는 사용자를 위한 길이라, 통장이 마이너스가 되는 건 막지 않는다.
          */
-        Long settlementAssetRowId
-    ) {}
+        Long settlementAssetRowId,
+        /**
+         * 외화 예수금 결제 통화(2-C) — <b>선택</b>, 지금은 "USD" 만. 보내면 원화 예수금이 아니라 같은 계좌의 달러
+         * 예수금 줄에서 오가고, {@code amount} · {@code fee}(원화)는 무시된다 — 서버가 {@code fxAmount} ·
+         * {@code fxFee} × 환율로 1회 반올림해 정한다. {@code settlementAssetRowId} · OPENING 과 함께면 400(AST_044).
+         */
+        @Schema(nullable = true, example = "USD")
+        String settlementCurrency,
+        /** 외화 체결 금액(수수료 제외, 0 초과, 소수는 통화 자릿수까지 — USD 2). */
+        @Schema(nullable = true, example = "1234.56")
+        BigDecimal fxAmount,
+        /** 외화 수수료(0 이상, 선택 — 안 보내면 0). 달러 예수금 줄에서 함께 빠진다. */
+        @Schema(nullable = true, example = "1.23")
+        BigDecimal fxFee,
+        /** 적용 환율(통화 1단위당 원화, 0 초과 · 소수 6자리까지). 안 보내면 달러 예수금 줄의 환율 — 줄도 없으면 400. */
+        @Schema(nullable = true, example = "1385.5")
+        BigDecimal fxRate
+    ) {
+        public AssetTradeServiceDto.CreateTradeCommand toCommand(Long userRowId) {
+            return new AssetTradeServiceDto.CreateTradeCommand(
+                userRowId, assetRowId, tradeType, holdingType, holdingRowId, holdingKey, linked,
+                quantity, amount, fee, tradeDate, description, settlementAssetRowId,
+                settlementCurrency, fxAmount, fxFee, fxRate);
+        }
+    }
 
     public record TradeResponse(
         Long rowId,
@@ -65,13 +88,26 @@ public final class AssetTradeApiDto {
         String nameKr,
         /** 종목 마스터 영문명 — 국내 종목은 대개 null. 로케일에 따라 고르는 건 클라이언트 몫이다. */
         @Schema(nullable = true, example = "SAMSUNG ELECTRONICS")
-        String nameEn
+        String nameEn,
+        /** 외화 예수금 결제 통화 — 원화 결제면 null. 이때 amount · fee 는 서버가 환율로 정한 원화다. */
+        @Schema(nullable = true, example = "USD")
+        String settlementCurrency,
+        /** 외화 체결 금액(수수료 제외) — JSON 숫자. 원화 결제면 null. */
+        @Schema(nullable = true, example = "1234.56")
+        BigDecimal fxAmount,
+        /** 외화 수수료 — JSON 숫자. 원화 결제면 null. */
+        @Schema(nullable = true, example = "1.23")
+        BigDecimal fxFee,
+        /** 적용 환율(통화 1단위당 원화) — JSON 숫자. 원화 결제면 null. */
+        @Schema(nullable = true, example = "1385.5")
+        BigDecimal fxRate
     ) {
         public static TradeResponse from(AssetTradeServiceDto.TradeInfo t) {
             return new TradeResponse(t.rowId(), t.assetRowId(), t.tradeType(), t.holdingType(),
                 t.holdingKey(), t.linked(), t.quantity(), t.amount(), t.fee(),
                 t.realizedPl(), t.tradeDate(), t.description(), t.settlementAssetRowId(),
-                t.nameKr(), t.nameEn());
+                t.nameKr(), t.nameEn(),
+                t.settlementCurrency(), t.fxAmount(), t.fxFee(), t.fxRate());
         }
 
         public static List<TradeResponse> from(List<AssetTradeServiceDto.TradeInfo> list) {
@@ -89,12 +125,28 @@ public final class AssetTradeApiDto {
         /** cashDelta · cashAfter 의 통화(투자 계좌 통화). soldCost · realizedPl 은 원화 */
         String cashCurrency,
         /** fundingAmount 의 통화(결제 계좌 통화). 결제 계좌를 안 골랐으면 null */
-        String fundingCurrency
+        String fundingCurrency,
+        /** 외화 결제 통화 — 원화 결제면 null(아래 외화 칸도 전부 null). 외화 결제면 cashDelta=0 */
+        String fxCurrency,
+        /** 거래 전 외화 예수금 줄 금액(줄이 없으면 0) — JSON 숫자 */
+        BigDecimal fxBefore,
+        /** 외화 예수금 증감 — 매수 −(금액+수수료), 매도 +(금액−수수료) — JSON 숫자 */
+        BigDecimal fxDelta,
+        /** 거래 후 외화 예수금 줄 금액 — JSON 숫자 */
+        BigDecimal fxAfter,
+        /** 서버가 정할 원화 거래대금(수수료 제외). 환율을 모르면 null */
+        Long amountKrw,
+        /** 서버가 정할 원화 수수료. 환율을 모르면 null */
+        Long feeKrw,
+        /** 저장하면 외화 예수금 줄이 새로 생긴다 */
+        Boolean fxLineCreated
     ) {
         public static TradePreviewResponse from(AssetTradeServiceDto.TradePreview p) {
             return new TradePreviewResponse(
                 p.soldCost(), p.realizedPl(), p.cashDelta(), p.cashAfter(), p.fundingAmount(),
-                p.cashCurrency(), p.fundingCurrency());
+                p.cashCurrency(), p.fundingCurrency(),
+                p.fxCurrency(), p.fxBefore(), p.fxDelta(), p.fxAfter(), p.amountKrw(), p.feeKrw(),
+                p.fxLineCreated());
         }
     }
 }

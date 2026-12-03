@@ -55,8 +55,25 @@ public class AssetServiceDto {
          * 예수금(CASH 채널) 시작값 — 선택(2026-12-03). 오면 {@code balance} 대신 이 값이 예수금이 된다.
          * 보유가 있는 투자 자산도 마찬가지다(없으면 종전대로 0 으로 시작). 신용카드는 무시한다(D4).
          */
-        Long cashBalance
+        Long cashBalance,
+        /**
+         * 외화 예수금 줄(2-C) — 원화 투자 자산 전용, 통화당 한 줄. null·빈 리스트면 없음.
+         * {@code holdings} 와 섞지 않는다({@link io.groo.damda.asset.type.HoldingType#CASH_FX} 참조).
+         */
+        List<FxCashCommand> fxCash
     ) {
+        /** 외화 예수금을 모르는 호출자 — 없음. */
+        public CreateAssetCommand(Long userRowId, String assetName, AssetType assetType, Long balance,
+                                  Boolean isOverdraft, String currency, java.math.BigDecimal exchangeRate,
+                                  String color, String institution, String memo, Integer sortOrder,
+                                  YNType isIncludedInTotal, YNType isAmountHidden, Long cardCatalogRowId,
+                                  Long creditLimit, Integer paymentDay, Long paymentAssetRowId,
+                                  List<HoldingCommand> holdings, Long dueCarryoverAmount, Long cashBalance) {
+            this(userRowId, assetName, assetType, balance, isOverdraft, currency, exchangeRate, color,
+                institution, memo, sortOrder, isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit,
+                paymentDay, paymentAssetRowId, holdings, dueCarryoverAmount, cashBalance, null);
+        }
+
         /** 예수금 시작값을 모르는 호출자 — {@code balance} 규칙 그대로. */
         public CreateAssetCommand(Long userRowId, String assetName, AssetType assetType, Long balance,
                                   Boolean isOverdraft, String currency, java.math.BigDecimal exchangeRate,
@@ -66,7 +83,7 @@ public class AssetServiceDto {
                                   List<HoldingCommand> holdings, Long dueCarryoverAmount) {
             this(userRowId, assetName, assetType, balance, isOverdraft, currency, exchangeRate, color,
                 institution, memo, sortOrder, isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit,
-                paymentDay, paymentAssetRowId, holdings, dueCarryoverAmount, null);
+                paymentDay, paymentAssetRowId, holdings, dueCarryoverAmount, null, null);
         }
 
         /** 결제 대기 청구분을 모르는 호출자 — 없음으로 본다. */
@@ -78,7 +95,7 @@ public class AssetServiceDto {
                                   List<HoldingCommand> holdings) {
             this(userRowId, assetName, assetType, balance, isOverdraft, currency, exchangeRate, color,
                 institution, memo, sortOrder, isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit,
-                paymentDay, paymentAssetRowId, holdings, null, null);
+                paymentDay, paymentAssetRowId, holdings, null, null, null);
         }
     }
 
@@ -126,8 +143,28 @@ public class AssetServiceDto {
          * 같은 요청의 {@code balance}(총액 뜻)는 무시한다 — 두 번 계산되지 않게. 키가 없거나 null 이면
          * 종전 {@code balance} 규칙 그대로. 신용카드는 무시한다(D4).
          */
-        Patch<Long> cashBalance
+        Patch<Long> cashBalance,
+        /**
+         * 외화 예수금 줄(2-C) — {@code null}(키 없음)=무변경, 리스트=전체 맞춤(빈 리스트=전부 삭제).
+         * {@code holdings} 와 따로 동기화한다 — holdings 를 보내도 외화 줄은 안 건드린다.
+         */
+        List<FxCashCommand> fxCash
     ) {
+        /** 외화 예수금 칸을 모르는 호출자 — 외화 줄은 그대로 둔다. */
+        public UpdateAssetCommand(Patch<String> assetName, Patch<AssetType> assetType, Patch<Long> balance,
+                                  Patch<Boolean> isOverdraft, Patch<String> currency,
+                                  Patch<java.math.BigDecimal> exchangeRate, Patch<String> color,
+                                  Patch<String> institution, Patch<String> memo, Patch<YNType> isIncludedInTotal,
+                                  Patch<YNType> isAmountHidden, Patch<Long> cardCatalogRowId,
+                                  Patch<Long> creditLimit, Patch<Integer> paymentDay,
+                                  Patch<Long> paymentAssetRowId, List<HoldingCommand> holdings,
+                                  Patch<Long> carryoverAmount, Patch<Long> dueCarryoverAmount,
+                                  Patch<Long> cashBalance) {
+            this(assetName, assetType, balance, isOverdraft, currency, exchangeRate, color, institution, memo,
+                isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit, paymentDay, paymentAssetRowId,
+                holdings, carryoverAmount, dueCarryoverAmount, cashBalance, null);
+        }
+
         /** 예수금 기준값 칸을 모르는 호출자 — {@code balance} 규칙 그대로. */
         public UpdateAssetCommand(Patch<String> assetName, Patch<AssetType> assetType, Patch<Long> balance,
                                   Patch<Boolean> isOverdraft, Patch<String> currency,
@@ -139,7 +176,7 @@ public class AssetServiceDto {
                                   Patch<Long> carryoverAmount, Patch<Long> dueCarryoverAmount) {
             this(assetName, assetType, balance, isOverdraft, currency, exchangeRate, color, institution, memo,
                 isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit, paymentDay, paymentAssetRowId,
-                holdings, carryoverAmount, dueCarryoverAmount, Patch.absent());
+                holdings, carryoverAmount, dueCarryoverAmount, Patch.absent(), null);
         }
 
         /** 결제 대기 청구분 칸을 모르는 호출자 — 그대로 둔다. */
@@ -153,7 +190,7 @@ public class AssetServiceDto {
                                   Patch<Long> carryoverAmount) {
             this(assetName, assetType, balance, isOverdraft, currency, exchangeRate, color, institution, memo,
                 isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit, paymentDay, paymentAssetRowId,
-                holdings, carryoverAmount, Patch.absent(), Patch.absent());
+                holdings, carryoverAmount, Patch.absent(), Patch.absent(), null);
         }
 
         /** 이월 금액 칸을 모르는 호출자 — 이월은 그대로 둔다. */
@@ -166,7 +203,7 @@ public class AssetServiceDto {
                                   Patch<Long> paymentAssetRowId, List<HoldingCommand> holdings) {
             this(assetName, assetType, balance, isOverdraft, currency, exchangeRate, color, institution, memo,
                 isIncludedInTotal, isAmountHidden, cardCatalogRowId, creditLimit, paymentDay, paymentAssetRowId,
-                holdings, Patch.absent(), Patch.absent(), Patch.absent());
+                holdings, Patch.absent(), Patch.absent(), Patch.absent(), null);
         }
     }
 
@@ -244,6 +281,42 @@ public class AssetServiceDto {
         public HoldingInfo withNames(String nameKr, String nameEn) {
             return new HoldingInfo(rowId, holdingType, linked, marketCode, symbol, quantity, holdingName,
                 holdingValue, totalCost, avgPrice, sortOrder, nameKr, nameEn);
+        }
+    }
+
+    /**
+     * 외화 예수금 한 줄 입력(2-C) — 통화 + 금액 + 환율.
+     *
+     * @param rowId        기존 줄 아이디 — 있으면 그 줄을 제자리 수정, 없으면 같은 통화 줄을 찾고 그래도 없으면 새로
+     * @param currency     ISO 4217 통화(지원 목록만 — 지금은 USD)
+     * @param amount       외화 금액(통화 단위). 음수 허용. 소수 자릿수는 통화 기본 자릿수까지(USD 2)
+     * @param exchangeRate 통화 1단위당 원화(0 초과, 소수 6자리까지)
+     * @param sortOrder    외화 줄 사이의 자리. null 이면 보낸 배열의 인덱스
+     */
+    public record FxCashCommand(
+        Long rowId,
+        String currency,
+        BigDecimal amount,
+        BigDecimal exchangeRate,
+        Integer sortOrder
+    ) {}
+
+    /**
+     * 외화 예수금 한 줄 응답.
+     *
+     * @param krwValue 원화 평가 = round(amount × exchangeRate) — HOLDING 앵커에 들어간 값과 같다
+     */
+    public record FxCashInfo(
+        Long rowId,
+        String currency,
+        BigDecimal amount,
+        BigDecimal exchangeRate,
+        Long krwValue,
+        Integer sortOrder
+    ) {
+        public static FxCashInfo from(AssetHolding h) {
+            return new FxCashInfo(h.getRowId(), h.getCurrency(), h.getQuantity(), h.getExchangeRate(),
+                h.getHoldingValue() != null ? h.getHoldingValue() : 0L, h.getSortOrder());
         }
     }
 
@@ -327,7 +400,14 @@ public class AssetServiceDto {
          * 환율을 곱하는 건 예수금뿐이다. 순자산·요약·추이와 같은 식이라 줄·묶음 합계가 서버와 어긋나지 않는다.
          * 원화 자산은 balance 와 같다. 환산을 모르는 호출자(테스트 등)는 null.
          */
-        Long balanceInKrw
+        Long balanceInKrw,
+        /** 외화 예수금 줄(2-C). 원화 투자 자산 외 · 없음 = 빈 리스트. {@code holdings} 에는 나오지 않는다. */
+        List<FxCashInfo> fxCash,
+        /**
+         * 외화 예수금 원화 평가 합(Σ {@code fxCash.krwValue}) — {@code holdingBalance} 안에 들어 있는 몫.
+         * 클라이언트가 "주식만 다 지웠을 때 예수금으로 흡수할 몫" 을 {@code holdingBalance − fxCashBalance} 로 잰다.
+         */
+        Long fxCashBalance
     ) {
         /** 카드 상태를 모르는 호출자(테스트 등) — 카드 칸은 비운다. */
         public AssetInfo(Long rowId, Long userRowId, String assetName, AssetType assetType, Long balance,
@@ -341,7 +421,7 @@ public class AssetServiceDto {
             this(rowId, userRowId, assetName, assetType, balance, cashBalance, holdingBalance, currency,
                 exchangeRate, color, institution, memo, sortOrder, isIncludedInTotal, isAmountHidden, cardCatalog,
                 creditLimit, paymentDay, paymentAssetRowId, marketCode, symbol, quantity, holdings, createAt,
-                modifyAt, monthlyUsedAmount, null, false, null, null, null, null);
+                modifyAt, monthlyUsedAmount, null, false, null, null, null, null, List.of(), 0L);
         }
 
         /** 잔액 없이(0) 만든다 — 잔액이 화면에 안 쓰이는 응답 전용. */
@@ -395,13 +475,29 @@ public class AssetServiceDto {
             ).withBalanceInKrw(asset.balanceInKrw(cash, holdingValue));
         }
 
+        /** 외화 예수금 줄과 그 원화 평가 합을 붙인다. */
+        public AssetInfo withFxCash(List<FxCashInfo> lines) {
+            List<FxCashInfo> fx = lines != null ? lines : List.of();
+            long sum = 0L;
+            for (FxCashInfo f : fx) {
+                sum += f.krwValue() != null ? f.krwValue() : 0L;
+            }
+            return new AssetInfo(rowId, userRowId, assetName, assetType, balance, cashBalance,
+                holdingBalance, currency, exchangeRate, color, institution, memo, sortOrder,
+                isIncludedInTotal, isAmountHidden, cardCatalog, creditLimit, paymentDay, paymentAssetRowId,
+                marketCode, symbol, quantity, holdings, createAt, modifyAt, monthlyUsedAmount,
+                carryoverAmount, carryoverLocked, cardClosedThrough, nextPaymentDate, dueCarryover, balanceInKrw,
+                fx, sum);
+        }
+
         /** 원화 환산 합계를 붙인다. */
         public AssetInfo withBalanceInKrw(Long krw) {
             return new AssetInfo(rowId, userRowId, assetName, assetType, balance, cashBalance,
                 holdingBalance, currency, exchangeRate, color, institution, memo, sortOrder,
                 isIncludedInTotal, isAmountHidden, cardCatalog, creditLimit, paymentDay, paymentAssetRowId,
                 marketCode, symbol, quantity, holdings, createAt, modifyAt, monthlyUsedAmount,
-                carryoverAmount, carryoverLocked, cardClosedThrough, nextPaymentDate, dueCarryover, krw);
+                carryoverAmount, carryoverLocked, cardClosedThrough, nextPaymentDate, dueCarryover, krw,
+                fxCash, fxCashBalance);
         }
 
         public AssetInfo withMonthlyUsedAmount(Long monthlyUsed) {
@@ -409,7 +505,8 @@ public class AssetServiceDto {
                 holdingBalance, currency, exchangeRate, color, institution, memo, sortOrder,
                 isIncludedInTotal, isAmountHidden, cardCatalog, creditLimit, paymentDay, paymentAssetRowId,
                 marketCode, symbol, quantity, holdings, createAt, modifyAt, monthlyUsed,
-                carryoverAmount, carryoverLocked, cardClosedThrough, nextPaymentDate, dueCarryover, balanceInKrw);
+                carryoverAmount, carryoverLocked, cardClosedThrough, nextPaymentDate, dueCarryover, balanceInKrw,
+                fxCash, fxCashBalance);
         }
 
         /** 신용카드 상태(이월 금액·잠금·닫힌 회차 끝·다음 실제 결제일)를 붙인다. */
@@ -425,7 +522,7 @@ public class AssetServiceDto {
                 holdingBalance, currency, exchangeRate, color, institution, memo, sortOrder,
                 isIncludedInTotal, isAmountHidden, cardCatalog, creditLimit, paymentDay, paymentAssetRowId,
                 marketCode, symbol, quantity, holdings, createAt, modifyAt, monthlyUsedAmount,
-                carryover, locked, closedThrough, nextPayment, due, balanceInKrw);
+                carryover, locked, closedThrough, nextPayment, due, balanceInKrw, fxCash, fxCashBalance);
         }
     }
 
