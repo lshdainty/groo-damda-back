@@ -123,7 +123,12 @@ public class AgentRelayClient {
 
     private HttpRequest post(String path, OutgoingCall call, String accept) {
         requireShape(call);
-        return base(path)
+        HttpRequest.Builder builder = base(path);
+        if (call.screen() != null) {
+            // 화면을 모르면 머리말 자체를 붙이지 않는다(챗봇은 지금처럼 답한다)
+            builder.header(AgentContract.SCREEN_HEADER, call.screen());
+        }
+        return builder
             .header("Content-Type", "application/json")
             .header("Accept", accept)
             .header(AgentContract.CALLER_HEADER, call.callerId())
@@ -141,6 +146,7 @@ public class AgentRelayClient {
         boolean ok = AgentContract.CALLER_SHAPE.matcher(call.callerId()).matches()
             && AgentContract.TIMEZONE_SHAPE.matcher(call.timezone()).matches()
             && AgentContract.LANGUAGES.contains(call.language())
+            && (call.screen() == null || AgentContract.SCREENS.contains(call.screen()))
             && AgentContract.DATA_TOKEN_SHAPE.matcher(call.dataToken()).matches()
             && AgentContract.MODEL_KEY_SHAPE.matcher(call.modelKey().reveal()).matches()
             && AgentContract.DAILY_COST_SHAPE.matcher(call.dailyCost().setScale(2).toPlainString()).matches();

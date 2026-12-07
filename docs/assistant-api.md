@@ -15,6 +15,16 @@
 - **답의 언어는 요청의 `Accept-Language` 를 따른다**(화면의 언어 설정 — ko · en, 그 밖은 ko). 웹은 axios 가 이미 싣는다.
   **흘려보내기를 `fetch` 로 읽을 때는 `Accept-Language` 를 직접 붙인다** — 붙이지 않으면 브라우저 언어가 간다. 앱은 Dio 의
   `LangInterceptor` 가 흐름 요청에도 싣는다. 한 대화 안에서 언어를 바꾸면 그다음 답부터 새 언어다(앞 턴은 그때 언어 그대로).
+- **화면 종류(묻기 · 흘려 묻기, 2026-12-07)** — 챗봇이 화면마다 다른 길 · 버튼 이름을 맞게 안내하도록 백엔드가 손님 화면 종류를
+  가려 챗봇에 `X-Damda-Screen` 으로 넘긴다. 화면이 보낼 것은 웹의 **선택** 머리말 `X-Client-Layout` 하나다.
+  - 웹: `X-Client-Layout: desktop`(넓은 화면) · `mobile`(모바일웹). 값은 이 두 낱말 그대로(대소문자 · 공백이 다르면 모름).
+    없거나 그 밖의 값이어도 오류가 아니다 — 넓이를 모르는 웹으로 본다. 흘려보내기를 `fetch` 로 읽을 때도 직접 붙인다.
+  - 앱: 보낼 것 없다. 요청마다 싣는 `User-Agent: Porest/<버전> (…)`(옛 앱 `Dart/…`)로 가린다 — 이때 `X-Client-Layout` 은 무시한다.
+  - 판정(`AgentContract.screenOf`): 앱 UA → `app` / 브라우저 UA + `desktop` → `desktop` · `mobile` → `mobile_web` · 없음 · 그 밖 →
+    `web` / UA 가 없거나 둘 다 아님(직접 호출) → **머리말을 보내지 않는다**(챗봇은 화면을 모르는 채 지금처럼 답한다).
+    브라우저의 기준은 로그인 기기 이름과 같은 판정(`UserAgentParser.clientKindOf` — Edge · Whale · Samsung Internet · Opera ·
+    Firefox · Chrome · Safari 를 알아보는 것). `Mozilla/5.0` 만으로는 브라우저로 보지 않는다.
+  - 손님이 보낸 `X-Damda-Screen` 은 옮기지 않는다. User-Agent 원문은 챗봇에 넘기지도 · 로그 · DB 에 남기지도 않는다(낱말만, 저장도 안 함).
 
 ## 1. 문 목록
 

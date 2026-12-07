@@ -98,9 +98,12 @@ public class AssistantRelayService {
         this.clock = clock;
     }
 
-    /** 묻기 — 한 번에 답. 돌려주는 conversation 은 백엔드의 대화 표시다. */
-    public ChatAnswer chat(JwtClaimsPrincipal principal, String contentType, InputStream body) {
-        Prepared prepared = prepare(principal, contentType, body);
+    /**
+     * 묻기 — 한 번에 답. 돌려주는 conversation 은 백엔드의 대화 표시다.
+     * {@code screen} 은 컨트롤러가 {@link AgentContract#screenOf} 로 가린 화면 낱말(모르면 null) — 저장하지 않는다.
+     */
+    public ChatAnswer chat(JwtClaimsPrincipal principal, String screen, String contentType, InputStream body) {
+        Prepared prepared = prepare(principal, screen, contentType, body);
         Long userRowId = principal.userRowId();
         acquire(userRowId);
         ChatAnswer answer;
@@ -115,8 +118,8 @@ public class AssistantRelayService {
     }
 
     /** 흘려 묻기를 연다. 시작 전의 거절은 묻기와 같은 닫힌 코드. 연 것은 반드시 닫는다(try-with-resources). */
-    public OpenedRelay openStream(JwtClaimsPrincipal principal, String contentType, InputStream body) {
-        Prepared prepared = prepare(principal, contentType, body);
+    public OpenedRelay openStream(JwtClaimsPrincipal principal, String screen, String contentType, InputStream body) {
+        Prepared prepared = prepare(principal, screen, contentType, body);
         Long userRowId = principal.userRowId();
         acquire(userRowId);
         try {
@@ -198,7 +201,7 @@ public class AssistantRelayService {
         }
     }
 
-    private Prepared prepare(JwtClaimsPrincipal principal, String contentType, InputStream body) {
+    private Prepared prepare(JwtClaimsPrincipal principal, String screen, String contentType, InputStream body) {
         requireAccessToken(principal);
         Long userRowId = principal.userRowId();
         access.requireUsable();
@@ -213,6 +216,8 @@ public class AssistantRelayService {
             zoneOf(userRowId),
             // 답의 언어 — 화면이 보낸 Accept-Language 를 core 의 리졸버가 고른 것(손님의 X-Damda-Language 는 옮기지 않는다)
             language,
+            // 손님 화면 종류 — 닫힌 낱말만 싣는다(그 밖은 모름으로 접어 머리말을 보내지 않는다). TurnRecord 에는 넣지 않는다
+            screen != null && AgentContract.SCREENS.contains(screen) ? screen : null,
             tokens.createAgentToken(principal),
             grant.key(),
             grant.dailyCostLimit(),

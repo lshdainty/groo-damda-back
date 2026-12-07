@@ -68,7 +68,11 @@ class AgentRelayClientTest {
     }
 
     private static OutgoingCall call() {
-        return new OutgoingCall(CALLER, "Asia/Seoul", "ko", TOKEN, KEY, new BigDecimal("0.3"),
+        return call(null);
+    }
+
+    private static OutgoingCall call(String screen) {
+        return new OutgoingCall(CALLER, "Asia/Seoul", "ko", screen, TOKEN, KEY, new BigDecimal("0.3"),
             "{\"question\":\"이번 달 식비\"}".getBytes(StandardCharsets.UTF_8));
     }
 
@@ -101,6 +105,28 @@ class AgentRelayClientTest {
                 "x-damda-daily-cost");
         assertThat(seen.headers()).doesNotContainKey("cookie");
         assertThat(answer).isEqualTo(new ChatAnswer("가짜 답", "answered", "c".repeat(32), List.of()));
+        // 화면을 모르면 화면 머리말 자체가 없다
+        assertThat(seen.headers()).doesNotContainKey("x-damda-screen");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"app", "desktop", "mobile_web", "web"})
+    @DisplayName("화면 종류를 알면 X-Damda-Screen 하나가 더 붙는다 — 묻기 · 흘려 묻기 둘 다")
+    void screenHeaderWhenKnown(String screen) {
+        client.ask(call(screen), () -> { });
+        Seen asked = agent.last();
+        assertThat(asked.header("x-damda-screen")).isEqualTo(screen);
+        asked.headers().forEach((name, values) -> assertThat(values).as(name).hasSize(1));
+        assertThat(asked.headers().keySet())
+            .filteredOn(name -> !TRANSPORT.contains(name))
+            .containsExactlyInAnyOrder("authorization", "content-type", "accept", "x-damda-caller",
+                "x-damda-timezone", "x-damda-language", "x-damda-screen", "x-damda-data-token",
+                "x-damda-model-key", "x-damda-daily-cost");
+
+        try (AgentRelayClient.UpstreamStream ignored = client.openStream(call(screen), () -> { })) {
+            assertThat(agent.last().path()).isEqualTo("/chat/stream");
+            assertThat(agent.last().header("x-damda-screen")).isEqualTo(screen);
+        }
     }
 
     @Test
@@ -211,13 +237,17 @@ class AgentRelayClientTest {
     @Test
     @DisplayName("우리가 만든 값이 챗봇의 모양 밖이면 보내지 않는다")
     void outOfShapeValuesAreNotSent() {
-        OutgoingCall bad = new OutgoingCall("short", "Asia/Seoul", "ko", TOKEN, KEY, new BigDecimal("0.30"), new byte[0]);
+        OutgoingCall bad = new OutgoingCall("short", "Asia/Seoul", "ko", null, TOKEN, KEY, new BigDecimal("0.30"), new byte[0]);
         // 답의 언어도 닫힌 묶음 밖이면 보내지 않는다(챗봇은 bad_caller)
-        OutgoingCall badLanguage = new OutgoingCall(CALLER, "Asia/Seoul", "en-US", TOKEN, KEY,
+        OutgoingCall badLanguage = new OutgoingCall(CALLER, "Asia/Seoul", "en-US", null, TOKEN, KEY,
+            new BigDecimal("0.30"), new byte[0]);
+        // 화면 종류도 닫힌 묶음 밖이면 보내지 않는다
+        OutgoingCall badScreen = new OutgoingCall(CALLER, "Asia/Seoul", "ko", "mobile", TOKEN, KEY,
             new BigDecimal("0.30"), new byte[0]);
 
         assertCode(() -> client.ask(bad, () -> { }), DeskErrorCode.ASSISTANT_RELAY_FAILED);
         assertCode(() -> client.ask(badLanguage, () -> { }), DeskErrorCode.ASSISTANT_RELAY_FAILED);
+        assertCode(() -> client.ask(badScreen, () -> { }), DeskErrorCode.ASSISTANT_RELAY_FAILED);
         assertThat(agent.seen()).isEmpty();
     }
 

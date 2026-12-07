@@ -30,6 +30,9 @@ public final class UserAgentParser {
     /** 기기와 클라이언트를 잇는 구분자. 만드는 쪽({@link #parse})과 되짚는 쪽({@link #kindOf})이 함께 본다. */
     private static final String SEPARATOR = " · ";
 
+    /** 앱이 보낸 요청의 클라이언트 이름. {@link #clientKindOf} 가 이 이름으로 앱을 가린다. */
+    private static final String APP_LABEL = "그루 담다 앱";
+
     /**
      * @param userAgent 요청 헤더 원문. {@code null} · 공백 허용
      * @return {@code iPhone · Safari} 같은 짧은 이름, 못 알아보면 {@code null}
@@ -95,6 +98,33 @@ public final class UserAgentParser {
         };
     }
 
+    /**
+     * 클라이언트의 갈래 — 담다 앱인지, 브라우저인지, 둘 다 아닌지(직접 호출 · 못 알아본 UA).
+     *
+     * <p>챗봇에 손님 화면 종류를 알릴 때 쓴다({@code AgentContract#screenOf}). 기기 이름({@link #parse})과
+     * <b>같은 판정</b>({@link #client})을 쓴다 — 앱이 보내는 {@code Porest/…} · 옛 앱의 {@code Dart/…} 이면 앱,
+     * 우리가 이름을 아는 브라우저(Edge · Whale · Samsung Internet · Opera · Firefox · Chrome · Safari)면 브라우저.
+     * {@code Mozilla/5.0} 만으로는 브라우저로 보지 않는다 — 스크립트 · 봇도 흔히 그 머리를 단다.
+     */
+    public enum ClientKind {
+        APP, BROWSER, UNKNOWN
+    }
+
+    /**
+     * @param userAgent 요청 헤더 원문. {@code null} · 공백 허용
+     * @return 앱 · 브라우저 · 모름
+     */
+    public static ClientKind clientKindOf(String userAgent) {
+        if (userAgent == null || userAgent.isBlank()) {
+            return ClientKind.UNKNOWN;
+        }
+        String client = client(userAgent.trim().toLowerCase());
+        if (client == null) {
+            return ClientKind.UNKNOWN;
+        }
+        return APP_LABEL.equals(client) ? ClientKind.APP : ClientKind.BROWSER;
+    }
+
     /** 기기·운영체제. 인자는 소문자로 정규화된 UA 다. */
     private static String device(String ua) {
         // iPad 가 iPhone 보다 앞이어야 한다 — iPadOS UA 가 둘 다 담는 경우가 있다.
@@ -120,9 +150,9 @@ public final class UserAgentParser {
      */
     private static String client(String ua) {
         // 앱이 보내는 형태가 먼저다 — "Porest/1.2.3 (Android 14)".
-        if (ua.contains("porest/")) return "그루 담다 앱";
+        if (ua.contains("porest/")) return APP_LABEL;
         // 앱이 UA 를 안 보내던 시절의 dart:io 기본값. 옛 세션이 남아 있어 계속 본다.
-        if (ua.contains("dart/") || ua.contains("dart:io")) return "그루 담다 앱";
+        if (ua.contains("dart/") || ua.contains("dart:io")) return APP_LABEL;
         if (ua.contains("edg/") || ua.contains("edge/")) return "Edge";
         if (ua.contains("whale/")) return "Whale";
         if (ua.contains("samsungbrowser/")) return "Samsung Internet";

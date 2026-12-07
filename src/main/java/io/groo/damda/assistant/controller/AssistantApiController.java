@@ -4,6 +4,7 @@ import io.groo.core.controller.ApiResponse;
 import io.groo.core.controller.dto.PageRequest;
 import io.groo.core.controller.dto.PageResponse;
 import io.groo.core.exception.BusinessException;
+import io.groo.damda.assistant.client.AgentContract;
 import io.groo.damda.assistant.controller.dto.AssistantApiDto.ChatResponse;
 import io.groo.damda.assistant.controller.dto.AssistantApiDto.ConversationResponse;
 import io.groo.damda.assistant.controller.dto.AssistantApiDto.ConversationSummaryResponse;
@@ -19,6 +20,7 @@ import io.groo.damda.security.principal.JwtUserPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -78,7 +80,7 @@ public class AssistantApiController {
     @PostMapping("/assistant/chat")
     public ApiResponse<ChatResponse> chat(HttpServletRequest request) throws IOException {
         return ApiResponse.success(ChatResponse.from(
-            relayService.chat(caller(), request.getContentType(), request.getInputStream())));
+            relayService.chat(caller(), screenOf(request), request.getContentType(), request.getInputStream())));
     }
 
     /**
@@ -89,7 +91,8 @@ public class AssistantApiController {
     public void stream(HttpServletRequest request, HttpServletResponse response) throws IOException {
         AssistantRelayService.OpenedRelay opened;
         try {
-            opened = relayService.openStream(caller(), request.getContentType(), request.getInputStream());
+            opened = relayService.openStream(caller(), screenOf(request), request.getContentType(),
+                request.getInputStream());
         } catch (RuntimeException rejected) {
             // 시작 전 거절 — Accept 가 무엇이든(text/event-stream 단독 포함) 묻기와 같은 상태 · JSON 봉투로(까닭은 그 클래스 주석)
             rejectionWriter.write(request, response, rejected);
@@ -181,6 +184,14 @@ public class AssistantApiController {
             throw new BusinessException(DeskErrorCode.ASSISTANT_KEY_FORMAT);
         }
         return key;
+    }
+
+    /**
+     * 손님 화면 종류 — User-Agent 와 {@code X-Client-Layout} 을 낱말로 줄인다(모르면 null). UA 원문은 넘기지 않는다.
+     */
+    static String screenOf(HttpServletRequest request) {
+        return AgentContract.screenOf(request.getHeader(HttpHeaders.USER_AGENT),
+            request.getHeader(AgentContract.CLIENT_LAYOUT_HEADER));
     }
 
     /** 필터가 세운 주체. 없으면 401(보호된 경로라 실제로는 시큐리티가 먼저 끊는다). */
