@@ -104,7 +104,7 @@ class AssistantRelayServiceTest {
     @Test
     @DisplayName("관문의 차례 — 기능 → 게이트 → 스위치 · 키 → 본문 → 대리 표 → 챗봇")
     void checksInOrder() {
-        sut.chat(access(), JSON, body("{\"question\":\"q\"}"));
+        sut.chat(access(), null, JSON, body("{\"question\":\"q\"}"));
 
         InOrder order = inOrder(access, settings, tokens, client);
         order.verify(access).requireUsable();
@@ -119,7 +119,7 @@ class AssistantRelayServiceTest {
     void unusable() {
         willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNAVAILABLE)).given(access).requireUsable();
 
-        assertCode(() -> sut.chat(access(), JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_UNAVAILABLE);
+        assertCode(() -> sut.chat(access(), null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_UNAVAILABLE);
         verifyNoInteractions(client, tokens);
     }
 
@@ -128,7 +128,7 @@ class AssistantRelayServiceTest {
     void notOpen() {
         willThrow(new BusinessException(DeskErrorCode.ASSISTANT_NOT_OPEN)).given(access).requireOpen(USER);
 
-        assertCode(() -> sut.chat(access(), JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_NOT_OPEN);
+        assertCode(() -> sut.chat(access(), null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_NOT_OPEN);
         verifyNoInteractions(client, tokens);
     }
 
@@ -136,10 +136,10 @@ class AssistantRelayServiceTest {
     @DisplayName("스위치 · 동의가 없으면 ASSIST_003, 키가 없으면 key_missing — 본문보다 먼저")
     void grantRefusals() {
         willThrow(new BusinessException(DeskErrorCode.ASSISTANT_NOT_ENABLED)).given(settings).grantFor(USER);
-        assertCode(() -> sut.chat(access(), "text/plain", body("x")), DeskErrorCode.ASSISTANT_NOT_ENABLED);
+        assertCode(() -> sut.chat(access(), null, "text/plain", body("x")), DeskErrorCode.ASSISTANT_NOT_ENABLED);
 
         willThrow(new BusinessException(DeskErrorCode.ASSISTANT_KEY_MISSING)).given(settings).grantFor(USER);
-        assertCode(() -> sut.chat(access(), "text/plain", body("x")), DeskErrorCode.ASSISTANT_KEY_MISSING);
+        assertCode(() -> sut.chat(access(), null, "text/plain", body("x")), DeskErrorCode.ASSISTANT_KEY_MISSING);
         verifyNoInteractions(client, tokens);
     }
 
@@ -148,15 +148,15 @@ class AssistantRelayServiceTest {
     void onlySessionedAccessTokens() {
         for (String typ : new String[]{"agent", "embed", "api"}) {
             JwtClaimsPrincipal p = new JwtClaimsPrincipal("t", null, null, USER, typ, "sess", null);
-            assertCode(() -> sut.chat(p, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.AUTH_ACCESS_DENIED);
-            assertCode(() -> sut.openStream(p, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.AUTH_ACCESS_DENIED);
+            assertCode(() -> sut.chat(p, null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.AUTH_ACCESS_DENIED);
+            assertCode(() -> sut.openStream(p, null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.AUTH_ACCESS_DENIED);
             assertCode(() -> sut.deleteConversation(p, SAVED_ID), DeskErrorCode.AUTH_ACCESS_DENIED);
             assertCode(() -> sut.deleteAllConversations(p), DeskErrorCode.AUTH_ACCESS_DENIED);
             assertCode(() -> sut.historyReader(p), DeskErrorCode.AUTH_ACCESS_DENIED);
         }
         JwtClaimsPrincipal noSession = new JwtClaimsPrincipal("t", null, null, USER, "access", null, null);
-        assertCode(() -> sut.chat(noSession, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.AUTH_ACCESS_DENIED);
-        assertCode(() -> sut.chat(null, JSON, body("{}")), DeskErrorCode.AUTH_INVALID_TOKEN);
+        assertCode(() -> sut.chat(noSession, null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.AUTH_ACCESS_DENIED);
+        assertCode(() -> sut.chat(null, null, JSON, body("{}")), DeskErrorCode.AUTH_INVALID_TOKEN);
         verifyNoInteractions(client, tokens);
     }
 
@@ -180,7 +180,7 @@ class AssistantRelayServiceTest {
     })
     @DisplayName("본문 모양은 챗봇과 같은 코드로 거절한다")
     void bodyShape(String type, String json, String code) {
-        BusinessException e = catchBusiness(() -> sut.chat(access(), type, body(json)));
+        BusinessException e = catchBusiness(() -> sut.chat(access(), null, type, body(json)));
 
         assertThat(e.getErrorCode().getCode()).isEqualTo(code);
         verify(client, never()).ask(any(), any());
@@ -191,7 +191,7 @@ class AssistantRelayServiceTest {
     void tooLarge() {
         String json = "{\"question\":\"" + "가".repeat(3000) + "\"}";
 
-        assertCode(() -> sut.chat(access(), JSON, body(json)), DeskErrorCode.ASSISTANT_TOO_LARGE);
+        assertCode(() -> sut.chat(access(), null, JSON, body(json)), DeskErrorCode.ASSISTANT_TOO_LARGE);
     }
 
     @Test
@@ -201,7 +201,7 @@ class AssistantRelayServiceTest {
         given(history.resolve(USER, SAVED_ID)).willReturn(thread);
         given(client.ask(any(), any())).willReturn(new ChatAnswer("답", "answered", AGENT_ID, List.of()));
 
-        ChatAnswer answer = sut.chat(access(), "application/json;charset=UTF-8",
+        ChatAnswer answer = sut.chat(access(), null, "application/json;charset=UTF-8",
             body("{ \"conversation\" : \"" + SAVED_ID + "\", \"question\" : \"이번 달 식비\" }"));
 
         assertThat(answer.conversation()).isEqualTo(SAVED_ID);
@@ -224,10 +224,33 @@ class AssistantRelayServiceTest {
         assertThat(call.toString()).doesNotContain("MARK", "agent.token", "caller_");
     }
 
+    @ParameterizedTest
+    @CsvSource(value = {"app,app", "desktop,desktop", "mobile_web,mobile_web", "web,web", "NULL,NULL", "mobile,NULL",
+        "Desktop,NULL"}, nullValues = "NULL")
+    @DisplayName("화면 종류 — 닫힌 낱말만 나가는 값에 싣고(묻기 · 흘려 묻기), 그 밖 · 없음은 null · 이력에는 남기지 않는다")
+    void screenReachesTheCall(String screen, String expected) {
+        sut.chat(access(), screen, JSON, body("{\"question\":\"q\"}"));
+        ArgumentCaptor<OutgoingCall> asked = ArgumentCaptor.forClass(OutgoingCall.class);
+        verify(client).ask(asked.capture(), any());
+        assertThat(asked.getValue().screen()).isEqualTo(expected);
+        ArgumentCaptor<TurnRecord> turn = ArgumentCaptor.forClass(TurnRecord.class);
+        verify(history).record(any(), any(), any(), turn.capture());
+        // 화면 종류는 저장하지 않는다 — 이력 한 턴에 그 칸이 없다
+        assertThat(TurnRecord.class.getRecordComponents()).extracting("name").doesNotContain("screen");
+
+        UpstreamStream upstream = new UpstreamStream(new ByteArrayInputStream(new byte[0]));
+        given(client.openStream(any(), any())).willReturn(upstream);
+        try (AssistantRelayService.OpenedRelay ignored = sut.openStream(access(), screen, JSON, body("{\"question\":\"q\"}"))) {
+            ArgumentCaptor<OutgoingCall> streamed = ArgumentCaptor.forClass(OutgoingCall.class);
+            verify(client).openStream(streamed.capture(), any());
+            assertThat(streamed.getValue().screen()).isEqualTo(expected);
+        }
+    }
+
     @Test
     @DisplayName("conversation 이 null 이면 빼고 보낸다")
     void nullConversationIsDropped() {
-        sut.chat(access(), JSON, body("{\"question\":\"q\",\"conversation\":null}"));
+        sut.chat(access(), null, JSON, body("{\"question\":\"q\",\"conversation\":null}"));
 
         ArgumentCaptor<OutgoingCall> captor = ArgumentCaptor.forClass(OutgoingCall.class);
         verify(client).ask(captor.capture(), any());
@@ -239,7 +262,7 @@ class AssistantRelayServiceTest {
     void zoneFallback() {
         given(userClock.zoneOf(USER)).willReturn(ZoneId.of("+09:00"));
 
-        sut.chat(access(), JSON, body("{\"question\":\"q\"}"));
+        sut.chat(access(), null, JSON, body("{\"question\":\"q\"}"));
 
         ArgumentCaptor<OutgoingCall> captor = ArgumentCaptor.forClass(OutgoingCall.class);
         verify(client).ask(captor.capture(), any());
@@ -253,18 +276,18 @@ class AssistantRelayServiceTest {
         UpstreamStream upstream = new UpstreamStream(new ByteArrayInputStream(new byte[0]));
         given(client.openStream(any(), any())).willReturn(upstream);
 
-        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
-        assertCode(() -> sut.chat(access(), JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_TOO_MANY_RELAYS);
+        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), null, JSON, body("{\"question\":\"q\"}"));
+        assertCode(() -> sut.chat(access(), null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_TOO_MANY_RELAYS);
         opened.close();
         opened.close(); // 두 번 닫아도 한 번
         assertThat(slots.inUse()).isZero();
 
         given(client.ask(any(), any())).willThrow(new BusinessException(DeskErrorCode.ASSISTANT_RELAY_FAILED));
-        assertCode(() -> sut.chat(access(), JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_RELAY_FAILED);
+        assertCode(() -> sut.chat(access(), null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_RELAY_FAILED);
         assertThat(slots.inUse()).isZero();
 
         given(client.openStream(any(), any())).willThrow(new BusinessException(DeskErrorCode.ASSISTANT_DAILY_COST));
-        assertCode(() -> sut.openStream(access(), JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_DAILY_COST);
+        assertCode(() -> sut.openStream(access(), null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_DAILY_COST);
         assertThat(slots.inUse()).isZero();
         assertThat(upstream.isClosed()).isTrue();
     }
@@ -276,7 +299,7 @@ class AssistantRelayServiceTest {
             "event: error\ndata: {\"error\":\"key_invalid\",\"message\":\"x\"}\n\n".getBytes(StandardCharsets.UTF_8)));
         given(client.openStream(any(), any())).willReturn(upstream);
 
-        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
+        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), null, JSON, body("{\"question\":\"q\"}"));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         SseRelay.End end = sut.pump(opened, out);
 
@@ -294,7 +317,7 @@ class AssistantRelayServiceTest {
             throw new BusinessException(DeskErrorCode.ASSISTANT_KEY_INVALID);
         });
 
-        assertCode(() -> sut.chat(access(), JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_KEY_INVALID);
+        assertCode(() -> sut.chat(access(), null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_KEY_INVALID);
         verify(settings).markKeyRejected(USER);
     }
 
@@ -307,7 +330,7 @@ class AssistantRelayServiceTest {
             throw new BusinessException(DeskErrorCode.ASSISTANT_KEY_INVALID);
         });
 
-        assertCode(() -> sut.chat(access(), JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_KEY_INVALID);
+        assertCode(() -> sut.chat(access(), null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_KEY_INVALID);
     }
 
     @Test
@@ -315,7 +338,7 @@ class AssistantRelayServiceTest {
     void newConversationGetsABackendId() {
         given(client.ask(any(), any())).willReturn(new ChatAnswer("답", "answered", AGENT_ID, List.of()));
 
-        ChatAnswer answer = sut.chat(access(), JSON, body("{\"question\":\"q\"}"));
+        ChatAnswer answer = sut.chat(access(), null, JSON, body("{\"question\":\"q\"}"));
 
         assertThat(answer.conversation()).isEqualTo(NEW_ID).isNotEqualTo(AGENT_ID);
         verify(history).record(org.mockito.ArgumentMatchers.eq(USER), org.mockito.ArgumentMatchers.isNull(),
@@ -334,7 +357,7 @@ class AssistantRelayServiceTest {
         given(client.openStream(any(), any())).willReturn(
             new UpstreamStream(new ByteArrayInputStream(STREAM.getBytes(StandardCharsets.UTF_8))));
 
-        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
+        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), null, JSON, body("{\"question\":\"q\"}"));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         assertThat(sut.pump(opened, out)).isEqualTo(SseRelay.End.FINISHED);
 
@@ -373,7 +396,7 @@ class AssistantRelayServiceTest {
             }
         };
 
-        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
+        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), null, JSON, body("{\"question\":\"q\"}"));
         assertThat(sut.pump(opened, gone)).isEqualTo(SseRelay.End.CLIENT_GONE);
         verify(history).record(any(), any(), any(), any());
         assertThat(slots.inUse()).isZero();
@@ -381,7 +404,7 @@ class AssistantRelayServiceTest {
         given(history.record(any(), any(), any(), any())).willThrow(new IllegalStateException("x"));
         given(client.openStream(any(), any())).willReturn(
             new UpstreamStream(new ByteArrayInputStream(STREAM.getBytes(StandardCharsets.UTF_8))));
-        AssistantRelayService.OpenedRelay again = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
+        AssistantRelayService.OpenedRelay again = sut.openStream(access(), null, JSON, body("{\"question\":\"q\"}"));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         assertThat(sut.pump(again, out)).isEqualTo(SseRelay.End.FINISHED);
         assertThat(out.toString(StandardCharsets.UTF_8)).endsWith("event: done\ndata: {}\n\n");
@@ -396,7 +419,7 @@ class AssistantRelayServiceTest {
         given(client.openStream(any(), any())).willReturn(
             new UpstreamStream(new ByteArrayInputStream(bad.getBytes(StandardCharsets.UTF_8))));
 
-        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
+        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), null, JSON, body("{\"question\":\"q\"}"));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         sut.pump(opened, out);
 
@@ -409,7 +432,7 @@ class AssistantRelayServiceTest {
     void recordFailureDoesNotBlockTheAnswer() {
         given(history.record(any(), any(), any(), any())).willThrow(new IllegalStateException("db down MARK"));
 
-        ChatAnswer answer = sut.chat(access(), JSON, body("{\"question\":\"q\"}"));
+        ChatAnswer answer = sut.chat(access(), null, JSON, body("{\"question\":\"q\"}"));
 
         assertThat(answer.answer()).isEqualTo("a");
         assertThat(slots.inUse()).isZero();
@@ -424,19 +447,19 @@ class AssistantRelayServiceTest {
         for (DeskErrorCode code : new DeskErrorCode[]{DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION,
                 DeskErrorCode.ASSISTANT_CONVERSATION_FULL}) {
             willThrow(new BusinessException(code)).given(client).ask(any(), any());
-            assertCode(() -> sut.chat(access(), JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+            assertCode(() -> sut.chat(access(), null, JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
             willThrow(new BusinessException(code)).given(client).openStream(any(), any());
-            assertCode(() -> sut.openStream(access(), JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+            assertCode(() -> sut.openStream(access(), null, JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
         }
         verify(history, org.mockito.Mockito.times(4)).close(USER, thread);
         assertThat(slots.inUse()).isZero();
 
         willThrow(new IllegalStateException("x")).given(history).close(any(), any());
         willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION)).given(client).ask(any(), any());
-        assertCode(() -> sut.chat(access(), JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+        assertCode(() -> sut.chat(access(), null, JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
 
         willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION)).given(client).ask(any(), any());
-        assertCode(() -> sut.chat(access(), JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION);
+        assertCode(() -> sut.chat(access(), null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION);
     }
 
     @Test
@@ -498,7 +521,7 @@ class AssistantRelayServiceTest {
         given(client.openStream(any(), any())).willReturn(
             new UpstreamStream(new ByteArrayInputStream(stream.getBytes(StandardCharsets.UTF_8))));
 
-        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), JSON, body("{\"question\":\"q\"}"));
+        AssistantRelayService.OpenedRelay opened = sut.openStream(access(), null, JSON, body("{\"question\":\"q\"}"));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         assertThat(sut.pump(opened, out)).isEqualTo(SseRelay.End.FINISHED);
 
@@ -512,7 +535,7 @@ class AssistantRelayServiceTest {
         assertThat(turn.getValue().sources()).isEqualTo(checked);
 
         given(client.ask(any(), any())).willReturn(new ChatAnswer("답 [1]", "answered", AGENT_ID, checked));
-        ChatAnswer answer = sut.chat(access(), JSON, body("{\"question\":\"q\"}"));
+        ChatAnswer answer = sut.chat(access(), null, JSON, body("{\"question\":\"q\"}"));
         assertThat(answer.sources()).isEqualTo(checked);
         assertThat(answer.conversation()).isNotEqualTo(AGENT_ID);
         verify(history, org.mockito.Mockito.times(2)).record(any(), any(), any(), turn.capture());

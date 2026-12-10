@@ -10,6 +10,8 @@ import java.math.BigDecimal;
  * @param callerId  사람 표(불투명, 변하지 않음)
  * @param timezone  사용자 시계의 시간대(IANA)
  * @param language  답의 언어({@code ko} · {@code en} — 요청의 로케일에서. 손님이 보낸 같은 이름의 머리말이 아니다)
+ * @param screen    손님 화면 종류({@code app} · {@code desktop} · {@code mobile_web} · {@code web}), 모르면 {@code null}
+ *                  (머리말을 보내지 않는다). 요청의 User-Agent · X-Client-Layout 에서 가린 낱말 — 원문이 아니다
  * @param dataToken 대리 표(120초)
  * @param modelKey  사용자 키(풀어 둔 것)
  * @param dailyCost 하루 상한(달러)
@@ -19,6 +21,7 @@ public record OutgoingCall(
     String callerId,
     String timezone,
     String language,
+    String screen,
     String dataToken,
     ModelKey modelKey,
     BigDecimal dailyCost,

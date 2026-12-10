@@ -2,6 +2,7 @@ package io.groo.damda.assistant.client;
 
 import io.groo.damda.assistant.service.dto.ChatSource;
 import io.groo.damda.common.exception.DeskErrorCode;
+import io.groo.damda.security.session.support.UserAgentParser;
 import tools.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
@@ -58,6 +59,52 @@ public final class AgentContract {
      */
     public static String languageOf(Locale locale) {
         return locale != null && "en".equals(locale.getLanguage()) ? "en" : DEFAULT_LANGUAGE;
+    }
+
+    /**
+     * 손님의 화면 종류(2026-12-07). 값은 {@link #SCREENS} 의 낱말 그대로. <b>모르면 보내지 않는다</b> — 챗봇은 머리말이
+     * 없으면 화면을 모르는 채로(지금처럼) 답한다. 손님이 보낸 같은 이름의 머리말은 옮기지 않는다(새로 짓는다).
+     */
+    public static final String SCREEN_HEADER = "X-Damda-Screen";
+
+    /** 화면 종류 닫힌 묶음 — 앱 · 넓은 웹 · 모바일웹 · (넓이를 모르는) 웹. */
+    public static final String SCREEN_APP = "app";
+    public static final String SCREEN_DESKTOP = "desktop";
+    public static final String SCREEN_MOBILE_WEB = "mobile_web";
+    public static final String SCREEN_WEB = "web";
+    public static final Set<String> SCREENS = Set.of(SCREEN_APP, SCREEN_DESKTOP, SCREEN_MOBILE_WEB, SCREEN_WEB);
+
+    /**
+     * 손님(프론트) → 백엔드: 웹 화면의 넓이. 값은 {@link #CLIENT_LAYOUTS} 의 낱말 그대로(대소문자 · 공백도 다르면 모름).
+     * 없어도 되는 머리말이고, 그 밖의 값이어도 오류를 내지 않는다(모름 → {@code web}). 챗봇으로 옮기지 않는다.
+     */
+    public static final String CLIENT_LAYOUT_HEADER = "X-Client-Layout";
+    public static final String LAYOUT_DESKTOP = "desktop";
+    public static final String LAYOUT_MOBILE = "mobile";
+    public static final Set<String> CLIENT_LAYOUTS = Set.of(LAYOUT_DESKTOP, LAYOUT_MOBILE);
+
+    /**
+     * 요청의 User-Agent 와 {@code X-Client-Layout} → 화면 종류 낱말, 모르면 {@code null}(머리말을 보내지 않는다).
+     *
+     * <ol>
+     *   <li>담다 앱({@code Porest/…} · 옛 앱 {@code Dart/…})이면 {@code app} — layout 머리말은 무시한다.</li>
+     *   <li>브라우저면 layout 이 {@code desktop} → {@code desktop}, {@code mobile} → {@code mobile_web}, 없거나 그 밖 → {@code web}.</li>
+     *   <li>UA 가 없거나 둘 다 아니면(직접 호출 · 스크립트) {@code null}.</li>
+     * </ol>
+     * 앱 · 브라우저의 기준은 {@link UserAgentParser#clientKindOf}(로그인 기기 이름과 같은 판정). UA 원문은 여기서 낱말로만
+     * 줄이고 어디에도 남기지 않는다.
+     */
+    public static String screenOf(String userAgent, String clientLayout) {
+        return switch (UserAgentParser.clientKindOf(userAgent)) {
+            case APP -> SCREEN_APP;
+            case BROWSER -> {
+                if (LAYOUT_DESKTOP.equals(clientLayout)) {
+                    yield SCREEN_DESKTOP;
+                }
+                yield LAYOUT_MOBILE.equals(clientLayout) ? SCREEN_MOBILE_WEB : SCREEN_WEB;
+            }
+            case UNKNOWN -> null;
+        };
     }
 
     /** 본문 상한(챗봇 {@code API_BODY_MAX_BYTES}). */

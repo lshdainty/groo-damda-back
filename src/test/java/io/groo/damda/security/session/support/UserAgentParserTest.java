@@ -7,6 +7,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import io.groo.damda.security.session.support.UserAgentParser.ClientKind;
 import io.groo.damda.security.session.support.UserAgentParser.DeviceKind;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -124,5 +125,30 @@ class UserAgentParserTest {
         String ua = "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Safari/604.1";
         // 이 왕복이 깨지면 아이콘이 전부 '알 수 없음' 으로 바뀐다 — 구분자를 상수로 묶은 이유다.
         assertThat(UserAgentParser.kindOf(UserAgentParser.parse(ua))).isEqualTo(DeviceKind.TABLET);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "Porest/1.4.2 (iOS 18.1)|APP",
+        "Porest/1.0.0 (Android 14)|APP",
+        "Dart/3.5 (dart:io)|APP",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36|BROWSER",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0 Mobile/15E148 Safari/604.1|BROWSER",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15|BROWSER",
+        "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0|BROWSER",
+        "curl/8.7.1|UNKNOWN",
+        "Mozilla/5.0|UNKNOWN",
+    })
+    @DisplayName("클라이언트 갈래 — 앱(Porest · 옛 Dart) · 이름을 아는 브라우저 · 그 밖은 모름")
+    void clientKindOf(String ua, ClientKind expected) {
+        assertThat(UserAgentParser.clientKindOf(ua)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    @DisplayName("UA 가 없으면 클라이언트 갈래는 모름")
+    void clientKindOf_blank(String ua) {
+        assertThat(UserAgentParser.clientKindOf(ua)).isEqualTo(ClientKind.UNKNOWN);
     }
 }

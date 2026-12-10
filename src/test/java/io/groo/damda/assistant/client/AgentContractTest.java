@@ -35,7 +35,10 @@ class AgentContractTest {
         "data_token", "x-damda-data-token",
         "model_key", "x-damda-model-key",
         "daily_cost", "x-damda-daily-cost",
-        "language", "x-damda-language");
+        "language", "x-damda-language",
+        "screen", "x-damda-screen");
+    /** 화면 종류 닫힌 묶음(2026-12-07 계약). */
+    static final Set<String> CHATBOT_SCREENS = Set.of("app", "desktop", "mobile_web", "web");
     /** config.LANGUAGES · DEFAULT_LANGUAGE(13-④-L). */
     static final Set<String> CHATBOT_LANGUAGES = Set.of("ko", "en");
     static final String CHATBOT_DEFAULT_LANGUAGE = "ko";
@@ -80,6 +83,60 @@ class AgentContractTest {
         assertThat(AgentContract.MODEL_KEY_HEADER.toLowerCase(Locale.ROOT)).isEqualTo(CHATBOT_HEADERS.get("model_key"));
         assertThat(AgentContract.DAILY_COST_HEADER.toLowerCase(Locale.ROOT)).isEqualTo(CHATBOT_HEADERS.get("daily_cost"));
         assertThat(AgentContract.LANGUAGE_HEADER.toLowerCase(Locale.ROOT)).isEqualTo(CHATBOT_HEADERS.get("language"));
+        assertThat(AgentContract.SCREEN_HEADER.toLowerCase(Locale.ROOT)).isEqualTo(CHATBOT_HEADERS.get("screen"));
+    }
+
+    static final String APP_UA = "Porest/1.4.2 (iOS 18.1)";
+    static final String OLD_APP_UA = "Dart/3.5 (dart:io)";
+    static final String DESKTOP_CHROME =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    static final String IPHONE_SAFARI =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+
+    @Test
+    @DisplayName("화면 종류 — 닫힌 묶음이 계약과 같고, 프론트 넓이 머리말은 X-Client-Layout(desktop · mobile)")
+    void screens() {
+        assertThat(AgentContract.SCREENS).isEqualTo(CHATBOT_SCREENS);
+        assertThat(AgentContract.CLIENT_LAYOUT_HEADER).isEqualTo("X-Client-Layout");
+        assertThat(AgentContract.CLIENT_LAYOUTS).containsExactlyInAnyOrder("desktop", "mobile");
+    }
+
+    @Test
+    @DisplayName("화면 판정 — 앱 UA(새 · 옛)는 app, layout 머리말은 무시한다")
+    void screenOfApp() {
+        assertThat(AgentContract.screenOf(APP_UA, null)).isEqualTo("app");
+        assertThat(AgentContract.screenOf("Porest/1.0.0 (Android 14)", null)).isEqualTo("app");
+        assertThat(AgentContract.screenOf(OLD_APP_UA, null)).isEqualTo("app");
+        assertThat(AgentContract.screenOf(APP_UA, "desktop")).isEqualTo("app");
+        assertThat(AgentContract.screenOf(APP_UA, "mobile")).isEqualTo("app");
+        assertThat(AgentContract.screenOf(OLD_APP_UA, "mobile")).isEqualTo("app");
+    }
+
+    @Test
+    @DisplayName("화면 판정 — 브라우저는 layout 이 desktop → desktop, mobile → mobile_web, 없음 · 그 밖 → web")
+    void screenOfBrowser() {
+        assertThat(AgentContract.screenOf(DESKTOP_CHROME, "desktop")).isEqualTo("desktop");
+        assertThat(AgentContract.screenOf(IPHONE_SAFARI, "mobile")).isEqualTo("mobile_web");
+        // UA 로 넓이를 넘겨짚지 않는다 — 넓이는 프론트가 아는 것만 믿는다
+        assertThat(AgentContract.screenOf(IPHONE_SAFARI, "desktop")).isEqualTo("desktop");
+        assertThat(AgentContract.screenOf(DESKTOP_CHROME, null)).isEqualTo("web");
+        assertThat(AgentContract.screenOf(IPHONE_SAFARI, null)).isEqualTo("web");
+        for (String odd : new String[] {"", " ", "Desktop", "MOBILE", " mobile", "tablet", "mobile_web", "app",
+                "desktop,mobile"}) {
+            assertThat(AgentContract.screenOf(DESKTOP_CHROME, odd)).as(odd).isEqualTo("web");
+        }
+    }
+
+    @Test
+    @DisplayName("화면 판정 — UA 가 없거나 앱 · 브라우저로 볼 수 없으면 null(머리말을 보내지 않는다)")
+    void screenOfUnknown() {
+        assertThat(AgentContract.screenOf(null, null)).isNull();
+        assertThat(AgentContract.screenOf(null, "desktop")).isNull();
+        assertThat(AgentContract.screenOf("", "mobile")).isNull();
+        assertThat(AgentContract.screenOf("   ", null)).isNull();
+        assertThat(AgentContract.screenOf("curl/8.7.1", "desktop")).isNull();
+        assertThat(AgentContract.screenOf("Java-http-client/25", null)).isNull();
+        assertThat(AgentContract.screenOf("Mozilla/5.0", "mobile")).isNull();
     }
 
     @Test

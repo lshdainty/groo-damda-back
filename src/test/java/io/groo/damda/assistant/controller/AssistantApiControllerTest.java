@@ -80,7 +80,7 @@ class AssistantApiControllerTest {
     @Test
     @DisplayName("묻기 — 봉투 안에 answer · outcome · conversation")
     void chat() throws Exception {
-        given(relayService.chat(any(), anyString(), any())).willReturn(new ChatAnswer("답", "answered", "c".repeat(32), List.of()));
+        given(relayService.chat(any(), any(), anyString(), any())).willReturn(new ChatAnswer("답", "answered", "c".repeat(32), List.of()));
 
         mockMvc.perform(post("/api/v1/assistant/chat").contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"q\"}"))
             .andExpect(status().isOk())
@@ -89,10 +89,63 @@ class AssistantApiControllerTest {
             .andExpect(jsonPath("$.data.conversation").value("c".repeat(32)));
     }
 
+    private static final String CHROME_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    @Test
+    @DisplayName("묻기 — User-Agent · X-Client-Layout 을 화면 낱말로 줄여 서비스에 넘긴다(UA 원문은 넘기지 않는다)")
+    void chatPassesScreenWord() throws Exception {
+        given(relayService.chat(any(), any(), anyString(), any())).willReturn(new ChatAnswer("답", "answered", "c".repeat(32), List.of()));
+
+        mockMvc.perform(post("/api/v1/assistant/chat").contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"q\"}")
+                .header("User-Agent", CHROME_UA).header("X-Client-Layout", "mobile"))
+            .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/assistant/chat").contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"q\"}")
+                .header("User-Agent", CHROME_UA).header("X-Client-Layout", "desktop"))
+            .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/assistant/chat").contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"q\"}")
+                .header("User-Agent", CHROME_UA))
+            .andExpect(status().isOk());
+        // 앱이면 layout 머리말은 무시한다
+        mockMvc.perform(post("/api/v1/assistant/chat").contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"q\"}")
+                .header("User-Agent", "Porest/1.4.2 (iOS 18.1)").header("X-Client-Layout", "desktop"))
+            .andExpect(status().isOk());
+
+        verify(relayService).chat(any(), eq("mobile_web"), anyString(), any());
+        verify(relayService).chat(any(), eq("desktop"), anyString(), any());
+        verify(relayService).chat(any(), eq("web"), anyString(), any());
+        verify(relayService).chat(any(), eq("app"), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("묻기 — UA 가 없거나 브라우저 · 앱이 아니면 화면은 null(챗봇에 머리말을 보내지 않는다)")
+    void chatWithoutKnownClientPassesNull() throws Exception {
+        given(relayService.chat(any(), any(), anyString(), any())).willReturn(new ChatAnswer("답", "answered", "c".repeat(32), List.of()));
+
+        mockMvc.perform(post("/api/v1/assistant/chat").contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"q\"}")
+                .header("X-Client-Layout", "desktop"))
+            .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/assistant/chat").contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"q\"}")
+                .header("User-Agent", "curl/8.7.1").header("X-Client-Layout", "mobile"))
+            .andExpect(status().isOk());
+
+        verify(relayService, org.mockito.Mockito.times(2)).chat(any(), org.mockito.ArgumentMatchers.isNull(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("흘려 묻기도 같은 화면 낱말을 서비스에 넘긴다")
+    void streamPassesScreenWord() throws Exception {
+        mockMvc.perform(post("/api/v1/assistant/chat/stream").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"question\":\"q\"}").header("User-Agent", CHROME_UA).header("X-Client-Layout", "desktop"))
+            .andExpect(status().isOk());
+
+        verify(relayService).openStream(any(), eq("desktop"), anyString(), any());
+    }
+
     @Test
     @DisplayName("챗봇 코드는 봉투의 code 와 상태에 그대로 — key_missing 400")
     void passedThroughCodeInEnvelope() throws Exception {
-        given(relayService.chat(any(), anyString(), any())).willThrow(new BusinessException(DeskErrorCode.ASSISTANT_KEY_MISSING));
+        given(relayService.chat(any(), any(), anyString(), any())).willThrow(new BusinessException(DeskErrorCode.ASSISTANT_KEY_MISSING));
 
         mockMvc.perform(post("/api/v1/assistant/chat").contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"q\"}"))
             .andExpect(status().isBadRequest())
