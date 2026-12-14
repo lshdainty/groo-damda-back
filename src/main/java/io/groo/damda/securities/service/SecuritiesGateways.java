@@ -63,9 +63,10 @@ public class SecuritiesGateways {
         if (!missing.isEmpty()) {
             throw new IllegalStateException("게이트웨이가 없는 증권사: " + missing);
         }
-        byBroker.forEach((broker, gateway) -> log.info("증권사 게이트웨이 {} ({}) - 지원 {} · 캔들 주기 {}",
+        byBroker.forEach((broker, gateway) -> log.info("증권사 게이트웨이 {} ({}) - 지원 {} · 캔들 주기 {} · 시세 종류 {}",
             broker, AopUtils.getTargetClass(gateway).getSimpleName(),
-            AbstractSecuritiesGateway.capabilitiesOf(AopUtils.getTargetClass(gateway)), gateway.candleIntervals()));
+            AbstractSecuritiesGateway.capabilitiesOf(AopUtils.getTargetClass(gateway)), gateway.candleIntervals(),
+            gateway.instrumentKinds()));
     }
 
     /** {@link #select(Long, SecuritiesCapability, SecuritiesBroker, Predicate, DeskErrorCode)} 의 추가 조건 없는 판. */

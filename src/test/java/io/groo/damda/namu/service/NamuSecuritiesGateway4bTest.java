@@ -71,7 +71,7 @@ class NamuSecuritiesGateway4bTest {
         given(queryService.resolveAccountNo(USER, null)).willReturn(ACCOUNT);
         given(queryService.resolveAccountNo(USER, ACCOUNT)).willReturn(ACCOUNT);
         NamuL1Apis a = up.apis();
-        sut = new NamuSecuritiesGateway(a.krQuote(), a.gbQuote(), a.gbInquiry(), a.krInquiry(), a.common(),
+        sut = new NamuSecuritiesGateway(a.krQuote(), a.gbQuote(), a.gbInquiry(), a.krInquiry(), a.common(), a.gold(),
             queryService, detailService, up.properties, CLOCK);
     }
 

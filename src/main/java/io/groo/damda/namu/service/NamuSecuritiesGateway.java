@@ -4,8 +4,10 @@ import io.groo.core.exception.InvalidValueException;
 import io.groo.core.controller.dto.CursorResponse;
 import io.groo.core.exception.EntityNotFoundException;
 import io.groo.damda.namu.api.NamuCommonApi;
+import io.groo.damda.namu.api.NamuKrGoldApi;
 import io.groo.damda.namu.api.NamuKrStockInquiryApi;
 import io.groo.damda.namu.api.dto.NamuCommonApiDto;
+import io.groo.damda.namu.api.dto.NamuKrGoldApiDto;
 import io.groo.damda.namu.api.dto.NamuKrStockInquiryApiDto;
 import io.groo.damda.namu.client.NamuHttpClient;
 import io.groo.damda.namu.dto.NamuAccountDetailDto;
@@ -72,6 +74,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -81,7 +84,7 @@ import java.util.Set;
  * 나무증권 게이트웨이(L2) — 나무 L1 API 를 불러 공통 DTO 로 옮긴다. 캐시는 없다(공통 층 몫).
  *
  * <p>덮어쓴 기능: 시세 · 캔들 · 환율 · 장 상태(4a), 상세 · 호가 · 체결 · 투자자 · 종목 정보 · 계좌 · 보유 · 예수금 ·
- * 거래내역 · 주문 조회 · 기간 실현손익(4b). 금현물은 4c 에서 붙인다.
+ * 거래내역 · 주문 조회 · 기간 실현손익(4b), 금현물 시세(4c — {@link #instrumentKinds()} 에 GOLD).
  *
  * <p><b>국내와 해외가 엔드포인트부터 다르다</b>({@code /krstock} · {@code /gbstock}). 어느 쪽으로 갈지는 파사드가 해석한
  * 종목의 국가가 정한다. 마스터에 없는 종목은 갈래를 정할 수 없어 시세는 건너뛰고 캔들은 400 으로 거절한다.
@@ -161,6 +164,7 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
     private final NamuGbStockInquiryApi gbInquiryApi;
     private final NamuKrStockInquiryApi krInquiryApi;
     private final NamuCommonApi commonApi;
+    private final NamuKrGoldApi goldApi;
     private final NamuQueryService namuQueryService;
     private final NamuAccountDetailQueryService accountDetailService;
     private final NamuProperties namuProperties;
@@ -180,21 +184,26 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
         return Set.of(CandleInterval.MINUTE_1, CandleInterval.DAY_1, CandleInterval.WEEK_1);
     }
 
+    /** 주식 + KRX 금시장 금현물({@code /krgold/quote/v1/goldCurrent}). 토스는 금을 안 준다. */
+    @Override
+    public Set<InstrumentKind> instrumentKinds() {
+        return EnumSet.of(InstrumentKind.STOCK, InstrumentKind.GOLD);
+    }
+
     // === 시세 ===
 
     /**
      * 종목마다 1콜이다 — 나무엔 다건 시세 API 가 없다. 언제 멈출지(429 · 예산)는 공통 규칙({@link PerInstrumentPrices})을
      * 따른다. 마스터에 없는 종목은 국내 · 해외를 가를 수 없어 상류를 부르지 않고 건너뛴다(실패로 세지 않는다 — 예전과
-     * 같다). 금현물은 4c 에서 붙인다.
+     * 같다). 금현물은 금현물 현재가 API 로 간다 — 주식과 같은 조절기(사용자당 전 API 합산)를 지난다.
      */
     @Override
     public PriceBatch getPrices(Long userRowId, List<ResolvedInstrument> instruments, Deadline deadline) {
         List<ResolvedInstrument> askable = instruments.stream()
             .filter(i -> {
-                boolean ok = i.isResolved() && i.kind() == InstrumentKind.STOCK;
+                boolean ok = i.isResolved();
                 if (!ok) {
-                    log.debug("나무 시세 건너뜀 - 마스터에 없거나 아직 못 다루는 종목: market={}, symbol={}, kind={}",
-                        i.marketCode(), i.symbol(), i.kind());
+                    log.debug("나무 시세 건너뜀 - 마스터에 없는 종목: market={}, symbol={}", i.marketCode(), i.symbol());
                 }
                 return ok;
             })
@@ -204,6 +213,10 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
 
     private PriceQuote fetchQuote(Long userRowId, ResolvedInstrument instrument, Duration budget) {
         String symbol = instrument.symbol();
+        if (instrument.kind() == InstrumentKind.GOLD) {
+            return goldQuote(instrument, goldApi.goldCurrent(userRowId,
+                new NamuKrGoldApiDto.GoldCurrentRequest(symbol), budget).output0());
+        }
         return instrument.isDomestic()
             ? krQuote(instrument, krQuoteApi.currentPrice(userRowId,
                 new NamuKrStockQuoteApiDto.CurrentPriceRequest(MARKET_KRX, symbol), budget).output0())
@@ -214,6 +227,18 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
     private PriceQuote krQuote(ResolvedInstrument i, NamuKrStockQuoteApiDto.CurrentPriceOutput0 p) {
         return p == null ? null : quote(i, p.stck_prpr(), KRW, p.stck_prdy_clpr(), p.prdy_vrss(),
             p.prdy_vrss_sign(), NamuMarketCodes.krState(p.market_status()));
+    }
+
+    /**
+     * 금현물 현재가 → 공통 시세. <b>g 당 원화</b>다 — KRX 금시장은 1kg · 미니(100g) 두 상품 모두 1g 단위로 호가 · 체결하고
+     * 가격도 g 당으로 낸다. 그래서 평가액은 그대로 가격 × 보유 g 수다(상품별 환산 없음).
+     *
+     * <p>금현물 응답엔 장 상태 칸이 없다 — {@code marketState} 는 null(화면은 표시를 생략한다). 전일 종가는
+     * {@code stck_prdy_clpr} 를 쓰고, 비었을 때만 등락폭 · 부호로 되짚는다(주식과 같은 규칙 · 같은 부호표).
+     */
+    private PriceQuote goldQuote(ResolvedInstrument i, NamuKrGoldApiDto.GoldCurrentOutput0 p) {
+        return p == null ? null : quote(i, p.stck_prpr(), KRW, p.stck_prdy_clpr(), p.prdy_vrss(),
+            p.prdy_vrss_sign(), null);
     }
 
     private PriceQuote gbQuote(ResolvedInstrument i, NamuGbStockQuoteApiDto.CurrentOutput0 p) {

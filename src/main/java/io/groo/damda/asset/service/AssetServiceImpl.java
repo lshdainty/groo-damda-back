@@ -31,6 +31,7 @@ import io.groo.damda.securities.service.dto.PriceQuote;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.service.StockMasterResolver;
+import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.expense.domain.Expense;
 import io.groo.damda.expense.domain.ExpenseAggregates;
 import io.groo.damda.expense.repository.ExpenseRepository;
@@ -137,6 +138,7 @@ public class AssetServiceImpl implements AssetService {
         // 기존 행이 없으니 "유지" 는 "없음" 이다. 같은 종목의 수동(코드 있음) 줄과 연동 줄은 여기서 한 줄로 합친다.
         List<HoldingPlan> holdingPlans = holdingCommands == null ? null : planHoldings(List.of(), holdingCommands);
         List<AssetServiceDto.HoldingCommand> plannedCommands = commandsOf(holdingPlans);
+        validateHoldingInstruments(plannedCommands);
         Long holdingValuation = null;
         if (command.assetType() == AssetType.INVESTMENT
             && plannedCommands != null && !plannedCommands.isEmpty()) {
@@ -441,6 +443,7 @@ public class AssetServiceImpl implements AssetService {
         List<HoldingPlan> holdingPlans = holdingCommands != null
             ? planHoldings(tradableOf(existingAll), holdingCommands) : null;
         List<AssetServiceDto.HoldingCommand> plannedCommands = commandsOf(holdingPlans);
+        validateHoldingInstruments(plannedCommands);
         long oldFx = existingFx.stream()
             .mapToLong(h -> h.getHoldingValue() != null ? h.getHoldingValue() : 0L).sum();
         long newFx = fxCommands != null ? fxValueSum(fxCommands) : oldFx;
@@ -699,7 +702,7 @@ public class AssetServiceImpl implements AssetService {
 
     /**
      * 보유 입력 검증 — INVESTMENT 전용.
-     * linked=Y 는 주식만 가능하며 종목코드+수량 필수, linked=N 은 이름+평가액 필수(수량은 선택).
+     * linked=Y 는 주식 · 금(KRX 금시장)만 가능하며 종목코드+수량 필수, linked=N 은 이름+평가액 필수(수량은 선택).
      */
     private void validateHoldings(AssetType assetType, List<AssetServiceDto.HoldingCommand> holdings) {
         if (holdings == null || holdings.isEmpty()) {
@@ -732,21 +735,17 @@ public class AssetServiceImpl implements AssetService {
             if (hc.totalCost() != null && hc.totalCost() < 0) {
                 throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
             }
-            // 종목코드는 주식 줄만 가진다(결정 D) — 금 · 코인은 종목 마스터에 없다. 해제("")는 어느 유형이든 받는다.
+            // 종목코드는 주식 줄과 금 연동 줄만 가진다(결정 D · 금은 2026-12-15 에 연동만 풀었다). 코인은 없다.
+            // 해제("")는 어느 유형이든 받는다. 코드가 그 유형의 종목인지는 해석 뒤에 본다(validateHoldingInstruments).
             boolean hasCode = (hc.symbol() != null && !hc.symbol().isBlank())
                 || (hc.marketCode() != null && !hc.marketCode().isBlank());
-            if (hasCode && type != HoldingType.STOCK) {
-                throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
-            }
+            HoldingInstrumentRules.requireCodeAllowed(type, linked, hasCode);
             if (hc.holdingAlias() != null && hc.holdingAlias().trim().length() > FieldLimits.WIDE_NAME_MAX) {
                 throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
             }
 
             if (linked) {
-                // 토스는 국내·미국 주식 시세만 제공한다 — 금·코인은 연동 대상이 아니다.
-                if (type != HoldingType.STOCK) {
-                    throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
-                }
+                // 연동은 주식 · 금(KRX 금시장 — 나무 금현물 시세)만이다. 코인은 위에서 끊었다.
                 if (hc.symbol() == null || hc.symbol().isBlank() || hc.quantity() == null) {
                     throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
                 }
@@ -754,6 +753,37 @@ public class AssetServiceImpl implements AssetService {
                 if (hc.holdingName() == null || hc.holdingName().isBlank() || hc.holdingValue() == null) {
                     throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
                 }
+            }
+        }
+    }
+
+    /**
+     * 저장 계획(시장코드가 확정된 줄)의 종목이 유형과 맞는지 본다 — {@link HoldingInstrumentRules}.
+     *
+     * <p>금 연동 줄은 KRX 금시장 종목이 <b>마스터에 실제로 있어야</b> 한다 — 시장코드만 맞고 종목이 없으면 시세가 영영
+     * 안 붙어 평가가 조용히 빈다. 금 줄만 모아 마스터 질의 1회로 확인한다(줄마다 부르지 않는다).
+     */
+    private void validateHoldingInstruments(List<AssetServiceDto.HoldingCommand> planned) {
+        if (planned == null || planned.isEmpty()) {
+            return;
+        }
+        List<StockMasterResolver.MarketSymbol> goldKeys = new ArrayList<>();
+        for (AssetServiceDto.HoldingCommand c : planned) {
+            HoldingType type = c.holdingType() != null ? c.holdingType() : HoldingType.STOCK;
+            boolean linked = Boolean.TRUE.equals(c.linked());
+            HoldingInstrumentRules.requireMarketMatches(type, linked, c.marketCode());
+            if (type == HoldingType.GOLD && linked) {
+                goldKeys.add(new StockMasterResolver.MarketSymbol(c.marketCode(), c.symbol()));
+            }
+        }
+        if (goldKeys.isEmpty()) {
+            return;
+        }
+        Map<StockMasterResolver.MarketSymbol, StockMaster> found = stockMasterResolver.resolveAll(goldKeys);
+        for (StockMasterResolver.MarketSymbol key : goldKeys) {
+            StockMaster m = found.get(key);
+            if (m == null || m.getMarketCode() != StockMarket.KRX_GOLD) {
+                throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
             }
         }
     }
@@ -775,7 +805,8 @@ public class AssetServiceImpl implements AssetService {
      * <p>이전에는 클라이언트가 시세×수량을 계산해 balance 로 보냈다. JS·Dart 는 십진 소수를 정확히
      * 담지 못해 저장값이 어긋날 수 있고, 무엇보다 DB 에 남는 금액을 클라이언트가 정하는 구조였다.
      *
-     * <p>미연동 보유는 입력 금액 그대로(정수), 연동 보유는 토스 시세×수량을 BigDecimal 로 계산한다.
+     * <p>미연동 보유는 입력 금액 그대로(정수), 연동 보유는 증권사 시세×수량을 BigDecimal 로 계산한다 — 금현물은
+     * g 당 원화 시세 × g 수량({@link #valuationPrices}).
      * 시세 조회는 종목 다건 1콜 + 외화가 있을 때만 환율 1콜로 끝낸다.
      *
      * @return 연동 시세를 하나라도 못 구하면 null — 부분합으로 자산 금액을 왜곡하지 않기 위해서다.
@@ -792,14 +823,15 @@ public class AssetServiceImpl implements AssetService {
         try {
             // 가격과 환율은 같은 증권사로 묶는다 — 섞이면 잔고 화면의 평가와 어긋난다.
             SecuritiesBroker broker = marketService.valuationBroker(userRowId);
-            // 편집 폼이 보낸 값이라 시장코드가 없다 — 해석기 우선순위로 종목을 정한다.
+            // 주식은 편집 폼이 보낸 값이라 시장코드가 없을 수 있다 — 해석기 우선순위로 종목을 정한다.
+            // 금현물은 확정된 시장(KRX_GOLD)을 싣는다 — 평가 증권사와 따로 금을 주는 증권사로 가야 해서다.
             List<InstrumentRef> instruments = linked.stream()
-                .map(AssetServiceDto.HoldingCommand::symbol)
+                .map(hc -> StockMarket.isKrxGold(hc.marketCode())
+                    ? InstrumentRef.of(hc.marketCode(), hc.symbol()) : InstrumentRef.of(hc.symbol()))
                 .distinct()
-                .map(InstrumentRef::of)
                 .toList();
             Map<String, PriceQuote> priceBySymbol = new HashMap<>();
-            for (PriceQuote q : marketService.getPrices(userRowId, instruments, broker)) {
+            for (PriceQuote q : valuationPrices(userRowId, instruments, broker, false)) {
                 priceBySymbol.put(q.symbol(), q);
             }
 
@@ -1487,7 +1519,7 @@ public class AssetServiceImpl implements AssetService {
         int retries = Math.max(0, securitiesProperties.getSnapshotPriceRetries());
         for (int attempt = 0; !pending.isEmpty(); attempt++) {
             try {
-                for (PriceQuote q : marketService.getFreshPrices(userRowId, pending, broker)) {
+                for (PriceQuote q : valuationPrices(userRowId, pending, broker, true)) {
                     bySymbol.put(q.symbol(), q);
                 }
             } catch (RuntimeException ex) {
@@ -1678,6 +1710,41 @@ public class AssetServiceImpl implements AssetService {
         return rate == null ? null : quote.price().multiply(rate);
     }
 
+    /**
+     * 평가용 시세 — <b>주식은 평가 증권사</b>(가격 · 환율을 묶은 곳), <b>금현물은 금을 주는 연결 증권사</b>
+     * (지정 없이 — 기본 → 다른 연결 순, 지금은 나무뿐)로 묻는다.
+     *
+     * <p>금은 g 당 원화라 환율과 묶을 이유가 없고, 평가 증권사가 토스(금 미지원)여도 나무가 연결돼 있으면 평가해야 한다.
+     * 그래서 시장코드 {@code KRX_GOLD} 인 종목만 따로 보낸다. 금 쪽 실패(나무 연결 없음 등)는 삼키고 금만 빠진다 —
+     * 같은 사용자의 주식 시세까지 잃지 않게. 빠진 종목을 어떻게 다룰지(평가 접기 · 스냅샷 건너뛰기)는 호출부 규칙
+     * 그대로다. 주식 쪽 실패는 예전처럼 그대로 던진다.
+     *
+     * @param fresh true 면 지난 값 없이(16시 스냅샷)
+     */
+    private List<PriceQuote> valuationPrices(Long userRowId, List<InstrumentRef> refs, SecuritiesBroker broker,
+                                             boolean fresh) {
+        List<InstrumentRef> stocks = new ArrayList<>();
+        List<InstrumentRef> golds = new ArrayList<>();
+        for (InstrumentRef ref : refs) {
+            (StockMarket.isKrxGold(ref.marketCode()) ? golds : stocks).add(ref);
+        }
+        List<PriceQuote> quotes = new ArrayList<>();
+        if (!stocks.isEmpty()) {
+            quotes.addAll(fresh ? marketService.getFreshPrices(userRowId, stocks, broker)
+                : marketService.getPrices(userRowId, stocks, broker));
+        }
+        if (!golds.isEmpty()) {
+            try {
+                quotes.addAll(fresh ? marketService.getFreshPrices(userRowId, golds, null)
+                    : marketService.getPrices(userRowId, golds, null));
+            } catch (RuntimeException ex) {
+                log.warn("금현물 평가 시세 조회 실패 - 금 {}종목을 빼고 평가한다: userRowId={}: {}",
+                    golds.size(), userRowId, ex.getMessage());
+            }
+        }
+        return quotes;
+    }
+
     /** 기본 소스 증권사가 이 종목 시세를 주는지 — 유효 종목 검증(미인식/조회실패 시 false). */
     private boolean isPriceAvailable(Long userRowId, String marketCode, String symbol) {
         try {
@@ -1698,7 +1765,7 @@ public class AssetServiceImpl implements AssetService {
     private Long computeValuationKrw(Long userRowId, String marketCode, String symbol, BigDecimal quantity) {
         try {
             SecuritiesBroker broker = marketService.valuationBroker(userRowId);
-            PriceQuote q = marketService.getPrices(userRowId, List.of(InstrumentRef.of(marketCode, symbol)), broker).stream()
+            PriceQuote q = valuationPrices(userRowId, List.of(InstrumentRef.of(marketCode, symbol)), broker, false).stream()
                 .filter(x -> symbol.equalsIgnoreCase(x.symbol()))
                 .findFirst().orElse(null);
             if (q == null || q.price() == null) {

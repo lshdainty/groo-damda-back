@@ -3,8 +3,9 @@ package io.groo.damda.asset.type;
 /**
  * 투자 보유 항목의 유형. 유형마다 수량 단위와 입력 양식이 다르다 — 주식 주 / 금 g / 코인 개.
  *
- * <p>토스 시세 연동({@code linked=Y})은 {@link #STOCK} 만 가능하다.
- * 토스 Open API 는 국내·미국 주식 시세만 제공하고, KRX 금시장 현물과 코인은 취급하지 않는다.
+ * <p>시세 연동({@code linked=Y})은 {@link #STOCK} 과 {@link #GOLD} 만 가능하다. 금은 KRX 금시장 두 상품
+ * (종목 마스터 시장 {@code KRX_GOLD})만 연동되고 시세는 나무 금현물(g 당 원화)로 받는다 — 토스는 금을 안 준다.
+ * 코인은 연동하지 않는다. 짝 규칙은 {@code HoldingInstrumentRules} 한 곳에 있다.
  */
 public enum HoldingType {
     STOCK,

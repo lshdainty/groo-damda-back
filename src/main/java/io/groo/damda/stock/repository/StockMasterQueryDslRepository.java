@@ -19,6 +19,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Repository;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -30,6 +31,10 @@ public class StockMasterQueryDslRepository implements StockMasterRepository {
     private final JPAQueryFactory queryFactory;
     private final EntityManager entityManager;
     private static final QStockMaster stockMaster = QStockMaster.stockMaster;
+    /** 마스터파일이 행을 만드는 시장 — 마이그레이션이 넣는 시장(KRX 금시장)은 빠진다. */
+    private static final List<StockMarket> FILE_SOURCED_MARKETS = Arrays.stream(StockMarket.values())
+        .filter(StockMarket::isFileSourced)
+        .toList();
 
     @Override
     public Page<StockMaster> search(StockMasterSearchCondition condition, Pageable pageable) {
@@ -65,9 +70,10 @@ public class StockMasterQueryDslRepository implements StockMasterRepository {
     }
 
     @Override
-    public long countAll() {
+    public long countFileSourced() {
         Long total = queryFactory.select(stockMaster.count())
             .from(stockMaster)
+            .where(stockMaster.marketCode.in(FILE_SOURCED_MARKETS))
             .fetchOne();
         return total == null ? 0L : total;
     }
@@ -147,6 +153,10 @@ public class StockMasterQueryDslRepository implements StockMasterRepository {
         if (condition.securityType() != null) {
             where.and(stockMaster.securityType.eq(condition.securityType()));
         }
+        // 시장을 안 주면 금현물을 뺀다 — 주식 검색 결과에 금 상품이 섞이지 않게(금 화면은 KRX_GOLD 를 준다).
+        where.and(condition.marketCode() != null
+            ? stockMaster.marketCode.eq(condition.marketCode())
+            : stockMaster.marketCode.ne(StockMarket.KRX_GOLD));
         return where;
     }
 

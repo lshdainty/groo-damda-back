@@ -243,8 +243,11 @@ public class AssetApiDto {
      * <ul>
      *   <li>키 없음 · {@code null} → 지금 값 유지(새 줄이면 없음)</li>
      *   <li>빈 문자열 {@code ""} → 해제({@code tossSymbol: ""} 은 시장코드도 함께 뗀다)</li>
-     *   <li>값 → 그 값. {@code tossSymbol} 은 STOCK 만 — GOLD · CRYPTO 에 오면 400</li>
+     *   <li>값 → 그 값. {@code tossSymbol} 은 STOCK 과 <b>연동(linked=true) GOLD</b> 만 — 수동 GOLD · CRYPTO 에 오면 400</li>
      * </ul>
+     * <p><b>금 연동(2026-12-15)</b> — {@code holdingType=GOLD, linked=true, marketCode=KRX_GOLD,
+     * tossSymbol=<금 상품 종목코드>, quantity=<g>}. 종목은 {@code GET /api/v1/stocks?marketCode=KRX_GOLD} 의 두 상품 중
+     * 하나여야 하고(아니면 400), 주식 줄에 금 종목이 와도 400 이다. 평가액은 서버가 g 당 시세 × g 로 낸다.
      */
     public record HoldingRequest(
         /** 기존 보유 행 아이디 — 보내면 제자리 수정돼 원가와 매매 이력 연결이 유지된다. */

@@ -48,10 +48,20 @@ public enum StockMarket {
     LSE("GB", MasterSource.NH, "LSE"),
     JKT("ID", MasterSource.NH, "JKT"),
     BTQ("US", MasterSource.NH, "BTQ"),
-    PNK("US", MasterSource.NH, "PNK");
+    PNK("US", MasterSource.NH, "PNK"),
+
+    // ── 마스터파일에 없는 시장. 행은 groo-sql 마이그레이션이 넣고 파일 동기화는 건드리지 않는다.
+    /**
+     * KRX 금시장 현물 — {@code 금 99.99_1Kg} · {@code 미니금 99.99_100g} 두 상품. 시세는 나무 금현물 API 로만 받는다.
+     *
+     * <p>{@code owner} 가 null 인 이유 — 이 행을 만드는 마스터파일이 없다. 동기화는 레코드가 온 시장만 손대므로
+     * ({@code MasterFileSynchronizer}) 이 시장의 행은 지워지지도 덮이지도 않는다. 종목 검색은 시장을 지정하지 않으면
+     * 이 시장을 빼고 보여 준다 — 주식 검색에 금이 섞이지 않게.
+     */
+    KRX_GOLD("KR", null, null);
 
     private final String countryCode;
-    /** 이 시장 행을 만드는 소스. 다른 소스의 레코드는 보강만 한다. */
+    /** 이 시장 행을 만드는 소스. 다른 소스의 레코드는 보강만 한다. 마스터파일에 없는 시장은 null. */
     private final MasterSource owner;
     /** NH 해외 마스터의 거래소코드. NH 가 안 주는 시장은 null. */
     private final String nhExchangeCode;
@@ -67,6 +77,16 @@ public enum StockMarket {
 
     /** 이 시장 행을 해당 소스가 만들어도 되는가. 아니면 보강만 허용된다. */
     public boolean isOwnedBy(MasterSource source) {
-        return owner == source;
+        return owner != null && owner == source;
+    }
+
+    /** 마스터파일이 행을 만드는 시장인가 — 아니면 행은 마이그레이션이 넣는다(KRX 금시장). */
+    public boolean isFileSourced() {
+        return owner != null;
+    }
+
+    /** 시장코드 문자열(자산 보유 칸 등)이 KRX 금시장인가. null · 모르는 값은 아니다. */
+    public static boolean isKrxGold(String marketCode) {
+        return marketCode != null && KRX_GOLD.name().equals(marketCode.trim());
     }
 }

@@ -133,6 +133,24 @@ class SnapshotFxAndManualTest {
     }
 
     @Test
+    @DisplayName("금현물 연동 줄 — 금은 증권사 미지정으로 따로 묻고 g 당 시세 × g 가 앵커에 들어간다(반올림은 마지막 1회)")
+    void linkedGoldIncluded() {
+        Asset a = account(11L);
+        aapl(a, "3");
+        holdings.add(AssetHolding.create(a, HoldingType.GOLD, YNType.Y, "KRX_GOLD", "M04020000",
+            new BigDecimal("3.75"), null, null, 0L, 1));
+        given(marketService.getFreshPrices(eq(USER_ID), anyList(), org.mockito.ArgumentMatchers.isNull()))
+            .willReturn(List.of(TestQuotes.quote("M04020000", new BigDecimal("152345.5"), "KRW")));
+
+        sut.snapshotSecuritiesValuations();
+
+        // 100.005 × 1400 × 3 = 420,021 + 152,345.5 × 3.75 = 571,295.625 → 991,316.625 → 991,317
+        verify(balanceHistoryService).recordValuation(eq(a), eq(991_317L), eq(NOW));
+        verify(marketService).getFreshPrices(USER_ID,
+            List.of(io.groo.damda.securities.service.dto.InstrumentRef.of("KRX_GOLD", "M04020000")), null);
+    }
+
+    @Test
     @DisplayName("회귀 — 연동 시세 합 + 수동 금 평가 + 평가액 없는 수동 줄은 원가")
     void manualLinesIncluded() {
         Asset a = account(11L);

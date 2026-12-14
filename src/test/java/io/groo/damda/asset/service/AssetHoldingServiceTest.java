@@ -315,7 +315,7 @@ class AssetHoldingServiceTest {
     }
 
     @Test
-    @DisplayName("금·코인은 토스 연동 대상이 아니다 — linked=true 면 400")
+    @DisplayName("코인 연동 · 금현물 종목이 아닌 금 연동은 400 — 금은 KRX 금시장 종목만 연동된다")
     void rejectsLinkedForNonStock() {
         given(userRepository.findById(USER_ID)).willReturn(Optional.of(user(USER_ID)));
 

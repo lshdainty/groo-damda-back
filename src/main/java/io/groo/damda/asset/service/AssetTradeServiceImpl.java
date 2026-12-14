@@ -875,10 +875,15 @@ public class AssetTradeServiceImpl implements AssetTradeService {
                 throw new InvalidValueException(DeskErrorCode.INVALID_INPUT);
             }
             boolean linked = Boolean.TRUE.equals(command.linked());
+            HoldingType holdingType = command.holdingType() != null ? command.holdingType() : HoldingType.STOCK;
+            String marketCode = linked ? stockMasterResolver.confirmMarketCode(null, holdingKey) : null;
+            // 자산 편집과 같은 짝 규칙 — 코인은 연동 없음, 금 연동은 KRX 금시장 종목만, 주식은 금 종목이면 안 된다.
+            HoldingInstrumentRules.requireCodeAllowed(holdingType, linked, linked);
+            HoldingInstrumentRules.requireMarketMatches(holdingType, linked, marketCode);
             AssetHolding created = AssetHolding.create(asset,
-                command.holdingType() != null ? command.holdingType() : HoldingType.STOCK,
+                holdingType,
                 linked ? YNType.Y : YNType.N,
-                linked ? stockMasterResolver.confirmMarketCode(null, holdingKey) : null,
+                marketCode,
                 linked ? holdingKey : null,
                 quantityDelta,
                 linked ? null : holdingKey,

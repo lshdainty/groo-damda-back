@@ -22,6 +22,7 @@ import io.groo.damda.securities.service.dto.SecuritiesTrade;
 import io.groo.damda.securities.service.dto.SecuritiesTransaction;
 import io.groo.damda.securities.service.dto.TransactionQuery;
 import io.groo.damda.securities.type.CandleInterval;
+import io.groo.damda.securities.type.InstrumentKind;
 import io.groo.damda.securities.type.MarketRegion;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.securities.type.SecuritiesCapability;
@@ -64,6 +65,13 @@ public interface SecuritiesGateway {
 
     /** 이 증권사가 그릴 수 있는 캔들 주기. 캔들을 안 주면 빈 집합. */
     Set<CandleInterval> candleIntervals();
+
+    /**
+     * 이 증권사가 <b>시세({@link #getPrices})</b>를 줄 수 있는 종목 종류. 기본은 주식만이다
+     * ({@link AbstractSecuritiesGateway}). 파사드가 시세 묶음을 종류로 나눠 이걸로 증권사를 고른다 — 상세 · 캔들 같은
+     * 한 종목 조회는 금현물을 아직 받지 않는다(파사드가 409 로 끊는다).
+     */
+    Set<InstrumentKind> instrumentKinds();
 
     // === 4a ===
 

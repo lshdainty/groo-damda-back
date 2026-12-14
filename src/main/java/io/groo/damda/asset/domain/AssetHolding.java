@@ -29,6 +29,8 @@ import java.math.BigDecimal;
  * (market_code · symbol)는 linked 와 별개다 — 구독 없이 종목 마스터 검색으로 고른 수동 줄(STOCK)도
  * 코드를 가진다. 그래야 언어를 바꿀 때 종목명이 따라 바뀐다. 시세 평가 · 스냅샷은 여전히 linked=Y 만 본다.
  *
+ * <p>금(GOLD)은 2026-12-15 부터 연동 줄만 KRX 금시장 종목(market_code {@code KRX_GOLD})을 가진다 — g 당 시세 × g.
+ *
  * <p>유형(holdingType)마다 수량 단위가 다르다 — 주식 주 / 금 g / 코인 개.
  * 그래서 수량은 소수를 담는다(코인 0.05 BTC·금 3.75g).
  */
