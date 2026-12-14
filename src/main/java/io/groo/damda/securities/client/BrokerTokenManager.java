@@ -47,7 +47,8 @@ public interface BrokerTokenManager {
     void invalidate(Long userRowId);
 
     /**
-     * HTTP 401 을 받았을 때만 부른다 — 증권사가 "이 토큰은 무효다" 라고 말한 유일한 신호다.
+     * 증권사가 "이 토큰은 무효다" 라고 말했을 때만 부른다 — HTTP 401, 또는 증권사가 따로 정한 토큰 무효 응답
+     * (나무는 400 + {@code IGW40043} 등. 판정은 L0 {@code AbstractBrokerHttpClient#tokenRejection}).
      *
      * <p>통신 오류·타임아웃·한도 초과(429)·업무 오류({@code rsp_cd})에는 <b>부르지 마라.</b>
      * 토큰 문제가 아닌데 버리면 실패는 그대로인 채 재발급 알림톡만 쌓인다.

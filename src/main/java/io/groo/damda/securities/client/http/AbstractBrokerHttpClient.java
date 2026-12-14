@@ -15,7 +15,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
@@ -34,10 +33,11 @@ import java.util.Map;
  *   <li><b>유량</b> — {@link SlidingWindowRateLimiter} 의 자리를 얻은 뒤에만 나간다. 키는 증권사 × 사용자 × 그룹
  *       ({@link RateLimitKey}). 못 얻으면 부르지 않고 {@link BrokerRateLimitException#selfThrottled}.</li>
  *   <li><b>인증 헤더</b> — {@link BrokerTokenManager#authHeaders}. 구성은 토큰 담당자가 정한다.</li>
- *   <li><b>401</b> — {@link BrokerTokenManager#invalidateOnUnauthorized} 가 true 일 때만 1회 재시도. 방금 발급한
- *       토큰으로도 401 이면 담당자가 거절한다(쿨다운) — 무조건 버리고 다시 치면 같은 401 에 재발급만 쌓인다
- *       (나무는 발급 한 번이 사용자 알림톡 한 건). 예전 토스 클라이언트는 무조건 버렸는데 이 규칙으로 맞췄다.</li>
- *   <li><b>오류 변환</b> — 401 · 403 → {@code SECURITIES_AUTH_EXPIRED}(다시 연결 안내), 429 →
+ *   <li><b>토큰 거절</b> — 401, 또는 증권사가 따로 정한 "토큰 무효" 응답({@link #tokenRejection} 훅. 나무는
+ *       400 + {@code IGW40043} 등). {@link BrokerTokenManager#invalidateOnUnauthorized} 가 true 일 때만 1회 재시도.
+ *       방금 발급한 토큰으로도 거절되면 담당자가 거절한다(쿨다운) — 무조건 버리고 다시 치면 같은 거절에 재발급만
+ *       쌓인다(나무는 발급 한 번이 사용자 알림톡 한 건). 예전 토스 클라이언트는 무조건 버렸는데 이 규칙으로 맞췄다.</li>
+ *   <li><b>오류 변환</b> — 토큰 거절 · 403 → {@code SECURITIES_AUTH_EXPIRED}(다시 연결 안내), 429 →
  *       {@link BrokerRateLimitException}(+ 그 키 벌점), 나머지 → {@code SECURITIES_API_ERROR}.</li>
  *   <li><b>비밀값 가림</b> — 로그와 cause 는 {@link UpstreamErrorLog} 를 지난다. Spring 은 응답 본문을 예외
  *       메시지에 통째로 싣고 core 의 예외 핸들러는 {@code ExternalServiceException} 을 객체째 찍는다 — 가리지
@@ -98,6 +98,21 @@ public abstract class AbstractBrokerHttpClient {
         return null;
     }
 
+    /**
+     * 이 오류 응답이 <b>"토큰이 거절됐다"</b> 는 뜻인지. 맞으면 재발급 로그에 쓸 한 줄 설명을, 아니면 null 을 준다.
+     *
+     * <p>기본은 401 하나다(토스). 401 이 아닌 상태로 토큰 무효를 알리는 증권사만 덮어쓴다 — 나무는 토큰이 무효가
+     * 되면 <b>400</b> + {@code rsp_cd=IGW40043} 을 준다. 이걸 놓치면 401 이 영영 오지 않으니 캐시 토큰이 만료될
+     * 때까지(최대 24시간) 그 사용자의 모든 호출이 실패한다.
+     *
+     * <p>여기서 null 이 아니면 토큰 담당자({@link BrokerTokenManager#invalidateOnUnauthorized})가 버릴지 정한다.
+     * 그러니 <b>좁게</b> 답해야 한다 — 토큰 문제가 아닌 400 을 여기 넣으면 실패는 그대로인 채 재발급만 쌓인다.
+     * 본문 파싱이 실패하면 거절이 아닌 것으로 본다(호출부가 예외를 삼킨다).
+     */
+    protected String tokenRejection(HttpStatusCodeException e) {
+        return e.getStatusCode().value() == HttpStatus.UNAUTHORIZED.value() ? "401" : null;
+    }
+
     // ─────────────── 공통 흐름 ───────────────
 
     public SecuritiesBroker broker() {
@@ -141,21 +156,29 @@ public abstract class AbstractBrokerHttpClient {
                 new HttpEntity<>(request.body(), headers), typeRef, uriVars);
             verifyBody(request, response);
             return response;
-        } catch (HttpClientErrorException.Unauthorized e) {
-            // 토큰이 무효라고 증권사가 말한 유일한 신호가 401 이다. 버릴지 말지는 토큰 담당자가 정한다.
-            if (retryOnUnauthorized && tokenManager.invalidateOnUnauthorized(userRowId)) {
-                log.info("{} 401 - 토큰 재발급 후 1회 재시도: path={}, userRowId={}", brokerLabel(), path, userRowId);
+        } catch (HttpStatusCodeException e) {
+            // 증권사가 "이 토큰은 무효다" 라고 말했는지는 구현이 안다(401, 나무는 400 + IGW40043 등).
+            // 버릴지 말지는 토큰 담당자가 정한다. 그 밖의 429·5xx·4xx 는 토큰 문제가 아니라 캐시를 그대로 둔다.
+            String rejection = tokenRejectionOf(e);
+            if (rejection != null && retryOnUnauthorized && tokenManager.invalidateOnUnauthorized(userRowId)) {
+                log.info("{} {}, 재발급 후 1회 재시도: path={}, userRowId={}", brokerLabel(), rejection, path, userRowId);
                 return execute(userRowId, request, typeRef, false);
             }
-            throw toExternalException(e, request, userRowId);
-        } catch (HttpStatusCodeException e) {
-            // 429(한도 초과)·5xx·기타 4xx 는 토큰 문제가 아니다. 캐시를 그대로 둔다.
-            throw toExternalException(e, request, userRowId);
+            throw toExternalException(e, request, userRowId, rejection != null);
         } catch (RestClientException e) {
             // 타임아웃·연결 실패도 토큰 문제가 아니다 — 여기서 무효화하면 멀쩡한 토큰을 버린다.
             RestClientException safe = UpstreamErrorLog.redact(e);
             log.error("{} API 호출 실패: path={}, 원인={}", brokerLabel(), path, safe.getMessage());
             throw new ExternalServiceException(DeskErrorCode.SECURITIES_API_ERROR, safe);
+        }
+    }
+
+    /** 훅의 본문 파싱이 깨져도 원래 오류 변환은 그대로 가야 한다 — 그땐 토큰 거절이 아닌 것으로 본다. */
+    private String tokenRejectionOf(HttpStatusCodeException e) {
+        try {
+            return tokenRejection(e);
+        } catch (RuntimeException ignore) {
+            return null;
         }
     }
 
@@ -192,14 +215,14 @@ public abstract class AbstractBrokerHttpClient {
     /**
      * 상태코드로 실패한 호출을 우리 예외로 바꾼다.
      *
-     * <p><b>401·403 은 {@code SECURITIES_AUTH_EXPIRED}</b> — 토큰 만료 · 키 무효 · 권한 회수라 다시 연결해야 한다.
-     * 본문 코드와 무관하게 상태가 우선이다.
+     * <p><b>토큰 거절({@link #tokenRejection})·403 은 {@code SECURITIES_AUTH_EXPIRED}</b> — 토큰 만료 · 키 무효 ·
+     * 권한 회수라 다시 연결해야 한다. 그 밖에는 본문 코드와 무관하게 상태가 우선이다.
      *
      * <p><b>429 는 WARN 한 줄 + 그 키 벌점.</b> 조절이 도는 한 "예상된 거절" 이고, ERROR 로 두면 진짜 장애
      * (5xx · 인증 실패)가 묻힌다. 토큰은 건드리지 않는다(공식 안내: 429 에 재발급 금지).
      */
     private ExternalServiceException toExternalException(HttpStatusCodeException e, BrokerRequest request,
-                                                         Long userRowId) {
+                                                         Long userRowId, boolean tokenRejected) {
         RestClientException safe = UpstreamErrorLog.redact(e);
         int status = e.getStatusCode().value();
         String path = request.pathTemplate();
@@ -218,7 +241,8 @@ public abstract class AbstractBrokerHttpClient {
         }
         log.error("{} API 오류: path={}, status={}, 상세={}, 원인={}", brokerLabel(), path, status,
             detail != null ? UpstreamErrorLog.safe(detail) : "(없음)", safe.getMessage());
-        boolean authFailure = status == HttpStatus.UNAUTHORIZED.value() || status == HttpStatus.FORBIDDEN.value();
+        boolean authFailure = tokenRejected
+            || status == HttpStatus.UNAUTHORIZED.value() || status == HttpStatus.FORBIDDEN.value();
         return new ExternalServiceException(
             authFailure ? DeskErrorCode.SECURITIES_AUTH_EXPIRED : DeskErrorCode.SECURITIES_API_ERROR, safe);
     }

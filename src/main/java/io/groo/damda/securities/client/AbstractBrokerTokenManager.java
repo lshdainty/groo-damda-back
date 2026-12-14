@@ -39,8 +39,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * 최소로 유지한다"</b> 다. 그 목표를 지키는 장치가 넷이다.
  *
  * <ol>
- *   <li><b>토큰을 버리는 경우를 좁힌다</b> — 증권사가 "이 토큰은 무효다"(HTTP 401) 라고
- *       말했을 때만 버린다. 통신 오류·타임아웃·한도 초과(429)·업무 오류({@code rsp_cd})는
+ *   <li><b>토큰을 버리는 경우를 좁힌다</b> — 증권사가 "이 토큰은 무효다"(HTTP 401, 나무는 400 +
+ *       {@code IGW40043} 등) 라고 말했을 때만 버린다. 통신 오류·타임아웃·한도 초과(429)·업무 오류({@code rsp_cd})는
  *       토큰 문제가 아니므로 캐시를 그대로 둔다.</li>
  *   <li><b>재발급 쿨다운</b> — {@link #invalidateOnUnauthorized}. 방금 발급한 토큰으로도
  *       401 이 나면 토큰이 원인이 아니다(권한·차단·업스트림 장애). 그때 계속 재발급하면
@@ -178,7 +178,7 @@ public abstract class AbstractBrokerTokenManager implements BrokerTokenManager {
     }
 
     /**
-     * 401 을 받았을 때만 부른다. <b>버릴지 말지를 여기서 정한다.</b>
+     * 토큰 거절(401, 나무는 400 + 토큰 무효 코드)을 받았을 때만 부른다. <b>버릴지 말지를 여기서 정한다.</b>
      *
      * <p>방금 발급한 토큰인데도 401 이면 원인은 토큰이 아니다 — 권한 미부여·차단·업스트림
      * 장애 쪽이다. 그런데도 버리고 재발급하면 실패는 그대로인 채 알림톡만 쌓인다.
@@ -193,13 +193,13 @@ public abstract class AbstractBrokerTokenManager implements BrokerTokenManager {
         long issuedAt = state.lastIssuedAtMillis;
         long sinceIssue = System.currentTimeMillis() - issuedAt;
         if (issuedAt > 0 && sinceIssue < reissueCooldownMillis()) {
-            log.warn("{} 401 - {}ms 전에 발급한 토큰이라 재발급하지 않는다 (userRowId={}). "
+            log.warn("{} 토큰 거절(401·토큰 무효 코드) - {}ms 전에 발급한 토큰이라 재발급하지 않는다 (userRowId={}). "
                     + "토큰이 아니라 권한·차단·업스트림 쪽을 봐야 한다", broker(), sinceIssue, userRowId);
             return false;
         }
         state.pendingReason = IssueReason.UNAUTHORIZED;
         tokenStore.evict(broker(), userRowId);
-        log.info("{} 401 - 토큰을 버린다, 다음 호출에서 재발급 (userRowId={})", broker(), userRowId);
+        log.info("{} 토큰 거절(401·토큰 무효 코드) - 토큰을 버린다, 다음 호출에서 재발급 (userRowId={})", broker(), userRowId);
         return true;
     }
 

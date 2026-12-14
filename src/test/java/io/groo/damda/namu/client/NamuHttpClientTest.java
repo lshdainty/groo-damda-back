@@ -595,6 +595,177 @@ class NamuHttpClientTest {
     }
 
     @Nested
+    @DisplayName("토큰 무효(400 + IGW40043 등) — 401 과 같은 길로 간다")
+    class TokenRejected {
+
+        /** dev 실측 응답 그대로 — 같은 AppKey 로 다른 곳(운영)이 토큰을 받은 직후다. */
+        private static final String INVALID_TOKEN = "{\"rsp_cd\":\"IGW40043\",\"rsp_msg\":\"유효하지 않은 token 입니다.\"}";
+        private static final String OK = "{\"rsp_cd\":\"00000\",\"rsp_msg\":\"ok\",\"Output_0\":{\"stck_prpr\":\"70000\"}}";
+
+        private void respond400(String json) {
+            server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withBadRequest()
+                .contentType(MediaType.APPLICATION_JSON).body(json));
+        }
+
+        private void respondOk() {
+            server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withSuccess(OK, MediaType.APPLICATION_JSON));
+        }
+
+        @Test
+        @DisplayName("400 + IGW40043 이면 토큰을 무효화하고 재발급 뒤 1회 재시도해 성공한다 — 재시도 사유가 INFO 한 줄로 남는다")
+        void invalidTokenRetriesOnceAndSucceeds() {
+            ListAppender<ILoggingEvent> appender = attach();
+            try {
+                respond400(INVALID_TOKEN);
+                respondOk();
+
+                assertThat(sut.call(1L, QUOTE_PATH, Map.of("iem_cd", "005930"), KR_PRICE).output0().stck_prpr())
+                    .isEqualByComparingTo("70000");
+
+                org.mockito.Mockito.verify(tokenManager).invalidateOnUnauthorized(1L);
+                // 재발급은 토큰 담당자가 한다 — 두 번째 호출이 authHeaders 를 다시 물어야 새 토큰이 실린다.
+                org.mockito.Mockito.verify(tokenManager, org.mockito.Mockito.times(2)).authHeaders(1L);
+                server.verify();
+                assertThat(appender.list).anySatisfy(ev -> {
+                    assertThat(ev.getLevel()).isEqualTo(Level.INFO);
+                    assertThat(ev.getFormattedMessage())
+                        .contains("IGW40043").contains("다른 곳에서 같은 키로").contains("재발급 후 1회 재시도");
+                });
+            } finally {
+                detach(appender);
+            }
+        }
+
+        @Test
+        @DisplayName("쿨다운 중(담당자가 재발급 거절)이면 재시도 없이 인증 만료다")
+        void cooldownRefusesRetry() {
+            given(tokenManager.invalidateOnUnauthorized(1L)).willReturn(false);
+            respond400(INVALID_TOKEN);
+
+            assertCode(callQuote(), io.groo.damda.common.exception.DeskErrorCode.SECURITIES_AUTH_EXPIRED);
+            server.verify();   // 두 번째 요청이 나가지 않았다
+        }
+
+        @Test
+        @DisplayName("재시도도 토큰 무효면 인증 만료다 — 재시도는 한 번뿐")
+        void retryAlsoRejectedIsAuthExpired() {
+            respond400(INVALID_TOKEN);
+            respond400(INVALID_TOKEN);
+
+            assertCode(callQuote(), io.groo.damda.common.exception.DeskErrorCode.SECURITIES_AUTH_EXPIRED);
+            org.mockito.Mockito.verify(tokenManager, org.mockito.Mockito.times(1)).invalidateOnUnauthorized(1L);
+            server.verify();
+        }
+
+        @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+        @org.junit.jupiter.params.provider.ValueSource(strings = {"IGW40044", "IGW40051"})
+        @DisplayName("만료(IGW40044) · 형식 오류(IGW40051)도 같은 길이다")
+        void otherTokenCodesRetry(String code) {
+            respond400("{\"rsp_cd\":\"" + code + "\",\"rsp_msg\":\"x\"}");
+            respondOk();
+
+            assertThat(callQuote()).isNull();
+            org.mockito.Mockito.verify(tokenManager).invalidateOnUnauthorized(1L);
+            server.verify();
+        }
+
+        @Test
+        @DisplayName("게이트웨이 서식(error_code)으로 와도 알아본다")
+        void gatewayFormatIsRecognized() {
+            respond400("{\"error_code\":\"IGW40043\",\"error_description\":\"유효하지 않은 token 입니다.\"}");
+            respondOk();
+
+            assertThat(callQuote()).isNull();
+            server.verify();
+        }
+
+        @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+        @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "{\"rsp_cd\":\"IGW40024\",\"rsp_msg\":\"필수 항목이 누락되었습니다.\"}",
+            "{\"rsp_cd\":\"IGW40018\",\"rsp_msg\":\"토큰정보에 발급된 계좌정보가 존재하지 않습니다.\"}",
+            "{\"rsp_cd\":\"IGW40031\",\"rsp_msg\":\"유효하지 않은 AppKey입니다.\"}",
+            "not-json",
+            ""})
+        @DisplayName("토큰 무효가 아닌 400 은 그대로 API 오류다 — 토큰을 건드리지 않는다")
+        void otherBadRequestStaysApiError(String body) {
+            respond400(body);
+
+            assertCode(callQuote(), io.groo.damda.common.exception.DeskErrorCode.SECURITIES_API_ERROR);
+            org.mockito.Mockito.verify(tokenManager, org.mockito.Mockito.never()).invalidateOnUnauthorized(1L);
+            server.verify();
+        }
+
+        @Test
+        @DisplayName("토큰 무효 코드라도 400 이 아니면(예: 500) 토큰 거절로 보지 않는다")
+        void tokenCodeOnOtherStatusIsNotRejection() {
+            server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withServerError()
+                .contentType(MediaType.APPLICATION_JSON).body(INVALID_TOKEN));
+
+            assertCode(callQuote(), io.groo.damda.common.exception.DeskErrorCode.SECURITIES_API_ERROR);
+            org.mockito.Mockito.verify(tokenManager, org.mockito.Mockito.never()).invalidateOnUnauthorized(1L);
+        }
+
+        @Test
+        @DisplayName("gzip 으로 온 오류 본문에서도 rsp_cd 를 읽는다 — Content-Encoding 이 있든 없든")
+        void gzipErrorBodyIsDecoded() throws Exception {
+            byte[] gz = gzip(INVALID_TOKEN);
+            HttpHeaders gzipHeader = new HttpHeaders();
+            gzipHeader.add(HttpHeaders.CONTENT_ENCODING, "gzip");
+            server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withBadRequest()
+                .contentType(MediaType.APPLICATION_JSON).headers(gzipHeader).body(gz));
+            respondOk();
+            assertThat(callQuote()).isNull();
+
+            server.reset();
+            given(tokenManager.invalidateOnUnauthorized(1L)).willReturn(false);
+            server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withBadRequest()
+                .contentType(MediaType.APPLICATION_JSON).body(gz));   // 헤더 없이 본문만 gzip
+            assertCode(callQuote(), io.groo.damda.common.exception.DeskErrorCode.SECURITIES_AUTH_EXPIRED);
+        }
+
+        @Test
+        @DisplayName("오류 로그의 상세 칸에 rsp_cd · rsp_msg 가 남는다 — 예전엔 (없음) 이었다")
+        void errorLogCarriesCode() {
+            ListAppender<ILoggingEvent> appender = attach();
+            try {
+                respond400("{\"rsp_cd\":\"IGW40024\",\"rsp_msg\":\"계좌 11111111103 필수 항목 누락\","
+                    + "\"acct_no\":\"22222222204\"}");
+
+                callQuote();
+
+                assertThat(appender.list).anySatisfy(ev -> assertThat(ev.getFormattedMessage())
+                    .contains("상세=rsp_cd=IGW40024")
+                    .contains("****1103")
+                    .doesNotContain("11111111103")
+                    .doesNotContain("22222222204"));
+            } finally {
+                detach(appender);
+            }
+        }
+
+        private ListAppender<ILoggingEvent> attach() {
+            Logger logger = (Logger) LoggerFactory.getLogger(NamuHttpClient.class);
+            logger.setLevel(Level.DEBUG);
+            ListAppender<ILoggingEvent> appender = new ListAppender<>();
+            appender.start();
+            logger.addAppender(appender);
+            return appender;
+        }
+
+        private void detach(ListAppender<ILoggingEvent> appender) {
+            ((Logger) LoggerFactory.getLogger(NamuHttpClient.class)).detachAppender(appender);
+        }
+    }
+
+    static byte[] gzip(String text) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.GZIPOutputStream gz = new java.util.zip.GZIPOutputStream(out)) {
+            gz.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        return out.toByteArray();
+    }
+
+    @Nested
     @DisplayName("유량 — 모든 호출이 조절기를 지난다")
     class RateLimiting {
 

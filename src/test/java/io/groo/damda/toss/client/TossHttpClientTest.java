@@ -116,6 +116,37 @@ class TossHttpClientTest {
     }
 
     @Test
+    @DisplayName("토스는 400 에 재시도하지 않는다 — 본문이 나무의 토큰 무효 코드라도 토큰 거절은 401 하나다")
+    void badRequestIsNotTokenRejection() {
+        server.expect(requestTo(BASE + PATH)).andRespond(withStatus(HttpStatus.BAD_REQUEST)
+            .contentType(MediaType.APPLICATION_JSON)
+            .body("{\"rsp_cd\":\"IGW40043\",\"error\":{\"code\":\"invalid-request\",\"message\":\"x\"}}"));
+
+        assertCode(call(), DeskErrorCode.SECURITIES_API_ERROR);
+        verify(f.tokenManager, never()).invalidateOnUnauthorized(USER);
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("gzip 으로 온 오류 본문은 풀려서 예외 사슬에 읽히는 글자로 남는다 — 깨진 바이트가 아니다")
+    void gzipErrorBodyIsDecoded() throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.GZIPOutputStream gz = new java.util.zip.GZIPOutputStream(out)) {
+            gz.write("{\"error\":{\"requestId\":\"r1\",\"code\":\"invalid-request\",\"message\":\"x\"}}"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        HttpHeaders gzipHeader = new HttpHeaders();
+        gzipHeader.add(HttpHeaders.CONTENT_ENCODING, "gzip");
+        server.expect(requestTo(BASE + PATH)).andRespond(withStatus(HttpStatus.BAD_REQUEST)
+            .contentType(MediaType.APPLICATION_JSON).headers(gzipHeader).body(out.toByteArray()));
+
+        Throwable t = call();
+
+        assertCode(t, DeskErrorCode.SECURITIES_API_ERROR);
+        assertThat(t.getCause()).hasMessageContaining("invalid-request");
+    }
+
+    @Test
     @DisplayName("403 은 재시도 없이 바로 인증 만료 코드다")
     void forbiddenIsAuthExpired() {
         server.expect(requestTo(BASE + PATH)).andRespond(withStatus(HttpStatus.FORBIDDEN));
