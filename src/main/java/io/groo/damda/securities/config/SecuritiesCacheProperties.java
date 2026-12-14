@@ -108,6 +108,21 @@ public class SecuritiesCacheProperties {
     /** 종목 기본 정보 캐시 항목 상한. */
     private int instrumentInfoMaxEntries = 5000;
 
+    /**
+     * 계좌 목록 신선 기간 (초). 계좌 계열에서 캐시하는 것은 이것뿐이다(보유 · 예수금 · 거래내역은 캐시하지 않는다).
+     *
+     * <p>5분인 이유 — 계좌 목록은 사용자가 증권사에서 계좌를 트거나 닫을 때만 바뀌는 날 단위 값이고, 연결 해제 · 재등록은
+     * 캐시를 바로 비운다. 그러니 길게 잡아도 금액이 틀리지 않는다. 한편 화면 하나를 열면 보유 · 원화 · 달러 예수금이
+     * 기본 계좌를 정하려고 목록을 한꺼번에 부르고, 당겨서 새로 고침 · 탭 이동이 몇 분 안에 같은 일을 되풀이한다 — 5분이면
+     * 한 번 보는 동안의 반복을 다 묶어 토스 ACCOUNT 그룹(초당 1건)과 나무 합산 한도(초당 4건)를 보유 · 예수금에 남긴다.
+     * 더 길게(시간 단위) 잡으면 증권사에서 새로 튼 계좌가 재연결 없이는 한참 안 보이고, 닫은 계좌가 기본값으로 남아 상류
+     * 오류가 이어진다. 0 이하면 끈다(로컬 디버깅용).
+     */
+    private int accountListTtlSeconds = 300;
+
+    /** 계좌 목록 캐시 항목 상한 — 키가 증권사 × 사용자라 사용자 수 × 2 를 넘지 않는다. */
+    private int accountListMaxEntries = 5000;
+
     /** 증권사별 시세 신선 기간 (ms). switch 라 증권사를 늘리면 여기서 컴파일이 깨져 값을 정하게 된다. */
     public long quoteFreshMillis(SecuritiesBroker broker) {
         int seconds = switch (broker) {

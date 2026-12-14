@@ -9,6 +9,7 @@ import io.groo.damda.securities.client.ratelimit.TestRateLimiters;
 import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.config.SecuritiesCacheProperties;
+import io.groo.damda.securities.service.cache.SecuritiesAccountCache;
 import io.groo.damda.securities.support.StockMasterStubs;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.stock.client.dto.InstrumentRecord;
@@ -90,7 +91,8 @@ final class NamuUpstreamFixture {
     /** 다른 클라이언트(유량 · 토큰을 따로 꾸민 것) 위에 계좌 서비스를 세운다. */
     static NamuQueryServiceImpl queryService(NamuHttpClient client, NamuProperties properties) {
         NamuL1Apis a = NamuL1Apis.of(client);
-        return new NamuQueryServiceImpl(a.common(), a.krInquiry(), a.gbInquiry(), properties);
+        return new NamuQueryServiceImpl(a.common(), a.krInquiry(), a.gbInquiry(), properties,
+            new SecuritiesAccountCache(new SecuritiesCacheProperties(), Clock.systemUTC()));
     }
 
     /** 이 가짜 상류에 붙은 나무 게이트웨이(4a 시세 · 캔들 · 환율 · 장 상태 + 4b 상세 · 계좌 계열). */

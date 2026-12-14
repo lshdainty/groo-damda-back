@@ -202,7 +202,8 @@ class NamuFxRateCacheTest {
         @DisplayName("TTL 이 지나면 다시 부른다 — 값을 영영 붙들지 않는다")
         void refetchesAfterTtl() throws InterruptedException {
             cacheProperties.setFxTtlSeconds(1);
-            expectAccountLookup(ExpectedCount.times(2));
+            // 계좌 목록은 따로 캐시된다(증권사 × 사용자, 기본 300초) — 환율을 다시 받아도 acctInfo 는 다시 안 나간다.
+            expectAccountLookup(ExpectedCount.once());
             expectBalance(ExpectedCount.times(2), BALANCE_WITH_USD);
 
             assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
@@ -218,7 +219,8 @@ class NamuFxRateCacheTest {
         @DisplayName("캐시를 끄면(TTL 0) 매번 나간다 — 로컬 디버깅용 탈출구가 살아 있다")
         void ttlZeroDisablesCache() {
             cacheProperties.setFxTtlSeconds(0);
-            expectAccountLookup(ExpectedCount.times(3));
+            // 환율 캐시를 꺼도 계좌 목록 캐시는 따로다 — acctInfo 는 1회, 잔고는 매번.
+            expectAccountLookup(ExpectedCount.once());
             expectBalance(ExpectedCount.times(3), BALANCE_WITH_USD);
 
             for (int i = 0; i < 3; i++) {

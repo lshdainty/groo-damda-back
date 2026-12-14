@@ -54,6 +54,11 @@ public final class ExpiringCache<V> {
         entries.put(key, new Entry<>(value, now + ttlMillis));
     }
 
+    /** 지운다 — 값이 바뀐 걸 안 쪽(연결 해제 · 재등록)이 만료를 기다리지 않게 한다. */
+    public void remove(String key) {
+        entries.remove(key);
+    }
+
     int size() {
         return entries.size();
     }

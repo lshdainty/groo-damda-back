@@ -645,6 +645,20 @@ class NamuQueryServiceImplTest {
         }
 
         @Test
+        @DisplayName("acctInfo 는 공통 계좌 목록 캐시를 지난다 — 목록 · 기본 계좌 · 지정 계좌 검증을 거듭해도 1회(AppKey 합산 초당 4건)")
+        void accountListIsCached() {
+            givenRealWorldAccounts();
+
+            assertThat(sut.getAccounts(USER)).hasSize(4)
+                .filteredOn(NamuAccountDto.Account::usable).extracting(NamuAccountDto.Account::accountNo)
+                .containsExactly(LIVE_ACCT);
+            assertThat(sut.resolveAccountNo(USER, null)).isEqualTo(LIVE_ACCT);
+            assertThat(sut.resolveAccountNo(USER, LIVE_ACCT)).isEqualTo(LIVE_ACCT);
+
+            verify(namuHttpClient, times(1)).call(eq(USER), eq("/n2/acctinfo"), any(), any());
+        }
+
+        @Test
         @DisplayName("운영 환경 — 목록 앞이 모의투자(03)여도 운영 계좌(01)를 고른다")
         void liveSkipsMockAccountsEvenWhenTheyComeFirst() {
             givenRealWorldAccounts();

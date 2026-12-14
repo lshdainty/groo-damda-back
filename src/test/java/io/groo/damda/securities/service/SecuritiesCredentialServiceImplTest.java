@@ -7,6 +7,7 @@ import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
 import io.groo.damda.securities.domain.UserSecuritiesCredential;
 import io.groo.damda.securities.repository.UserSecuritiesCredentialRepository;
+import io.groo.damda.securities.service.cache.SecuritiesAccountCache;
 import io.groo.damda.securities.service.dto.SecuritiesCredentialServiceDto.BrokerConnection;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +20,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -47,6 +50,7 @@ class SecuritiesCredentialServiceImplTest {
     @Mock private BrokerTokenManagers tokenManagers;
     @Mock private BrokerTokenManager tossManager;
     @Mock private BrokerTokenManager namuManager;
+    @Mock private SecuritiesAccountCache accountCache;
     @InjectMocks private SecuritiesCredentialServiceImpl sut;
 
     private static final long USER = 1L;
@@ -87,6 +91,29 @@ class SecuritiesCredentialServiceImplTest {
             // 등록 1회 = 발급 1회. 예전에는 검증 토큰을 버리고 여기서 캐시까지 비워
             // 발급이 2회(= 나무 알림톡 2건) 나갔다.
             verify(namuManager, never()).invalidate(USER);
+            // 계좌 목록은 비운다 — 재등록은 다른 계정의 키일 수 있다.
+            verify(accountCache).evict(USER, SecuritiesBroker.NAMU);
+        }
+
+        @Test
+        @DisplayName("재등록 — 트랜잭션 안이면 계좌 목록 캐시는 커밋 뒤에 비운다(커밋 전 조회가 옛 키로 다시 채우지 않게)")
+        void reRegisterEvictsAccountsAfterCommit() {
+            UserSecuritiesCredential existing = cred(SecuritiesBroker.TOSS, true);
+            given(credentialRepository.findByUserRowIdAndBroker(USER, SecuritiesBroker.TOSS))
+                .willReturn(Optional.of(existing));
+            given(credentialRepository.findAllByUserRowIdAndIsDeletedAndIsVerified(USER, YNType.N, YNType.Y))
+                .willReturn(List.of(existing));
+
+            TransactionSynchronizationManager.initSynchronization();
+            try {
+                sut.register(USER, SecuritiesBroker.TOSS, "key", "secret");
+                verify(accountCache, never()).evict(any(), any());
+
+                TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+                verify(accountCache).evict(USER, SecuritiesBroker.TOSS);
+            } finally {
+                TransactionSynchronizationManager.clearSynchronization();
+            }
         }
 
         @Test
@@ -152,6 +179,8 @@ class SecuritiesCredentialServiceImplTest {
 
             assertThat(toss.getIsDeleted()).isEqualTo(YNType.Y);
             verify(tossManager).invalidate(USER);
+            verify(accountCache).evict(USER, SecuritiesBroker.TOSS);
+            verify(accountCache, never()).evict(USER, SecuritiesBroker.NAMU);
         }
 
         @Test

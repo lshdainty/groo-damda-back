@@ -26,7 +26,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * {@link SecuritiesAccountService} 구현 — 증권사 확인 · 선택 · 원화 환산 합계. 캐시는 없다.
+ * {@link SecuritiesAccountService} 구현 — 증권사 확인 · 선택 · 원화 환산 합계. 여기엔 캐시가 없다 — 계좌 목록 캐시는
+ * 게이트웨이의 목록 조회 자리(기본 계좌 고르기와 같은 자리)에 있어 {@link #getAccounts} 도 그걸 지난다.
  */
 @Slf4j
 @Service

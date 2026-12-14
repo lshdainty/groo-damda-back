@@ -200,9 +200,13 @@ app:
       # 종목 상세(+ 호가) 신선 기간(초) · 상한. 못 받으면 상세만 quote-stale-max-seconds 안의 지난 값으로 낸다.
       quote-detail-fresh-seconds: ${SECURITIES_QUOTE_DETAIL_FRESH_SECONDS:20}
       quote-detail-max-entries: ${SECURITIES_QUOTE_DETAIL_MAX_ENTRIES:2000}
-      # 종목 기본 정보(초) · 상한 — 업종 · 상장일 · 주식 수 · 경고. 계좌 · 보유 · 예수금 · 거래내역은 캐시하지 않는다.
+      # 종목 기본 정보(초) · 상한 — 업종 · 상장일 · 주식 수 · 경고. 보유 · 예수금 · 거래내역은 캐시하지 않는다.
       instrument-info-ttl-seconds: ${SECURITIES_INSTRUMENT_INFO_TTL_SECONDS:21600}
       instrument-info-max-entries: ${SECURITIES_INSTRUMENT_INFO_MAX_ENTRIES:5000}
+      # 계좌 목록(초) · 상한 — 증권사 × 사용자. 기본 계좌를 정하려는 목록 조회가 화면 하나에 여럿 몰려 토스 ACCOUNT
+      # 그룹(초당 1건)을 넘겼다. 계좌는 날 단위로만 바뀌고 연결 해제 · 재등록 때 바로 비운다. 근거는 properties 주석.
+      account-list-ttl-seconds: ${SECURITIES_ACCOUNT_LIST_TTL_SECONDS:300}
+      account-list-max-entries: ${SECURITIES_ACCOUNT_LIST_MAX_ENTRIES:5000}
   # 토스증권 Open API 연동 (조회 프록시). base-url·타임아웃만 둔다.
   toss:
     base-url: ${TOSS_API_URL:https://openapi.tossinvest.com}
