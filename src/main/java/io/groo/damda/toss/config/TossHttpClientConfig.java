@@ -1,6 +1,7 @@
 package io.groo.damda.toss.config;
 
 import io.groo.damda.common.time.Sleeper;
+import io.groo.damda.securities.client.http.GzipResponseDecodingInterceptor;
 import io.groo.damda.toss.client.TossRateLimiters;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -29,6 +30,8 @@ public class TossHttpClientConfig {
         factory.setReadTimeout(tossProperties.getReadTimeout());
 
         RestTemplate restTemplate = new RestTemplate(factory);
+        // gzip 으로 온 오류 본문이 로그 상세 칸에서 깨지던 자리 — 응답 자리에서 푼다. 이유는 인터셉터 주석.
+        restTemplate.getInterceptors().add(new GzipResponseDecodingInterceptor());
         // baseUrl 이 비어 있어도 빈 생성 자체는 막지 않는다(미설정 시 호출 시점에 가드).
         if (tossProperties.getBaseUrl() != null && !tossProperties.getBaseUrl().isBlank()) {
             restTemplate.setUriTemplateHandler(

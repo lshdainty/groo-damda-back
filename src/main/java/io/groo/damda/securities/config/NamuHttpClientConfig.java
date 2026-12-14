@@ -2,6 +2,7 @@ package io.groo.damda.securities.config;
 
 import io.groo.damda.common.time.Sleeper;
 import io.groo.damda.namu.client.NamuJson;
+import io.groo.damda.securities.client.http.GzipResponseDecodingInterceptor;
 import io.groo.damda.securities.client.ratelimit.SlidingWindowRateLimiter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -74,6 +75,8 @@ public class NamuHttpClientConfig {
         restTemplate.getMessageConverters().replaceAll(c -> c instanceof JacksonJsonHttpMessageConverter
             ? new JacksonJsonHttpMessageConverter(NamuJson.configure(JsonMapper.builder()))
             : c);
+        // gzip 으로 온 응답을 푼다 — 토큰 무효 판정(rsp_cd)이 오류 본문을 읽어야 해서다. 이유는 인터셉터 주석.
+        restTemplate.getInterceptors().add(new GzipResponseDecodingInterceptor());
         // baseUrl 이 비어 있어도 빈 생성 자체는 막지 않는다(미설정 시 호출 시점에 가드).
         if (baseUrl != null && !baseUrl.isBlank()) {
             restTemplate.setUriTemplateHandler(new DefaultUriBuilderFactory(baseUrl));
