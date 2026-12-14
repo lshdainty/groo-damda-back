@@ -1,0 +1,38 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": {
+    "byn_cst_sum": 1000,
+    "sll_cst_sum": 1007,
+    "pls_amt_sum": 1014,
+    "acl_sdr_xps": 1021
+  },
+  "Output_1": [
+    {
+      "sby_dt": "20261201",
+      "byn_qty": 13.5,
+      "byn_amt": 1014,
+      "byn_fee": 1021,
+      "byn_amt_sum": 1028,
+      "sll_qty": 17.5,
+      "sll_amt": 1042,
+      "sll_tax_sum": 1049,
+      "sll_amt_sum": 1056,
+      "pls_amt": 1063,
+      "pft_rt": 22.5
+    },
+    {
+      "sby_dt": "20261130",
+      "byn_qty": 13.75,
+      "byn_amt": 1015,
+      "byn_fee": 1022,
+      "byn_amt_sum": 1029,
+      "sll_qty": 17.75,
+      "sll_amt": 1043,
+      "sll_tax_sum": 1050,
+      "sll_amt_sum": 1057,
+      "pls_amt": 1064,
+      "pft_rt": 22.75
+    }
+  ]
+}

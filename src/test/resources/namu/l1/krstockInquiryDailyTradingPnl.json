@@ -1,0 +1,32 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": [
+    {
+      "orr_dt": "20261201",
+      "sby_dit_cd_nm": "매매구분코드명",
+      "cns_qty": 14.5,
+      "cns_amt": 1021,
+      "sll_fee": 1028,
+      "sll_tax_amt": 1035,
+      "lon_int_amt": 1042,
+      "phs_amt": 1049,
+      "byn_fee": 1056,
+      "pls_amt": 1063,
+      "pft_rt": 22.5
+    },
+    {
+      "orr_dt": "20261130",
+      "sby_dit_cd_nm": "매매구분코드명 2",
+      "cns_qty": 14.75,
+      "cns_amt": 1022,
+      "sll_fee": 1029,
+      "sll_tax_amt": 1036,
+      "lon_int_amt": 1043,
+      "phs_amt": 1050,
+      "byn_fee": 1057,
+      "pls_amt": 1064,
+      "pft_rt": 22.75
+    }
+  ]
+}

@@ -76,7 +76,7 @@ class NamuGbBalanceRequestTest {
         // 운영과 같은 RestTemplate 을 쓴다 — 컨버터 설정 차이로 테스트만 통과하는 일이 없게.
         RestTemplate restTemplate = new NamuHttpClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        sut = new NamuQueryServiceImpl(new NamuHttpClient(restTemplate, tokenManagers, properties,
+        sut = NamuUpstreamFixture.queryService(new NamuHttpClient(restTemplate, tokenManagers, properties,
                 io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()),
             new StockMasterResolver(stockMasterRepository), properties, java.time.Clock.systemUTC());
     }
@@ -94,7 +94,7 @@ class NamuGbBalanceRequestTest {
     private static final String GB_BALANCE_JSON = """
         {"rsp_cd":"00000","rsp_msg":"ok",
          "Output_0":{"fc_eal_amt":"1500.00","fc_eal_pls_amt":"300.00","pft_rt":"25.00"},
-         "Output_1":[{"iem_cd":"AAPL","iem_nm":"애플","oss_iem_eng_nm":"APPLE INC",
+         "Output_1":[{"iem_cd":"AAPL","iem_nm":"애플",
                       "cns_bse_bnc_qty":"5","fc_avg_phs_pr":"180.00","fc_sec_end_pr":"185.70",
                       "fc_eal_amt":"928.50","fc_eal_pls_amt":"28.50",
                       "cur_cd":"USD","tdt_sby_bse_xcg_rt":"1383.50"}]}

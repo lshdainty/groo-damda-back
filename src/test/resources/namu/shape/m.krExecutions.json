@@ -1,0 +1,79 @@
+{
+  "scenario" : "m.krExecutions",
+  "responses" : [ {
+    "operationId" : "krstockQuoteCurrentExecution",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "Output_0" : [ {
+        "bsop_hour" : "093015",
+        "stck_prpr" : 1007,
+        "prdy_vrss_sign" : "2",
+        "prdy_vrss" : 1021,
+        "prdy_ctrt" : 16.5,
+        "cntg_vol" : 1035,
+        "shnu_cntg_smtn" : 1042,
+        "bidrate" : 19.5,
+        "seln_cntg_smtn" : 1056,
+        "askrate" : 21.5,
+        "stnr_cntg_smtn" : 1070,
+        "unc_rate" : 23.5,
+        "cttr" : 24.5,
+        "askp" : 1091,
+        "bidp" : 1098,
+        "acml_vol" : 1105
+      }, {
+        "bsop_hour" : "093014",
+        "stck_prpr" : 1008,
+        "prdy_vrss_sign" : "5",
+        "prdy_vrss" : 1022,
+        "prdy_ctrt" : 16.75,
+        "cntg_vol" : 1036,
+        "shnu_cntg_smtn" : 1043,
+        "bidrate" : 19.75,
+        "seln_cntg_smtn" : 1057,
+        "askrate" : 21.75,
+        "stnr_cntg_smtn" : 1071,
+        "unc_rate" : 23.75,
+        "cttr" : 24.75,
+        "askp" : 1092,
+        "bidp" : 1099,
+        "acml_vol" : 1106
+      } ],
+      "Output_1" : {
+        "iem_cd" : "005930",
+        "iem_nm" : "KOR_종목명",
+        "toffervol" : 1014,
+        "tbidvol" : 1021,
+        "tbovol" : 1028,
+        "toffersu" : 1035,
+        "tbidsu" : 1042,
+        "tbosu" : 1049,
+        "stck_prpr" : 1056,
+        "prdy_vrss_sign" : "2",
+        "prdy_vrss" : 1070,
+        "acml_vol" : 1077,
+        "stck_oprc" : 1084,
+        "stck_hgpr" : 1091,
+        "stck_lwpr" : 1098,
+        "askp" : 1105,
+        "bidp" : 1112,
+        "cttr" : 29.5,
+        "new_volume" : 30.5,
+        "stck_prdy_clpr" : 1133
+      }
+    }
+  } ],
+  "result" : [ {
+    "price" : "1007",
+    "volume" : "1035",
+    "timestamp" : "2026-10-23T09:30:15+09:00",
+    "currency" : "KRW"
+  }, {
+    "price" : "1008",
+    "volume" : "1036",
+    "timestamp" : "2026-10-23T09:30:14+09:00",
+    "currency" : "KRW"
+  } ]
+}

@@ -1,0 +1,20 @@
+{
+  "scenario" : "q.resolveAccountNo",
+  "responses" : [ {
+    "operationId" : "commonAcctInfo",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "cust_no" : "000123456",
+      "Output_0" : [ {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      }, {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      } ]
+    }
+  } ],
+  "result" : "20212345678"
+}

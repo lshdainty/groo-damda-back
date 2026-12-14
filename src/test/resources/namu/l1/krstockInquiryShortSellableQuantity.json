@@ -1,0 +1,16 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": [
+    {
+      "iem_cd": "005930",
+      "iem_nm": "종목명",
+      "cln_slo_use_pbl_qty": 1014
+    },
+    {
+      "iem_cd": "000660",
+      "iem_nm": "종목명 2",
+      "cln_slo_use_pbl_qty": 1015
+    }
+  ]
+}

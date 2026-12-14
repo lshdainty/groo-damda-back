@@ -1,0 +1,51 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": {
+    "byn_qty_sum": 1000,
+    "fc_byn_amt_sum": 13.5,
+    "sll_qty_sum": 1014,
+    "fc_sll_amt_sum": 15.5,
+    "fc_sby_pls_sum": 16.5,
+    "fc_sby_pft_rt": 17.5,
+    "fc_sdr_xps_sum": 18.5,
+    "fc_rzt_pls_sum": 19.5,
+    "fc_rzt_pft_rt": 20.5
+  },
+  "Output_1": [
+    {
+      "orr_dt": "20261201",
+      "fc_sec_trd_nat_cd": "2",
+      "fc_sec_trd_nat_nm": "외화증권거래국가명",
+      "trd_cur_cd": "USD",
+      "byn_qty": 1028,
+      "byn_uit_pr": 17.5,
+      "fc_byn_amt1": 18.5,
+      "sll_qty": 1049,
+      "sll_uit_pr": 20.5,
+      "fc_sll_amt": 21.5,
+      "fc_sby_pls": 22.5,
+      "fc_sby_pft_rt": 23.5,
+      "fc_sdr_xps": 24.5,
+      "fc_rzt_pls": 25.5,
+      "fc_rzt_pft_rt": 26.5
+    },
+    {
+      "orr_dt": "20261130",
+      "fc_sec_trd_nat_cd": "5",
+      "fc_sec_trd_nat_nm": "외화증권거래국가명 2",
+      "trd_cur_cd": "USD",
+      "byn_qty": 1029,
+      "byn_uit_pr": 17.75,
+      "fc_byn_amt1": 18.75,
+      "sll_qty": 1050,
+      "sll_uit_pr": 20.75,
+      "fc_sll_amt": 21.75,
+      "fc_sby_pls": 22.75,
+      "fc_sby_pft_rt": 23.75,
+      "fc_sdr_xps": 24.75,
+      "fc_rzt_pls": 25.75,
+      "fc_rzt_pft_rt": 26.75
+    }
+  ]
+}

@@ -1,8 +1,10 @@
 package io.groo.damda.securities.client.http;
 
+import io.groo.damda.namu.api.NamuGbStockInquiryApi;
+import io.groo.damda.namu.api.dto.NamuGbStockInquiryApiDto;
 import io.groo.damda.namu.client.NamuHttpClient;
-import io.groo.damda.namu.client.dto.NamuPagedEnvelope;
-import io.groo.damda.namu.dto.NamuAccountDto;
+import io.groo.damda.namu.client.dto.NamuMessage;
+import io.groo.damda.namu.client.dto.NamuResponse;
 import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
 import io.groo.damda.securities.client.ratelimit.TestRateLimiters;
@@ -16,7 +18,8 @@ import io.groo.damda.toss.support.TossUpstreamFixture;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.ParameterizedTypeReference;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -24,7 +27,7 @@ import org.springframework.web.client.RestTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -121,10 +124,9 @@ class ContinuationPagerTest {
             BrokerTokenManager manager = mock(BrokerTokenManager.class);
             given(managers.of(SecuritiesBroker.NAMU)).willReturn(manager);
             given(manager.authHeaders(USER)).willReturn(new HttpHeaders());
-            NamuHttpClient namu = new NamuHttpClient(rt, managers, props, TestRateLimiters.unlimited());
-            ParameterizedTypeReference<NamuPagedEnvelope<NamuAccountDto.GbBalanceSummary, NamuAccountDto.GbHolding>>
-                type = new ParameterizedTypeReference<>() {
-                };
+            NamuGbStockInquiryApi api = new NamuGbStockInquiryApi(
+                new NamuHttpClient(rt, managers, props, TestRateLimiters.unlimited()));
+            var input = new NamuGbStockInquiryApiDto.BalanceRequest("1", "1", "200", "USD", "1");
 
             String url = "https://api.nhplug.com:8443/gbstock/inquiry/v1/balance";
             HttpHeaders more = new HttpHeaders();
@@ -138,14 +140,15 @@ class ContinuationPagerTest {
             server.expect(requestTo(url)).andExpect(header("cts", "K1")).andExpect(header("cts_flag", "Y"))
                 .andRespond(withSuccess(balance("MSFT"), MediaType.APPLICATION_JSON).headers(end));
 
-            ContinuationPager.Collected<NamuAccountDto.GbHolding> all = ContinuationPager.collect((NamuHttpClient.Continuation c) -> {
-                NamuHttpClient.NamuPage<NamuPagedEnvelope<NamuAccountDto.GbBalanceSummary, NamuAccountDto.GbHolding>> p =
-                    namu.exchangePage(USER, "/gbstock/inquiry/v1/balance", Map.of("act_no", "1"), type,
-                        c == null ? null : c.cts(), c == null ? null : c.ctsFlag());
-                return new ContinuationPager.Page<>(p.body().items(), p.next());
-            }, 10);
+            ContinuationPager.Collected<NamuGbStockInquiryApiDto.BalanceOutput1> all = ContinuationPager.collect(
+                (NamuHttpClient.Continuation c) -> {
+                    var p = api.balance(USER, input, c);
+                    return p.toPage(NamuResponse.rows(p.body().output1()));
+                }, 10);
 
-            assertThat(all.items()).extracting(NamuAccountDto.GbHolding::symbol).containsExactly("AAPL", "MSFT");
+            assertThat(all.items()).extracting(NamuGbStockInquiryApiDto.BalanceOutput1::iem_cd)
+                .containsExactly("AAPL", "MSFT");
+            assertThat(all.truncated()).isFalse();
             server.verify();
         }
     }
@@ -225,6 +228,62 @@ class ContinuationPagerTest {
             assertThat(new NamuHttpClient.NamuPage<>(null, " ", "Y").next()).isNull();
             assertThat(new NamuHttpClient.NamuPage<>(null, "K", "y").next())
                 .isEqualTo(new NamuHttpClient.Continuation("K", "y"));
+        }
+    }
+
+    @Nested
+    @DisplayName("나무 — 응답코드로만 알리는 연속조회(00165 · 00218 · XA109)")
+    class NamuResponseCode {
+
+        @Test
+        @DisplayName("세 코드만 연속조회 코드다 — 앞뒤 공백은 무시, 성공 코드(00000 · 00166)와 null 은 아니다")
+        void codes() {
+            assertThat(ContinuationPager.NAMU_CONTINUATION_CODES).containsExactlyInAnyOrder("00165", "00218", "XA109");
+            assertThat(ContinuationPager.isNamuContinuationCode(" 00165 ")).isTrue();
+            assertThat(ContinuationPager.isNamuContinuationCode("XA109")).isTrue();
+            assertThat(ContinuationPager.isNamuContinuationCode("00000")).isFalse();
+            assertThat(ContinuationPager.isNamuContinuationCode("00166")).isFalse();
+            assertThat(ContinuationPager.isNamuContinuationCode(null)).isFalse();
+        }
+
+        @ParameterizedTest(name = "{0} — 첫 쪽까지만 읽고 잘렸다고 알린다")
+        @ValueSource(strings = {"00165", "00218", "XA109"})
+        @DisplayName("헤더 표가 없는데 코드가 연속조회를 말하면 — 따라갈 수 없으니 잘림")
+        void codeOnlyContinuationIsTruncated(String code) {
+            AtomicInteger calls = new AtomicInteger();
+            ContinuationPager.Collected<String> all = ContinuationPager.<String, String>collect(t -> {
+                calls.incrementAndGet();
+                return ContinuationPager.namuPage(List.of("a", "b"), null, code);
+            }, 10);
+
+            assertThat(all.items()).containsExactly("a", "b");
+            assertThat(all.pages()).isEqualTo(1);
+            assertThat(all.truncated()).isTrue();
+            assertThat(calls).hasValue(1);
+        }
+
+        @Test
+        @DisplayName("헤더 표가 있으면 코드와 상관없이 따라간다 — 마지막 쪽의 성공 코드는 잘림이 아니다")
+        void headerWinsAndSuccessCodeEnds() {
+            ContinuationPager.Collected<String> all = ContinuationPager.<String, String>collect(t -> t == null
+                ? ContinuationPager.namuPage(List.of("a"), "K1", "00165")
+                : ContinuationPager.namuPage(List.of("b"), null, "00000"), 10);
+
+            assertThat(all.items()).containsExactly("a", "b");
+            assertThat(all.truncated()).isFalse();
+        }
+
+        @Test
+        @DisplayName("NamuPage.toPage — 응답 본문의 코드(top-level 이 없으면 message.msg_code)로 판정한다")
+        void namuPageUsesEffectiveCode() {
+            var body = new NamuGbStockInquiryApiDto.MarginResponse(null, null,
+                new NamuMessage("XA109", "모의투자 연속조회"), List.of());
+            ContinuationPager.Page<String, NamuHttpClient.Continuation> page =
+                new NamuHttpClient.NamuPage<>(body, null, null).toPage(List.of("x"));
+
+            assertThat(page.next()).isNull();
+            assertThat(page.moreUnreachable()).isTrue();
+            assertThat(new NamuHttpClient.NamuPage<>(body, "K", "Y").toPage(List.of("x")).moreUnreachable()).isFalse();
         }
     }
 

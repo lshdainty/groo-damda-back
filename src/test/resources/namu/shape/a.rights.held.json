@@ -1,0 +1,100 @@
+{
+  "scenario" : "a.rights.held",
+  "responses" : [ {
+    "operationId" : "commonAcctInfo",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "cust_no" : "000123456",
+      "Output_0" : [ {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      }, {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      } ]
+    }
+  }, {
+    "operationId" : "krstockInquiryRightsHeld",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "Output_0" : {
+        "sta_dt" : "20261201"
+      },
+      "Output_1" : [ {
+        "iem_cd" : "005930",
+        "bse_dt" : "20261201",
+        "rit_tp_cd" : "2",
+        "hld_qty" : 1021,
+        "aloc_bse_pr" : 1028,
+        "req_amt" : 1035,
+        "aloc_amt_pym_dt" : "20261201",
+        "ltg_dt" : "20261201",
+        "req_yn" : "Y",
+        "iem_nm" : "종목명",
+        "ldg_brw_dit_cd" : "2",
+        "cln_dit_cd" : "2",
+        "aloc_qty" : 1084,
+        "req_end_dt" : "20261201",
+        "req_qty" : 1098,
+        "rit_aloc_amt" : 1105,
+        "ltg_iem_cd" : "2",
+        "pcs_yn" : "Y",
+        "hdd_yn" : "Y",
+        "bkg_sta_dt" : "20261201",
+        "bkg_end_dt" : "20261201",
+        "rrs_itn_rtn_end_dt" : "20261201",
+        "byn_cim_rtn_end_dt" : "20261201"
+      }, {
+        "iem_cd" : "000660",
+        "bse_dt" : "20261130",
+        "rit_tp_cd" : "5",
+        "hld_qty" : 1022,
+        "aloc_bse_pr" : 1029,
+        "req_amt" : 1036,
+        "aloc_amt_pym_dt" : "20261130",
+        "ltg_dt" : "20261130",
+        "req_yn" : "Y",
+        "iem_nm" : "종목명 2",
+        "ldg_brw_dit_cd" : "5",
+        "cln_dit_cd" : "5",
+        "aloc_qty" : 1085,
+        "req_end_dt" : "20261130",
+        "req_qty" : 1099,
+        "rit_aloc_amt" : 1106,
+        "ltg_iem_cd" : "5",
+        "pcs_yn" : "Y",
+        "hdd_yn" : "Y",
+        "bkg_sta_dt" : "20261130",
+        "bkg_end_dt" : "20261130",
+        "rrs_itn_rtn_end_dt" : "20261130",
+        "byn_cim_rtn_end_dt" : "20261130"
+      } ]
+    }
+  } ],
+  "result" : {
+    "items" : [ {
+      "symbol" : "005930",
+      "name" : "종목명",
+      "typeCode" : "2",
+      "typeName" : null,
+      "baseDate" : "2026-12-01",
+      "quantity" : "1021",
+      "amount" : "1105",
+      "payDate" : "2026-12-01"
+    }, {
+      "symbol" : "000660",
+      "name" : "종목명 2",
+      "typeCode" : "5",
+      "typeName" : null,
+      "baseDate" : "2026-11-30",
+      "quantity" : "1022",
+      "amount" : "1106",
+      "payDate" : "2026-11-30"
+    } ],
+    "truncated" : false
+  }
+}

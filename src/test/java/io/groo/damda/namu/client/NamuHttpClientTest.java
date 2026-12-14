@@ -5,11 +5,10 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.groo.core.exception.ExternalServiceException;
-import io.groo.damda.namu.client.dto.NamuEnvelope;
-import io.groo.damda.namu.client.dto.NamuListEnvelope;
-import io.groo.damda.namu.client.dto.NamuPagedEnvelope;
-import io.groo.damda.namu.dto.NamuAccountDto;
-import io.groo.damda.namu.dto.NamuMarketDto;
+import io.groo.damda.namu.api.dto.NamuCommonApiDto;
+import io.groo.damda.namu.api.dto.NamuGbStockInquiryApiDto;
+import io.groo.damda.namu.api.dto.NamuKrStockQuoteApiDto;
+import io.groo.damda.namu.client.dto.NamuResponse;
 import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
 import io.groo.damda.securities.client.http.BrokerRateLimitException;
@@ -29,7 +28,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -76,16 +74,12 @@ class NamuHttpClientTest {
 
     private static final String BASE = "https://api.nhplug.com:8443";
 
-    private static final ParameterizedTypeReference<NamuEnvelope<NamuMarketDto.KrPrice>> KR_PRICE =
-        new ParameterizedTypeReference<>() {
-        };
-    private static final ParameterizedTypeReference<NamuListEnvelope<NamuAccountDto.Account>> ACCOUNTS =
-        new ParameterizedTypeReference<>() {
-        };
-    private static final ParameterizedTypeReference<
-        NamuPagedEnvelope<NamuAccountDto.GbBalanceSummary, NamuAccountDto.GbHolding>> GB_BALANCE =
-        new ParameterizedTypeReference<>() {
-        };
+    /** L1 원본 봉투 — 국내 현재가 · 계좌목록 · 해외 잔고. 봉투 판정(성공 · 실패)은 어느 봉투든 같다. */
+    private static final Class<NamuKrStockQuoteApiDto.CurrentPriceResponse> KR_PRICE =
+        NamuKrStockQuoteApiDto.CurrentPriceResponse.class;
+    private static final Class<NamuCommonApiDto.AcctInfoResponse> ACCOUNTS = NamuCommonApiDto.AcctInfoResponse.class;
+    private static final Class<NamuGbStockInquiryApiDto.BalanceResponse> GB_BALANCE =
+        NamuGbStockInquiryApiDto.BalanceResponse.class;
 
     @Mock private BrokerTokenManagers tokenManagers;
     @Mock private BrokerTokenManager tokenManager;
@@ -130,12 +124,12 @@ class NamuHttpClientTest {
                          "prdy_vrss_sign":"2","prdy_vrss":"500","prdy_ctrt":"0.72"}}
             """);
 
-        NamuMarketDto.KrPrice p = sut.postObject(1L, "/krstock/quote/v1/currentPrice",
-            Map.of("market_cd", "KRX", "iem_cd", "005930"), KR_PRICE);
+        NamuKrStockQuoteApiDto.CurrentPriceOutput0 p = sut.call(1L, "/krstock/quote/v1/currentPrice",
+            Map.of("market_cd", "KRX", "iem_cd", "005930"), KR_PRICE).output0();
 
         assertThat(p).isNotNull();
-        assertThat(p.price()).isEqualTo("70000");
-        assertThat(p.changeRate()).isEqualTo("0.72");
+        assertThat(p.stck_prpr()).isEqualByComparingTo("70000");
+        assertThat(p.prdy_ctrt()).isEqualByComparingTo("0.72");
         server.verify();
     }
 
@@ -148,10 +142,10 @@ class NamuHttpClientTest {
                          {"acct_no":"12345678-02","acct_type":"22"}]}
             """);
 
-        List<NamuAccountDto.Account> accounts = sut.postList(1L, "/n2/acctinfo", Map.of(), ACCOUNTS);
+        List<NamuCommonApiDto.AcctInfoOutput0> accounts = sut.call(1L, "/n2/acctinfo", Map.of(), ACCOUNTS).output0();
 
         assertThat(accounts).hasSize(2);
-        assertThat(accounts.get(0).accountNo()).isEqualTo("12345678-01");
+        assertThat(accounts.get(0).acct_no()).isEqualTo("12345678-01");
         server.verify();
     }
 
@@ -162,23 +156,23 @@ class NamuHttpClientTest {
             {"rsp_cd":"00000","rsp_msg":"ok",
              "Output_0":{"tot_aet_amt":"2000000","fc_eal_amt":"1500.00",
                          "fc_eal_pls_amt":"300.00","pft_rt":"25.00"},
-             "Output_1":[{"iem_cd":"AAPL","iem_nm":"애플","oss_iem_eng_nm":"APPLE INC",
+             "Output_1":[{"iem_cd":"AAPL","iem_nm":"애플",
                           "cns_bse_bnc_qty":"5","fc_avg_phs_pr":"180.00",
                           "fc_sec_end_pr":"185.70","fc_eal_amt":"928.50",
                           "fc_eal_pls_amt":"28.50","krw_eal_amt":"1284000",
                           "cur_cd":"USD","tdt_sby_bse_xcg_rt":"1383.50"}]}
             """);
 
-        NamuPagedEnvelope<NamuAccountDto.GbBalanceSummary, NamuAccountDto.GbHolding> res =
-            sut.exchange(1L, "/gbstock/inquiry/v1/balance", Map.of("act_no", "12345678-01"), GB_BALANCE);
+        NamuGbStockInquiryApiDto.BalanceResponse res =
+            sut.call(1L, "/gbstock/inquiry/v1/balance", Map.of("act_no", "12345678-01"), GB_BALANCE);
 
-        assertThat(res.summary()).isNotNull();
-        assertThat(res.summary().evalAmountSum()).isEqualTo("1500.00");
-        assertThat(res.items()).singleElement().satisfies(h -> {
-            assertThat(h.symbol()).isEqualTo("AAPL");
+        assertThat(res.output0()).isNotNull();
+        assertThat(res.output0().fc_eal_amt()).isEqualByComparingTo("1500.00");
+        assertThat(res.output1()).singleElement().satisfies(h -> {
+            assertThat(h.iem_cd()).isEqualTo("AAPL");
             // 환율·통화는 요약이 아니라 종목 행에 있다 — 종목마다 통화가 달라서다.
-            assertThat(h.currency()).isEqualTo("USD");
-            assertThat(h.baseExchangeRate()).isEqualTo("1383.50");
+            assertThat(h.cur_cd()).isEqualTo("USD");
+            assertThat(h.tdt_sby_bse_xcg_rt()).isEqualByComparingTo("1383.50");
         });
         server.verify();
     }
@@ -189,7 +183,7 @@ class NamuHttpClientTest {
         expect("/krstock/quote/v1/currentPrice",
             "{\"rsp_cd\":\"40010\",\"rsp_msg\":\"권한이 없습니다.\",\"Output_0\":null}");
 
-        assertThatThrownBy(() -> sut.postObject(1L, "/krstock/quote/v1/currentPrice",
+        assertThatThrownBy(() -> sut.call(1L, "/krstock/quote/v1/currentPrice",
                 Map.of("iem_cd", "005930"), KR_PRICE))
             .isInstanceOf(ExternalServiceException.class);
     }
@@ -200,8 +194,8 @@ class NamuHttpClientTest {
         expect("/krstock/quote/v1/currentPrice",
             "{\"rsp_cd\":\"00000\",\"rsp_msg\":\"ok\",\"Output_0\":null}");
 
-        assertThat(sut.postObject(1L, "/krstock/quote/v1/currentPrice",
-            Map.of("iem_cd", "000000"), KR_PRICE)).isNull();
+        assertThat(sut.call(1L, "/krstock/quote/v1/currentPrice",
+            Map.of("iem_cd", "000000"), KR_PRICE).output0()).isNull();
     }
 
     @Test
@@ -212,8 +206,8 @@ class NamuHttpClientTest {
              "Output_0":{"iem_cd":"005930","stck_prpr":"70000","brand_new":"y"}}
             """);
 
-        assertThat(sut.postObject(1L, "/krstock/quote/v1/currentPrice",
-            Map.of("iem_cd", "005930"), KR_PRICE).price()).isEqualTo("70000");
+        assertThat(sut.call(1L, "/krstock/quote/v1/currentPrice",
+            Map.of("iem_cd", "005930"), KR_PRICE).output0().stck_prpr()).isEqualByComparingTo("70000");
     }
 
     @Test
@@ -226,7 +220,7 @@ class NamuHttpClientTest {
             .andRespond(withSuccess("{\"rsp_cd\":\"00000\",\"rsp_msg\":\"ok\",\"Output_0\":null}",
                 MediaType.APPLICATION_JSON));
 
-        sut.postObject(1L, "/krstock/quote/v1/currentPrice", Map.of("iem_cd", "005930"), KR_PRICE);
+        sut.call(1L, "/krstock/quote/v1/currentPrice", Map.of("iem_cd", "005930"), KR_PRICE);
         server.verify();
     }
 
@@ -239,8 +233,8 @@ class NamuHttpClientTest {
             .andRespond(withSuccess("{\"rsp_cd\":\"00000\",\"rsp_msg\":\"ok\","
                 + "\"Output_0\":{\"stck_prpr\":\"70000\"}}", MediaType.APPLICATION_JSON));
 
-        assertThat(sut.postObject(1L, "/krstock/quote/v1/currentPrice",
-            Map.of("iem_cd", "005930"), KR_PRICE).price()).isEqualTo("70000");
+        assertThat(sut.call(1L, "/krstock/quote/v1/currentPrice",
+            Map.of("iem_cd", "005930"), KR_PRICE).output0().stck_prpr()).isEqualByComparingTo("70000");
 
         org.mockito.Mockito.verify(tokenManager).invalidateOnUnauthorized(1L);
         server.verify();
@@ -253,7 +247,7 @@ class NamuHttpClientTest {
         server.expect(requestTo(BASE + "/krstock/quote/v1/currentPrice"))
             .andRespond(withUnauthorizedRequest());
 
-        assertThatThrownBy(() -> sut.postObject(1L, "/krstock/quote/v1/currentPrice",
+        assertThatThrownBy(() -> sut.call(1L, "/krstock/quote/v1/currentPrice",
                 Map.of("iem_cd", "005930"), KR_PRICE))
             .isInstanceOf(ExternalServiceException.class);
 
@@ -269,7 +263,7 @@ class NamuHttpClientTest {
                 .body("{\"rsp_cd\":\"IGW42902\",\"rsp_msg\":\"유량 제한\"}")
                 .contentType(MediaType.APPLICATION_JSON));
 
-        assertThatThrownBy(() -> sut.postObject(1L, "/krstock/quote/v1/currentPrice",
+        assertThatThrownBy(() -> sut.call(1L, "/krstock/quote/v1/currentPrice",
                 Map.of("iem_cd", "005930"), KR_PRICE))
             .isInstanceOf(ExternalServiceException.class);
 
@@ -284,7 +278,7 @@ class NamuHttpClientTest {
         expect("/krstock/inquiry/v1/balance",
             "{\"rsp_cd\":\"11165\",\"rsp_msg\":\"계좌번호를 잘못 입력하셨습니다.\",\"Output_0\":null}");
 
-        assertThatThrownBy(() -> sut.postObject(1L, "/krstock/inquiry/v1/balance",
+        assertThatThrownBy(() -> sut.call(1L, "/krstock/inquiry/v1/balance",
                 Map.of("act_no", "12345678-01"), KR_PRICE))
             .isInstanceOf(ExternalServiceException.class);
 
@@ -300,7 +294,7 @@ class NamuHttpClientTest {
                 throw new java.net.SocketTimeoutException("Read timed out");
             });
 
-        assertThatThrownBy(() -> sut.postObject(1L, "/krstock/quote/v1/currentPrice",
+        assertThatThrownBy(() -> sut.call(1L, "/krstock/quote/v1/currentPrice",
                 Map.of("iem_cd", "005930"), KR_PRICE))
             .isInstanceOf(ExternalServiceException.class);
 
@@ -319,11 +313,11 @@ class NamuHttpClientTest {
                           "tdt_sby_bse_xcg_rt":"1383.50"}]}
             """);
 
-        NamuPagedEnvelope<NamuAccountDto.GbBalanceSummary, NamuAccountDto.GbHolding> res =
-            sut.exchange(1L, "/gbstock/inquiry/v1/balance", Map.of("act_no", "12345678-01"), GB_BALANCE);
+        NamuGbStockInquiryApiDto.BalanceResponse res =
+            sut.call(1L, "/gbstock/inquiry/v1/balance", Map.of("act_no", "12345678-01"), GB_BALANCE);
 
-        assertThat(res.summary().evalAmountSum()).isEqualTo("1500.00");
-        assertThat(res.items()).hasSize(1);
+        assertThat(res.output0().fc_eal_amt()).isEqualByComparingTo("1500.00");
+        assertThat(res.output1()).hasSize(1);
     }
 
     @Test
@@ -332,12 +326,12 @@ class NamuHttpClientTest {
         expect("/gbstock/inquiry/v1/balance",
             "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"조회할 내역이 없습니다.\",\"Output_0\":null,\"Output_1\":null}");
 
-        NamuPagedEnvelope<NamuAccountDto.GbBalanceSummary, NamuAccountDto.GbHolding> res =
-            sut.exchange(1L, "/gbstock/inquiry/v1/balance", Map.of("act_no", "12345678-01"), GB_BALANCE);
+        NamuGbStockInquiryApiDto.BalanceResponse res =
+            sut.call(1L, "/gbstock/inquiry/v1/balance", Map.of("act_no", "12345678-01"), GB_BALANCE);
 
-        // 페이로드가 비어도 파싱이 안전해야 한다 — 요약 null, 목록은 빈 리스트.
-        assertThat(res.summary()).isNull();
-        assertThat(res.items()).isEmpty();
+        // 페이로드가 비어도 파싱이 안전해야 한다 — 요약 null, 목록도 null(블록이 안 왔다 = 빈 목록).
+        assertThat(res.output0()).isNull();
+        assertThat(NamuResponse.rows(res.output1())).isEmpty();
     }
 
     @Test
@@ -347,8 +341,8 @@ class NamuHttpClientTest {
             "{\"rsp_cd\":\"00999\",\"rsp_msg\":\"조회가 완료되었습니다.\","
                 + "\"Output_0\":{\"stck_prpr\":\"70000\"}}");
 
-        assertThat(sut.postObject(1L, "/krstock/quote/v1/currentPrice",
-            Map.of("iem_cd", "005930"), KR_PRICE).price()).isEqualTo("70000");
+        assertThat(sut.call(1L, "/krstock/quote/v1/currentPrice",
+            Map.of("iem_cd", "005930"), KR_PRICE).output0().stck_prpr()).isEqualByComparingTo("70000");
     }
 
     @Test
@@ -357,7 +351,7 @@ class NamuHttpClientTest {
         expect("/krstock/quote/v1/currentPrice",
             "{\"rsp_cd\":\"00165\",\"rsp_msg\":\"조회가 계속됩니다.\",\"Output_0\":null}");
 
-        assertThatThrownBy(() -> sut.postObject(1L, "/krstock/quote/v1/currentPrice",
+        assertThatThrownBy(() -> sut.call(1L, "/krstock/quote/v1/currentPrice",
                 Map.of("iem_cd", "005930"), KR_PRICE))
             .isInstanceOf(ExternalServiceException.class);
     }
@@ -369,8 +363,8 @@ class NamuHttpClientTest {
             "{\"rsp_cd\":\"00999\",\"rsp_msg\":\"처리됨\","
                 + "\"Output_0\":{\"stck_prpr\":\"70000\"}}");
 
-        assertThat(sut.postObject(1L, "/krstock/quote/v1/currentPrice",
-            Map.of("iem_cd", "005930"), KR_PRICE).price()).isEqualTo("70000");
+        assertThat(sut.call(1L, "/krstock/quote/v1/currentPrice",
+            Map.of("iem_cd", "005930"), KR_PRICE).output0().stck_prpr()).isEqualByComparingTo("70000");
     }
 
     @Test
@@ -381,8 +375,8 @@ class NamuHttpClientTest {
              "message":{"msg_code":"MSG0001","usr_msg":"정상 처리되었습니다."}}
             """);
 
-        assertThat(sut.postObject(1L, "/krstock/quote/v1/currentPrice",
-            Map.of("iem_cd", "005930"), KR_PRICE).price()).isEqualTo("70000");
+        assertThat(sut.call(1L, "/krstock/quote/v1/currentPrice",
+            Map.of("iem_cd", "005930"), KR_PRICE).output0().stck_prpr()).isEqualByComparingTo("70000");
     }
 
     @Test
@@ -392,7 +386,7 @@ class NamuHttpClientTest {
             {"message":{"msg_code":"MSG9999","usr_msg":"종목코드를 입력하세요."}}
             """);
 
-        assertThatThrownBy(() -> sut.postObject(1L, "/krstock/quote/v1/currentPrice",
+        assertThatThrownBy(() -> sut.call(1L, "/krstock/quote/v1/currentPrice",
                 Map.of("iem_cd", ""), KR_PRICE))
             .isInstanceOf(ExternalServiceException.class);
     }
@@ -405,8 +399,8 @@ class NamuHttpClientTest {
              "message":{"msg_code":"MSG0002","usr_msg":"조회가 완료되었습니다."}}
             """);
 
-        assertThat(sut.postObject(1L, "/krstock/quote/v1/currentPrice",
-            Map.of("iem_cd", "005930"), KR_PRICE)).isNull();
+        assertThat(sut.call(1L, "/krstock/quote/v1/currentPrice",
+            Map.of("iem_cd", "005930"), KR_PRICE).output0()).isNull();
     }
 
     @Test
@@ -415,7 +409,7 @@ class NamuHttpClientTest {
         server.expect(requestTo(BASE + "/krstock/quote/v1/currentPrice"))
             .andRespond(withServerError().body("{\"detail\":\"internal\"}"));
 
-        assertThatThrownBy(() -> sut.postObject(1L, "/krstock/quote/v1/currentPrice",
+        assertThatThrownBy(() -> sut.call(1L, "/krstock/quote/v1/currentPrice",
                 Map.of("iem_cd", "005930"), KR_PRICE))
             .isInstanceOf(ExternalServiceException.class)
             .hasMessageNotContaining("internal");
@@ -424,7 +418,7 @@ class NamuHttpClientTest {
     private static final String QUOTE_PATH = "/krstock/quote/v1/currentPrice";
 
     private Throwable callQuote() {
-        return catchThrowable(() -> sut.postObject(1L, QUOTE_PATH, Map.of("iem_cd", "005930"), KR_PRICE));
+        return catchThrowable(() -> sut.call(1L, QUOTE_PATH, Map.of("iem_cd", "005930"), KR_PRICE));
     }
 
     private static void assertCode(Throwable t, io.groo.damda.common.exception.DeskErrorCode expected) {
@@ -516,7 +510,7 @@ class NamuHttpClientTest {
         blank.setEnvironment(null);
         NamuHttpClient unconfigured = new NamuHttpClient(restTemplate, tokenManagers, blank, TestRateLimiters.unlimited());
 
-        assertThatThrownBy(() -> unconfigured.postObject(1L, "/x", Map.of(), KR_PRICE))
+        assertThatThrownBy(() -> unconfigured.call(1L, "/x", Map.of(), KR_PRICE))
             .isInstanceOf(ExternalServiceException.class);
     }
 
@@ -540,7 +534,7 @@ class NamuHttpClientTest {
                             + "\",\"acct_no\":\"" + ACCT_NO + "\"}"));
 
                 Throwable thrown = catchThrowable(
-                    () -> sut.postList(1L, "/n2/acctinfo", Map.of(), ACCOUNTS));
+                    () -> sut.call(1L, "/n2/acctinfo", Map.of(), ACCOUNTS));
 
                 assertThat(thrown).isInstanceOf(ExternalServiceException.class);
                 // core 의 GlobalExceptionHandler 는 이 예외를 객체째 찍는다 — cause 사슬까지 봐야 한다.
@@ -564,7 +558,7 @@ class NamuHttpClientTest {
                 expect("/n2/acctinfo", "{\"rsp_cd\":\"40010\",\"rsp_msg\":\"계좌번호 "
                     + ACCT_NO + " 를 확인하세요\",\"Output_0\":[]}");
 
-                assertThatThrownBy(() -> sut.postList(1L, "/n2/acctinfo", Map.of(), ACCOUNTS))
+                assertThatThrownBy(() -> sut.call(1L, "/n2/acctinfo", Map.of(), ACCOUNTS))
                     .isInstanceOf(ExternalServiceException.class);
 
                 assertThat(messagesOf(appender))
@@ -634,7 +628,7 @@ class NamuHttpClientTest {
         }
 
         private Throwable call() {
-            return catchThrowable(() -> limited.postObject(1L, QUOTE_PATH, Map.of("iem_cd", "005930"), KR_PRICE));
+            return catchThrowable(() -> limited.call(1L, QUOTE_PATH, Map.of("iem_cd", "005930"), KR_PRICE));
         }
 
         private void expectOk() {
@@ -684,7 +678,7 @@ class NamuHttpClientTest {
             expectOk();
             assertThat(call()).isNull();
 
-            Throwable t = catchThrowable(() -> limited.postObject(1L, QUOTE_PATH, Map.of("iem_cd", "005930"),
+            Throwable t = catchThrowable(() -> limited.call(1L, QUOTE_PATH, Map.of("iem_cd", "005930"),
                 KR_PRICE, Duration.ofMillis(300)));
 
             assertThat(t).isInstanceOf(BrokerRateLimitException.class);
@@ -734,7 +728,7 @@ class NamuHttpClientTest {
             expectOk();
 
             assertThat(call()).isInstanceOf(BrokerRateLimitException.class);
-            assertThat(catchThrowable(() -> limited.postObject(2L, QUOTE_PATH, Map.of("iem_cd", "005930"), KR_PRICE)))
+            assertThat(catchThrowable(() -> limited.call(2L, QUOTE_PATH, Map.of("iem_cd", "005930"), KR_PRICE)))
                 .isNull();
             server.verify();
         }
@@ -772,9 +766,9 @@ class NamuHttpClientTest {
                 {"rsp_cd":"13578","rsp_msg":"조회할 내역이 없습니다.","Output_0":null,"Output_1":null}
                 """, MediaType.APPLICATION_JSON));
 
-            assertThat(catchThrowable(() -> limited.exchangePage(1L, "/gbstock/inquiry/v1/balance",
-                Map.of("act_no", "1"), GB_BALANCE, null, null))).isNull();
-            assertThat(catchThrowable(() -> limited.exchange(1L, "/gbstock/inquiry/v1/balance",
+            assertThat(catchThrowable(() -> limited.callPage(1L, "/gbstock/inquiry/v1/balance",
+                Map.of("act_no", "1"), GB_BALANCE, null))).isNull();
+            assertThat(catchThrowable(() -> limited.call(1L, "/gbstock/inquiry/v1/balance",
                 Map.of("act_no", "1"), GB_BALANCE))).isInstanceOf(BrokerRateLimitException.class);
             server.verify();
         }

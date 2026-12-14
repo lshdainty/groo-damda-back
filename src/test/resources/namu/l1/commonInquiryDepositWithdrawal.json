@@ -1,0 +1,26 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": [
+    {
+      "trd_dt": "20261201",
+      "trd_amt": 13.5,
+      "trd_af_dca": 14.5,
+      "opi_cus_fnm": "상대고객성명",
+      "sps_cd_krl_anm": "적요코드한글약명",
+      "act_trd_tp_nm": "계좌거래유형명",
+      "cli_pe_fnm": "의뢰인성명",
+      "ral_trd_dt": "20261201"
+    },
+    {
+      "trd_dt": "20261130",
+      "trd_amt": 13.75,
+      "trd_af_dca": 14.75,
+      "opi_cus_fnm": "상대고객성명 2",
+      "sps_cd_krl_anm": "적요코드한글약명 2",
+      "act_trd_tp_nm": "계좌거래유형명 2",
+      "cli_pe_fnm": "의뢰인성명 2",
+      "ral_trd_dt": "20261130"
+    }
+  ]
+}

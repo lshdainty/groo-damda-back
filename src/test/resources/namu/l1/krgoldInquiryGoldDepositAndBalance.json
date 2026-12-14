@@ -1,0 +1,46 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": {
+    "dca": 1000,
+    "nxt_dd_dca": 1007,
+    "nxt2_dd_dca": 1014,
+    "nas_amt": 1021,
+    "tot_aet_amt": 1028,
+    "tot_byn_amt": 1035,
+    "tot_eal_amt": 1042,
+    "orr_pbl_amt4": 1049
+  },
+  "Output_1": [
+    {
+      "iem_nm": "종목명",
+      "iem_cd": "M04020000",
+      "tp_cd_nm": "유형코드명",
+      "itg_bnc_qty": 15.5,
+      "ny_stl_qty": 16.5,
+      "rsdl_qty": 17.5,
+      "phs_pr": 1042,
+      "now_pr": 1049,
+      "eal_amt": 1056,
+      "eal_pls_amt": 1063,
+      "sll_amt": 1070,
+      "sll_pls_amt": 1077,
+      "pft_rt": 24.5
+    },
+    {
+      "iem_nm": "종목명 2",
+      "iem_cd": "M04020100",
+      "tp_cd_nm": "유형코드명 2",
+      "itg_bnc_qty": 15.75,
+      "ny_stl_qty": 16.75,
+      "rsdl_qty": 17.75,
+      "phs_pr": 1043,
+      "now_pr": 1050,
+      "eal_amt": 1057,
+      "eal_pls_amt": 1064,
+      "sll_amt": 1071,
+      "sll_pls_amt": 1078,
+      "pft_rt": 24.75
+    }
+  ]
+}

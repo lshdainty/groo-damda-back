@@ -1,0 +1,49 @@
+{
+  "scenario" : "m.etfComponents",
+  "responses" : [ {
+    "operationId" : "krstockQuoteEtfComponents",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "Output_0" : [ {
+        "iem_cd" : "005930",
+        "iem_nm" : "종목명",
+        "stck_prpr" : 1014,
+        "prdy_vrss_sign" : "2",
+        "prdy_vrss" : 1028,
+        "prdy_ctrt" : 17.5,
+        "cu_unit" : 18.5,
+        "totprice" : 1049,
+        "vol" : 20.5,
+        "vltn_amt" : 21.5
+      }, {
+        "iem_cd" : "000660",
+        "iem_nm" : "종목명 2",
+        "stck_prpr" : 1015,
+        "prdy_vrss_sign" : "5",
+        "prdy_vrss" : 1029,
+        "prdy_ctrt" : 17.75,
+        "cu_unit" : 18.75,
+        "totprice" : 1050,
+        "vol" : 20.75,
+        "vltn_amt" : 21.75
+      } ]
+    }
+  } ],
+  "result" : [ {
+    "symbol" : "000660",
+    "name" : "종목명 2",
+    "weight" : "20.75",
+    "price" : "1015",
+    "changeRate" : "17.75",
+    "changeSign" : "5"
+  }, {
+    "symbol" : "005930",
+    "name" : "종목명",
+    "weight" : "20.5",
+    "price" : "1014",
+    "changeRate" : "17.5",
+    "changeSign" : "2"
+  } ]
+}

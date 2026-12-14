@@ -1,0 +1,46 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": [
+    {
+      "cur_cd": "USD",
+      "dca": 1007,
+      "orr_wtm": 1014,
+      "ect_mgg_amt": 1021,
+      "drn_pbl_amt": 1028,
+      "fc_dca": 17.5,
+      "fc_mgg_amt": 18.5,
+      "ect_mgg_fc_amt": 19.5,
+      "fc_drn_pbl_amt": 20.5,
+      "sby_bse_xcg_rt": 21.5,
+      "fc_rba": 22.5,
+      "rba": 1077,
+      "fc_rvb_odu_fee": 24.5,
+      "rvb_odu_fee": 1091,
+      "stl_af_dca": 1098,
+      "stl_af_drn_pbl_amt": 1105,
+      "stl_af_fc_dca": 28.5,
+      "stl_af_fc_drn_pbl_amt": 29.5
+    },
+    {
+      "cur_cd": "USD",
+      "dca": 1008,
+      "orr_wtm": 1015,
+      "ect_mgg_amt": 1022,
+      "drn_pbl_amt": 1029,
+      "fc_dca": 17.75,
+      "fc_mgg_amt": 18.75,
+      "ect_mgg_fc_amt": 19.75,
+      "fc_drn_pbl_amt": 20.75,
+      "sby_bse_xcg_rt": 21.75,
+      "fc_rba": 22.75,
+      "rba": 1078,
+      "fc_rvb_odu_fee": 24.75,
+      "rvb_odu_fee": 1092,
+      "stl_af_dca": 1099,
+      "stl_af_drn_pbl_amt": 1106,
+      "stl_af_fc_dca": 28.75,
+      "stl_af_fc_drn_pbl_amt": 29.75
+    }
+  ]
+}

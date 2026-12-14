@@ -2,17 +2,17 @@ package io.groo.damda.namu.service;
 
 import io.groo.core.exception.InvalidValueException;
 import io.groo.damda.common.exception.DeskErrorCode;
+import io.groo.damda.namu.api.NamuCommonApi;
+import io.groo.damda.namu.api.NamuKrStockInquiryApi;
+import io.groo.damda.namu.api.dto.NamuCommonApiDto;
+import io.groo.damda.namu.api.dto.NamuKrStockInquiryApiDto;
 import io.groo.damda.namu.client.NamuHttpClient;
-import io.groo.damda.securities.client.http.BrokerRateLimitException;
-import io.groo.damda.namu.client.dto.NamuEnvelope;
-import io.groo.damda.namu.client.dto.NamuListEnvelope;
-import io.groo.damda.namu.client.dto.NamuPagedEnvelope;
-import io.groo.damda.namu.dto.NamuAccountDetailDto;
 import io.groo.damda.namu.client.dto.NamuResponse;
+import io.groo.damda.namu.dto.NamuAccountDetailDto;
+import io.groo.damda.securities.client.http.ContinuationPager;
 import io.groo.damda.securities.config.NamuProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -20,25 +20,21 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /**
- * {@link NamuAccountDetailQueryService} 구현. 응답 칸은 모두 null 허용이고 숫자는 문자열 그대로다.
+ * {@link NamuAccountDetailQueryService} 구현. 응답 칸은 모두 null 허용이고 숫자는 문자열이다.
+ *
+ * <p>실현손익은 나무가 권장하는 <b>국내 · 해외 통합 API</b>({@code /common/inquiry/v1/tradingPnl} · {@code periodPnl})로
+ * 부른다. 예전 국내 {@code /krstock/inquiry/v1/tradingPnl} · 해외 {@code /gbstock/inquiry/v1/periodPnl} 와 <b>블록 순서가
+ * 반대</b>다 — 통합 API 는 {@code Output_0}=목록(배열) · {@code Output_1}=합계(객체)다(common llms-full).
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQueryService {
-
-    private static final String ASSET_PATH = "/krstock/inquiry/v1/assetStatus";
-    private static final String KR_PNL_PATH = "/krstock/inquiry/v1/tradingPnl";
-    private static final String GB_PNL_PATH = "/gbstock/inquiry/v1/periodPnl";
-    private static final String RIGHTS_SCHEDULED_PATH = "/krstock/inquiry/v1/rightsScheduled";
-    private static final String RIGHTS_HELD_PATH = "/krstock/inquiry/v1/rightsHeld";
 
     public static final String KIND_SCHEDULED = "scheduled";
     public static final String KIND_HELD = "held";
@@ -46,88 +42,37 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
     private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
-    private static final ParameterizedTypeReference<NamuEnvelope<NamuAccountDetailDto.AssetStatusRaw>> ASSET_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-    private static final ParameterizedTypeReference<
-        NamuPagedEnvelope<NamuAccountDetailDto.KrPnlSummary, NamuAccountDetailDto.KrPnlRaw>> KR_PNL_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-    private static final ParameterizedTypeReference<
-        NamuPagedEnvelope<NamuAccountDetailDto.UsPnlSummary, NamuAccountDetailDto.UsPnlRaw>> GB_PNL_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-    private static final ParameterizedTypeReference<
-        NamuListEnvelope<NamuAccountDetailDto.RightScheduledRaw>> SCHEDULED_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-    private static final ParameterizedTypeReference<
-        NamuPagedEnvelope<NamuAccountDetailDto.RightHeldSummary, NamuAccountDetailDto.RightHeldRaw>> HELD_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-
-    private final NamuHttpClient namuHttpClient;
+    private final NamuCommonApi commonApi;
+    private final NamuKrStockInquiryApi krInquiryApi;
     private final NamuQueryService namuQueryService;
     private final NamuProperties namuProperties;
     private final Clock clock;
 
-    /** 연속조회로 모은 결과. {@code truncated} 는 최대 쪽 수에서 끊겼다는 뜻. */
+    /** 연속조회로 모은 결과. {@code truncated} 는 끝까지 못 읽었다는 뜻(최대 쪽 수 · 중간 유량 제한 · 응답코드 연속조회). */
     private record Collected<S, I>(S summary, List<I> items, boolean truncated) {
     }
 
     /**
-     * 연속조회를 따라가며 줄을 모은다. 문서: {@code cts}·{@code cts_flag} 는 <b>응답 헤더</b>, {@code Y}=다음 쪽 ·
-     * {@code N}=끝, 다음 요청 헤더에 그대로 싣는다, {@code cts} 가 직전과 같으면 중단(전체 문자열 비교).
-     * 최대 쪽 수({@code app.namu.max-continuation-pages})를 넘으면 멈추고 잘림을 알린다. 요약은 처음 온 것.
+     * 연속조회를 따라가며 줄을 모은다 — 언제 멈출지(헤더 {@code cts_flag} · 같은 표 반복 · 최대 쪽 수
+     * {@code app.namu.max-continuation-pages} · 응답코드로만 알리는 연속조회 · 중간 유량 제한)는 L0
+     * {@link ContinuationPager} 가 한 곳에서 정한다. 요약은 처음 온 것.
+     *
+     * @param fetch     표 → 한 쪽(첫 쪽은 표 null)
+     * @param summaryOf 봉투 → 요약 블록
+     * @param itemsOf   봉투 → 목록 블록
      */
     private <R extends NamuResponse, S, I> Collected<S, I> collect(
-            Long userRowId, String path, Map<String, String> input, ParameterizedTypeReference<R> typeRef,
+            Function<NamuHttpClient.Continuation, NamuHttpClient.NamuPage<R>> fetch,
             Function<R, S> summaryOf, Function<R, List<I>> itemsOf) {
-        S summary = null;
-        List<I> all = new ArrayList<>();
-        String cts = null;
-        String flag = null;
-        int max = Math.max(1, namuProperties.getMaxContinuationPages());
-        for (int page = 1; ; page++) {
-            NamuHttpClient.NamuPage<R> res;
-            try {
-                res = namuHttpClient.exchangePage(userRowId, path, input, typeRef, cts, flag);
-            } catch (BrokerRateLimitException e) {
-                if (page == 1) {
-                    throw e;
-                }
-                // 모은 데까지 내고 잘렸다고 알린다(429 를 맞은 쪽 이후는 못 읽었다).
-                log.warn("나무 연속조회 {}쪽에서 유량 제한(429) - 모은 {}쪽까지 내고 잘림 표시: path={}, userRowId={}",
-                    page, page - 1, path, userRowId);
-                return new Collected<>(summary, all, true);
+        AtomicReference<S> summary = new AtomicReference<>();
+        ContinuationPager.Collected<I> all = ContinuationPager.<I, NamuHttpClient.Continuation>collect(continuation -> {
+            NamuHttpClient.NamuPage<R> page = fetch.apply(continuation);
+            if (summary.get() == null) {
+                summary.set(summaryOf.apply(page.body()));
             }
-            R body = res.body();
-            if (summary == null) {
-                summary = summaryOf.apply(body);
-            }
-            all.addAll(itemsOf.apply(body));
-            boolean more = "Y".equalsIgnoreCase(res.ctsFlag()) && res.cts() != null
-                && !res.cts().isBlank() && !res.cts().equals(cts);
-            if (!more) {
-                // 헤더 없이 응답코드(00165 · 00218)로만 "다음 쪽이 있다" 고 알리는 API — 따라갈 키가 없다.
-                String code = body.effectiveCode();
-                if (code != null && NamuResponse.CONTINUATION_CODES.contains(code.trim())) {
-                    log.warn("나무 연속조회가 코드({})로만 알려 첫 쪽까지만 읽는다 - 잘림 표시: path={}, userRowId={}",
-                        code.trim(), path, userRowId);
-                    return new Collected<>(summary, all, true);
-                }
-                return new Collected<>(summary, all, false);
-            }
-            if (page >= max) {
-                log.warn("나무 연속조회가 최대 {}쪽에서 끊긴다 - 합계가 덜 셀 수 있다: path={}, userRowId={}",
-                    max, path, userRowId);
-                return new Collected<>(summary, all, true);
-            }
-            cts = res.cts();
-            flag = res.ctsFlag();
-            // 쪽 사이 간격은 여기서 두지 않는다 — NamuHttpClient 의 유량 조절기가 모든 호출을 초당 한도 안으로
-            // 맞춘다. 예전 고정 200ms 잠은 다른 호출(시세 폴링)과 합친 유량을 몰라 한도를 못 지켰다.
-        }
+            return page.toPage(NamuResponse.rows(itemsOf.apply(page.body())));
+        }, namuProperties.getMaxContinuationPages());
+        return new Collected<>(summary.get(), all.items(), all.truncated());
     }
 
     @Override
@@ -136,18 +81,20 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
         if (account == null) {
             return new NamuAccountDetailDto.AssetStatus(null, null, null, null, null);
         }
-        Map<String, String> input = new LinkedHashMap<>();
-        input.put("act_no", account);
-        input.put("eal_aly_cd", "2");   // 시가평가
-        input.put("aet_bse", "2");      // 총자산
-        input.put("qut_dit_cd", "UNT"); // 통합시세
-        input.put("aly_qut_cd", "1");   // 정규장
-        NamuAccountDetailDto.AssetStatusRaw raw = namuHttpClient.postObject(userRowId, ASSET_PATH, input, ASSET_TYPE);
+        var input = new NamuKrStockInquiryApiDto.AssetStatusRequest(
+            account,
+            "2",   // eal_aly_cd 시가평가
+            "2",   // aet_bse 총자산
+            "UNT", // qut_dit_cd 통합시세
+            "1");  // aly_qut_cd 정규장
+        // 계좌 단위 요약 하나라 첫 쪽만 읽는다(예전과 같다).
+        NamuKrStockInquiryApiDto.AssetStatusOutput0 raw = krInquiryApi.assetStatus(userRowId, input, null).body().output0();
         if (raw == null) {
             return new NamuAccountDetailDto.AssetStatus(null, null, null, null, null);
         }
-        return new NamuAccountDetailDto.AssetStatus(blank(raw.totalAssets()), blank(raw.netAssets()),
-            blank(raw.deposit()), blank(raw.depositD2()), blank(raw.withdrawable()));
+        return new NamuAccountDetailDto.AssetStatus(NamuMarketCodes.text(raw.tot_aet_amt()),
+            NamuMarketCodes.text(raw.nas_amt()), NamuMarketCodes.text(raw.dca()), NamuMarketCodes.text(raw.nxt2_dd_dca()),
+            NamuMarketCodes.text(raw.drn_pbl_amt()));
     }
 
     @Override
@@ -164,19 +111,23 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
         String krTotal = null;
         List<NamuAccountDetailDto.KrPnlItem> krItems = null;
         try {
-            Map<String, String> input = new LinkedHashMap<>();
-            input.put("act_no", account);
-            input.put("iqr_sta_dt", YMD.format(from));
-            input.put("iqr_end_dt", YMD.format(to));
-            var res = collect(userRowId, KR_PNL_PATH, input, KR_PNL_TYPE,
-                NamuPagedEnvelope::summary, NamuPagedEnvelope::items);
+            // 국내만: dmt_ose_dit_cd=1 · fc_sec_trd_nat_cd=000(문서). 거래통화(원화) 기준.
+            var input = new NamuCommonApiDto.TradingPnlRequest(account, "", YMD.format(from), YMD.format(to),
+                "0",    // bnc_tp_cd 전체(온주 + 소수점)
+                "1",    // dmt_ose_dit_cd 국내
+                "1",    // iqr_dit 거래통화기준
+                "000",  // fc_sec_trd_nat_cd 국내
+                null);  // cur_cd
+            var res = collect(c -> commonApi.tradingPnl(userRowId, input, c),
+                NamuCommonApiDto.TradingPnlResponse::output1, NamuCommonApiDto.TradingPnlResponse::output0);
             truncated |= res.truncated();
-            krTotal = res.summary() == null ? null : blank(res.summary().profit());
+            krTotal = res.summary() == null ? null : NamuMarketCodes.text(res.summary().fc_rzt_pls_sum());
             // 판 것만 — 매도 수량 0 인 줄(산 것만 있는 종목)은 버린다. 국내 줄에는 매도 날짜가 없다(기간 합산).
             krItems = res.items().stream()
-                .filter(r -> sold(r.sellQuantity()))
-                .map(r -> new NamuAccountDetailDto.KrPnlItem(blank(r.symbol()), blank(r.name()),
-                    blank(r.sellQuantity()), blank(r.profit()), blank(r.rate())))
+                .filter(r -> sold(r.sll_dcp_cns_qty()))
+                .map(r -> new NamuAccountDetailDto.KrPnlItem(blank(r.iem_cd()), blank(r.iem_nm()),
+                    NamuMarketCodes.text(r.sll_dcp_cns_qty()), NamuMarketCodes.text(r.rzt_pls_amt()),
+                    NamuMarketCodes.text(r.rzt_pls_pft_rt())))
                 .toList();
         } catch (RuntimeException e) {
             log.warn("나무 실현손익(국내) 조회 실패 - 그쪽만 비운다: userRowId={}: {}", userRowId, e.getMessage());
@@ -185,23 +136,22 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
         String usTotal = null;
         List<NamuAccountDetailDto.UsPnlRow> usRows = null;
         try {
-            Map<String, String> input = new LinkedHashMap<>();
-            input.put("act_no", account);
-            input.put("iqr_dit", "2");              // 원화 기준
-            input.put("sta_orr_dt", YMD.format(from));
-            input.put("end_orr_dt", YMD.format(to));
-            input.put("iem_cd", "");
-            input.put("trd_cur_cd", "USD");
-            input.put("fc_sec_trd_nat_cd", "200");  // 미국
-            var res = collect(userRowId, GB_PNL_PATH, input, GB_PNL_TYPE,
-                NamuPagedEnvelope::summary, NamuPagedEnvelope::items);
+            // 해외(미국)만: dmt_ose_dit_cd=2. 원화 기준 — 예전 해외 기간손익과 같은 기준이다.
+            var input = new NamuCommonApiDto.PeriodPnlRequest(account, "", YMD.format(from), YMD.format(to),
+                "0",    // bnc_tp_cd 전체(온주 + 소수점)
+                "2",    // dmt_ose_dit_cd 해외
+                "2",    // iqr_dit 원화기준
+                "200",  // fc_sec_trd_nat_cd 미국
+                "USD"); // cur_cd
+            var res = collect(c -> commonApi.periodPnl(userRowId, input, c),
+                NamuCommonApiDto.PeriodPnlResponse::output1, NamuCommonApiDto.PeriodPnlResponse::output0);
             truncated |= res.truncated();
-            usTotal = res.summary() == null ? null : blank(res.summary().profit());
-            // 종목 이름 칸이 응답에 없다 — 날짜별 줄(Q3 결정).
+            usTotal = res.summary() == null ? null : NamuMarketCodes.text(res.summary().fc_rzt_pls_sum());
+            // 기간손익은 날짜(주문일자)별 줄이다 — 종목 이름 칸이 없다(Q3 결정).
             usRows = res.items().stream()
-                .filter(r -> sold(r.sellQuantity()))
-                .map(r -> new NamuAccountDetailDto.UsPnlRow(isoDate(r.date()), blank(r.sellQuantity()),
-                    blank(r.profit()), blank(r.rate())))
+                .filter(r -> sold(r.sll_dcp_cns_qty()))
+                .map(r -> new NamuAccountDetailDto.UsPnlRow(isoDate(r.orr_dt()), NamuMarketCodes.text(r.sll_dcp_cns_qty()),
+                    NamuMarketCodes.text(r.rzt_pls_amt()), NamuMarketCodes.text(r.rzt_pls_pft_rt())))
                 .toList();
         } catch (RuntimeException e) {
             log.warn("나무 실현손익(미국) 조회 실패 - 그쪽만 비운다: userRowId={}: {}", userRowId, e.getMessage());
@@ -224,31 +174,29 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
             return new NamuAccountDetailDto.Rights(List.of(), false);
         }
         if (!held) {
-            var res = collect(userRowId, RIGHTS_SCHEDULED_PATH, Map.of("act_no", account), SCHEDULED_TYPE,
-                r -> (Void) null, NamuListEnvelope::resultOrEmpty);
+            var input = new NamuKrStockInquiryApiDto.RightsScheduledRequest(account);
+            var res = collect(c -> krInquiryApi.rightsScheduled(userRowId, input, c),
+                r -> (Void) null, NamuKrStockInquiryApiDto.RightsScheduledResponse::output0);
             return new NamuAccountDetailDto.Rights(res.items().stream()
-                .map(r -> new NamuAccountDetailDto.Right(blank(r.symbol()), blank(r.name()), blank(r.typeCode()),
-                    blank(r.typeName()), isoDate(r.baseDate()), blank(r.quantity()), null, null))
+                .map(r -> new NamuAccountDetailDto.Right(blank(r.iem_cd()), blank(r.iem_nm()), blank(r.rit_tp_cd()),
+                    blank(r.rit_tp_nm()), isoDate(r.bse_dt()), NamuMarketCodes.text(r.aloc_qty()), null, null))
                 .toList(), res.truncated());
         }
         // 지난 것 — 올해 1월 1일부터(화면이 from 을 안 주면). rit_tp_cd "" 는 전체.
         LocalDate start = from != null ? from : LocalDate.now(clock.withZone(SEOUL)).withDayOfYear(1);
-        Map<String, String> input = new LinkedHashMap<>();
-        input.put("sta_dt", YMD.format(start));
-        input.put("act_no", account);
-        input.put("rit_tp_cd", "");
-        var res = collect(userRowId, RIGHTS_HELD_PATH, input, HELD_TYPE,
-            NamuPagedEnvelope::summary, NamuPagedEnvelope::items);
+        var input = new NamuKrStockInquiryApiDto.RightsHeldRequest(YMD.format(start), account, "");
+        var res = collect(c -> krInquiryApi.rightsHeld(userRowId, input, c),
+            NamuKrStockInquiryApiDto.RightsHeldResponse::output0, NamuKrStockInquiryApiDto.RightsHeldResponse::output1);
         return new NamuAccountDetailDto.Rights(res.items().stream()
             // 지난 것은 유형 이름이 없다 — 화면이 typeCode 로 이름을 붙인다.
-            .map(r -> new NamuAccountDetailDto.Right(blank(r.symbol()), blank(r.name()), blank(r.typeCode()),
-                null, isoDate(r.baseDate()), blank(r.quantity()), blank(r.amount()), isoDate(r.payDate())))
+            .map(r -> new NamuAccountDetailDto.Right(blank(r.iem_cd()), blank(r.iem_nm()), blank(r.rit_tp_cd()),
+                null, isoDate(r.bse_dt()), NamuMarketCodes.text(r.hld_qty()), NamuMarketCodes.text(r.rit_aloc_amt()),
+                isoDate(r.aloc_amt_pym_dt())))
             .toList(), res.truncated());
     }
 
-    private static boolean sold(String qty) {
-        BigDecimal v = NamuQueryServiceImpl.decimal(qty);
-        return v != null && v.signum() != 0;
+    private static boolean sold(BigDecimal qty) {
+        return qty != null && qty.signum() != 0;
     }
 
     private static String blank(String raw) {

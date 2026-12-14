@@ -1,0 +1,73 @@
+{
+  "scenario" : "a.rights.scheduled",
+  "responses" : [ {
+    "operationId" : "commonAcctInfo",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "cust_no" : "000123456",
+      "Output_0" : [ {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      }, {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      } ]
+    }
+  }, {
+    "operationId" : "krstockInquiryRightsScheduled",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "Output_0" : [ {
+        "iem_cd" : "005930",
+        "iem_nm" : "종목명",
+        "rit_tp_cd" : "2",
+        "rit_tp_nm" : "권리유형명",
+        "aloc_qty" : 1028,
+        "aloc_rt" : 17.5,
+        "xgt_dt" : "20261201",
+        "bse_dt" : "20261201",
+        "rit_erc_end_dt" : "20261201",
+        "ltg_dt" : "20261201",
+        "rit_erc_pr" : 1070
+      }, {
+        "iem_cd" : "000660",
+        "iem_nm" : "종목명 2",
+        "rit_tp_cd" : "5",
+        "rit_tp_nm" : "권리유형명 2",
+        "aloc_qty" : 1029,
+        "aloc_rt" : 17.75,
+        "xgt_dt" : "20261130",
+        "bse_dt" : "20261130",
+        "rit_erc_end_dt" : "20261130",
+        "ltg_dt" : "20261130",
+        "rit_erc_pr" : 1071
+      } ]
+    }
+  } ],
+  "result" : {
+    "items" : [ {
+      "symbol" : "005930",
+      "name" : "종목명",
+      "typeCode" : "2",
+      "typeName" : "권리유형명",
+      "baseDate" : "2026-12-01",
+      "quantity" : "1028",
+      "amount" : null,
+      "payDate" : null
+    }, {
+      "symbol" : "000660",
+      "name" : "종목명 2",
+      "typeCode" : "5",
+      "typeName" : "권리유형명 2",
+      "baseDate" : "2026-11-30",
+      "quantity" : "1029",
+      "amount" : null,
+      "payDate" : null
+    } ],
+    "truncated" : false
+  }
+}

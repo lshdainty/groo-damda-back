@@ -2,15 +2,18 @@ package io.groo.damda.namu.service;
 
 import io.groo.core.exception.InvalidValueException;
 import io.groo.damda.common.exception.DeskErrorCode;
-import io.groo.damda.namu.client.NamuHttpClient;
+import io.groo.damda.namu.api.NamuCommonApi;
+import io.groo.damda.namu.api.NamuGbStockInquiryApi;
+import io.groo.damda.namu.api.NamuGbStockQuoteApi;
+import io.groo.damda.namu.api.NamuKrStockInquiryApi;
+import io.groo.damda.namu.api.NamuKrStockQuoteApi;
+import io.groo.damda.namu.api.dto.NamuGbStockInquiryApiDto;
+import io.groo.damda.namu.api.dto.NamuGbStockQuoteApiDto;
+import io.groo.damda.namu.api.dto.NamuKrStockInquiryApiDto;
+import io.groo.damda.namu.api.dto.NamuKrStockQuoteApiDto;
+import io.groo.damda.namu.client.dto.NamuResponse;
 import io.groo.damda.securities.client.http.BrokerRateLimitException;
-import io.groo.damda.namu.client.dto.NamuCandleEnvelope;
-import io.groo.damda.namu.client.dto.NamuEnvelope;
-import io.groo.damda.namu.client.dto.NamuListEnvelope;
-import io.groo.damda.namu.client.dto.NamuPagedEnvelope;
 import io.groo.damda.namu.dto.NamuAccountDto;
-import io.groo.damda.namu.dto.NamuCandleDto;
-import io.groo.damda.namu.dto.NamuMarketDto;
 import io.groo.damda.namu.dto.NamuQuoteDto;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.type.CandleInterval;
@@ -25,7 +28,6 @@ import io.groo.damda.stock.service.StockMasterResolver;
 import io.groo.damda.stock.type.StockMarket;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -39,7 +41,6 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -50,14 +51,6 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 @RequiredArgsConstructor
 public class NamuQueryServiceImpl implements NamuQueryService {
-
-    private static final String KR_PRICE_PATH = "/krstock/quote/v1/currentPrice";
-    private static final String GB_PRICE_PATH = "/gbstock/quote/v1/current";
-    private static final String ACCOUNT_PATH = "/n2/acctinfo";
-    private static final String KR_BALANCE_PATH = "/krstock/inquiry/v1/balance";
-    private static final String GB_BALANCE_PATH = "/gbstock/inquiry/v1/balance";
-    private static final String KR_PERIOD_PATH = "/krstock/quote/v1/period";
-    private static final String GB_PERIOD_PATH = "/gbstock/quote/v1/period";
 
     /**
      * 주기구분({@code gubun}) — <b>국내와 해외가 같은 주기에 다른 숫자를 쓴다.</b>
@@ -109,6 +102,12 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
     /** 해외 장시간구분 {@code market_cls} — 1.정규장. 프리·애프터를 섞으면 봉이 튄다. */
     private static final String GB_MARKET_REGULAR = "1";
+
+    /**
+     * 국내 정규장시세보기여부 {@code view_main_yn} — Y.정규장. 문서(2026-12-03)가 <b>필수</b>로 적은 칸인데 예전엔
+     * 보내지 않았다. 해외({@link #GB_MARKET_REGULAR})와 같은 이유로 정규장 봉만 받는다.
+     */
+    private static final String KR_VIEW_MAIN_REGULAR = "Y";
 
     /** {@code edate}/{@code end_dt} 와 커서에 쓰는 {@code YYYYMMDD}. */
     private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
@@ -190,38 +189,11 @@ public class NamuQueryServiceImpl implements NamuQueryService {
      */
     private static final String USD = "USD";
 
-    private static final ParameterizedTypeReference<NamuEnvelope<NamuMarketDto.KrPrice>> KR_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-    private static final ParameterizedTypeReference<NamuEnvelope<NamuMarketDto.GbPrice>> GB_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-    private static final ParameterizedTypeReference<NamuListEnvelope<NamuAccountDto.Account>> ACCOUNT_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-    private static final ParameterizedTypeReference<
-        NamuPagedEnvelope<NamuAccountDto.KrBalanceSummary, NamuAccountDto.KrHolding>> KR_BALANCE_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-    private static final ParameterizedTypeReference<
-        NamuPagedEnvelope<NamuAccountDto.GbBalanceSummary, NamuAccountDto.GbHolding>> GB_BALANCE_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-
-    /**
-     * 캔들 봉투 — <b>{@code Output_0} 을 아예 선언하지 않는다.</b> NH 가 ⚠️ 를 단 자리라
-     * 모양을 맞히는 대신 읽지 않기로 했다. 자세한 이유는 {@link NamuCandleEnvelope} 참고.
-     */
-    private static final ParameterizedTypeReference<
-        NamuCandleEnvelope<NamuCandleDto.KrCandle>> KR_CANDLE_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-    private static final ParameterizedTypeReference<
-        NamuCandleEnvelope<NamuCandleDto.GbCandle>> GB_CANDLE_TYPE =
-        new ParameterizedTypeReference<>() {
-        };
-
-    private final NamuHttpClient namuHttpClient;
+    private final NamuCommonApi commonApi;
+    private final NamuKrStockQuoteApi krQuoteApi;
+    private final NamuKrStockInquiryApi krInquiryApi;
+    private final NamuGbStockQuoteApi gbQuoteApi;
+    private final NamuGbStockInquiryApi gbInquiryApi;
     private final StockMasterResolver stockMasterResolver;
     private final NamuProperties namuProperties;
     private final Clock clock;
@@ -325,19 +297,15 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
     @Override
     public PriceQuote getKrPrice(Long userRowId, String symbol, String marketCode) {
-        NamuMarketDto.KrPrice p = namuHttpClient.postObject(userRowId, KR_PRICE_PATH,
-            krPriceInput(symbol, marketCode), KR_TYPE);
-        return toPriceQuote(krListQuote(symbol, p));
+        var res = krQuoteApi.currentPrice(userRowId,
+            new NamuKrStockQuoteApiDto.CurrentPriceRequest(krMarket(marketCode), symbol));
+        return toPriceQuote(krListQuote(symbol, res.output0()));
     }
 
-    private Map<String, String> krPriceInput(String symbol, String marketCode) {
-        return Map.of("market_cd", krMarket(marketCode), "iem_cd", symbol);
-    }
-
-    private static NamuQuoteDto.ListQuote krListQuote(String symbol, NamuMarketDto.KrPrice p) {
+    private static NamuQuoteDto.ListQuote krListQuote(String symbol, NamuKrStockQuoteApiDto.CurrentPriceOutput0 p) {
         PriceQuote q = p == null ? null
-            : quote(symbol, p.price(), KRW, p.previousClose(), p.change(), p.changeSign());
-        return listQuote(q, NamuMarketCodes.krMarketState(p == null ? null : p.marketState()));
+            : quote(symbol, p.stck_prpr(), KRW, p.stck_prdy_clpr(), p.prdy_vrss(), p.prdy_vrss_sign());
+        return listQuote(q, NamuMarketCodes.krMarketState(p == null ? null : p.market_status()));
     }
 
     private static PriceQuote toPriceQuote(NamuQuoteDto.ListQuote q) {
@@ -363,14 +331,14 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
     @Override
     public PriceQuote getGbPrice(Long userRowId, String symbol) {
-        NamuMarketDto.GbPrice p = namuHttpClient.postObject(userRowId, GB_PRICE_PATH, Map.of("iem_cd", symbol), GB_TYPE);
-        return toPriceQuote(gbListQuote(symbol, p));
+        var res = gbQuoteApi.current(userRowId, new NamuGbStockQuoteApiDto.CurrentRequest(symbol));
+        return toPriceQuote(gbListQuote(symbol, res.output0()));
     }
 
-    private static NamuQuoteDto.ListQuote gbListQuote(String symbol, NamuMarketDto.GbPrice p) {
+    private static NamuQuoteDto.ListQuote gbListQuote(String symbol, NamuGbStockQuoteApiDto.CurrentOutput0 p) {
         PriceQuote q = p == null ? null
-            : quote(symbol, p.price(), p.currency(), p.previousClose(), p.change(), p.changeSign());
-        return listQuote(q, NamuMarketCodes.gbMarketState(p == null ? null : p.marketState()));
+            : quote(symbol, p.trdprc(), p.currency_unit(), p.base_prc(), p.netchng(), p.netchng_cls());
+        return listQuote(q, NamuMarketCodes.gbMarketState(p == null ? null : p.marketperiod_cls()));
     }
 
     /**
@@ -519,10 +487,10 @@ public class NamuQueryServiceImpl implements NamuQueryService {
         String symbol = stock.getSymbol();
         try {
             NamuQuoteDto.ListQuote quote = COUNTRY_KR.equals(stock.getCountryCode())
-                ? krListQuote(symbol, namuHttpClient.postObject(userRowId, KR_PRICE_PATH,
-                    krPriceInput(symbol, MARKET_KRX), KR_TYPE, budget))
-                : gbListQuote(symbol, namuHttpClient.postObject(userRowId, GB_PRICE_PATH,
-                    Map.of("iem_cd", symbol), GB_TYPE, budget));
+                ? krListQuote(symbol, krQuoteApi.currentPrice(userRowId,
+                    new NamuKrStockQuoteApiDto.CurrentPriceRequest(MARKET_KRX, symbol), budget).output0())
+                : gbListQuote(symbol, gbQuoteApi.current(userRowId,
+                    new NamuGbStockQuoteApiDto.CurrentRequest(symbol), budget).output0());
             if (quote == null) {
                 tally.failed++;
             }
@@ -582,25 +550,26 @@ public class NamuQueryServiceImpl implements NamuQueryService {
         boolean minute = query.interval() == CandleInterval.MINUTE_1;
         ZoneId zone = zoneOf(stock);
 
-        Map<String, String> input = new LinkedHashMap<>();
-        input.put("market_cd", MARKET_KRX);
-        input.put("iem_cd", stock.getSymbol());
-        input.put("gubun", krGubun(query.interval()));
-        input.put("edate", endDate(query.cursor(), zone));
-        input.put("array_cnt", String.valueOf(query.size()));
-        input.put("today_cls_code", TODAY_CLS_ALL);
-        if (minute) {
-            // 국내는 "분/초/틱시 입력" 이라 일봉에는 넣지 않는다.
-            input.put("xtick", KR_XTICK_1MIN);
-        }
+        var input = new NamuKrStockQuoteApiDto.PeriodRequest(
+            MARKET_KRX,                         // market_cd
+            stock.getSymbol(),                  // iem_cd
+            null,                               // mrkt_div_cls_code
+            endDate(query.cursor(), zone),      // edate
+            String.valueOf(query.size()),       // array_cnt
+            null,                               // maxavg
+            krGubun(query.interval()),          // gubun
+            minute ? KR_XTICK_1MIN : null,      // xtick — 국내는 "분/초/틱시 입력" 이라 일봉에는 넣지 않는다
+            TODAY_CLS_ALL,                      // today_cls_code
+            null, null, null, null, null, null, // fake_tick · sur_flag · sur_gb_day_cnt · sur_bf_end_time · out1/out2_scale_change
+            KR_VIEW_MAIN_REGULAR);              // view_main_yn(필수)
 
-        List<NamuCandleDto.KrCandle> rows = namuHttpClient
-            .exchange(userRowId, KR_PERIOD_PATH, input, KR_CANDLE_TYPE)
-            .items();
+        // 봉은 Output_1 이다. 종가가 stck_prpr(현재가)인 것은 오타가 아니다 — 나무는 봉의 종가를 그 봉 시점의 "현재가" 로 부른다.
+        List<NamuKrStockQuoteApiDto.PeriodOutput1> rows =
+            NamuResponse.rows(krQuoteApi.period(userRowId, input).output1());
 
         List<TimedCandle> bars = rows.stream()
-            .map(r -> timed(r.date(), r.time(), r.open(), r.high(), r.low(), r.close(), r.volume(),
-                zone, KRW, stock.getSymbol()))
+            .map(r -> timed(r.bsop_date(), r.bsop_time(), r.stck_oprc(), r.stck_hgpr(), r.stck_lwpr(),
+                r.stck_prpr(), r.vol(), zone, KRW, stock.getSymbol()))
             .filter(Objects::nonNull)
             .sorted(Comparator.comparing(TimedCandle::at))
             .toList();
@@ -628,25 +597,20 @@ public class NamuQueryServiceImpl implements NamuQueryService {
         ZoneId zone = zoneOf(stock);
 
         // 해외는 8개가 전부 필수다 — 하나만 빠져도 나무가 거절한다.
-        Map<String, String> input = new LinkedHashMap<>();
-        input.put("iem_cd", stock.getSymbol());
-        input.put("end_dt", endDate(query.cursor(), zone));
-        input.put("count", String.valueOf(query.size()));
-        input.put("maxavg", GB_MAXAVG);
-        input.put("gubun", gbGubun(query.interval()));
-        input.put("xtick", GB_XTICK_1UNIT);
-        input.put("today_cls", TODAY_CLS_ALL);
-        input.put("market_cls", GB_MARKET_REGULAR);
+        var input = new NamuGbStockQuoteApiDto.PeriodRequest(stock.getSymbol(), endDate(query.cursor(), zone),
+            String.valueOf(query.size()), GB_MAXAVG, gbGubun(query.interval()), GB_XTICK_1UNIT, TODAY_CLS_ALL,
+            GB_MARKET_REGULAR);
 
-        List<NamuCandleDto.GbCandle> rows = namuHttpClient
-            .exchange(userRowId, GB_PERIOD_PATH, input, GB_CANDLE_TYPE)
-            .items();
+        // trade_date 를 쓰고 bsop_date 는 쓰지 않는다 — 둘 다 오는데 trade_* 만 시각(trade_time)과 짝이 맞는 거래 시점이다.
+        List<NamuGbStockQuoteApiDto.PeriodOutput1> rows =
+            NamuResponse.rows(gbQuoteApi.period(userRowId, input).output1());
 
         String currency = stock.getCurrency() == null || stock.getCurrency().isBlank()
             ? USD : stock.getCurrency();
         List<TimedCandle> bars = rows.stream()
-            .map(r -> timed(r.date(), r.time(), r.open(), r.high(), r.low(), r.close(), r.volume(),
-                zone, currency, stock.getSymbol()))
+            .map(r -> timed(r.trade_date(), r.trade_time(), NamuMarketCodes.text(r.open_prc()),
+                NamuMarketCodes.text(r.high()), NamuMarketCodes.text(r.low()), NamuMarketCodes.text(r.close_prc()),
+                NamuMarketCodes.text(r.movolume()), zone, currency, stock.getSymbol()))
             .filter(Objects::nonNull)
             .sorted(Comparator.comparing(TimedCandle::at))
             .toList();
@@ -790,11 +754,9 @@ public class NamuQueryServiceImpl implements NamuQueryService {
      */
     @Override
     public List<NamuAccountDto.Account> getAccounts(Long userRowId) {
-        // 입력 파라미터가 없는 조회지만 봉투는 그대로 지킨다 — 서버가 Input_0 을 요구한다.
-        // 계좌목록은 우리가 쓰는 것 중 유일하게 Output_0 이 배열이다.
         NamuEnvironment env = namuProperties.getEnvironment();
-        return namuHttpClient.postList(userRowId, ACCOUNT_PATH, Map.of(), ACCOUNT_TYPE).stream()
-            .map(a -> a.withUsable(env.accepts(a.accountType())))
+        return NamuResponse.rows(commonApi.acctInfo(userRowId).output0()).stream()
+            .map(a -> NamuAccountDto.Account.of(a.acct_no(), a.acct_type()).withUsable(env.accepts(a.acct_type())))
             .toList();
     }
 
@@ -926,13 +888,12 @@ public class NamuQueryServiceImpl implements NamuQueryService {
                 log.debug("나무 환율 - 계좌가 없어 잔고 경로를 건너뛴다 (userRowId={})", userRowId);
                 return FxLookup.MISSING;
             }
-            List<NamuAccountDto.GbHolding> items = namuHttpClient
-                .exchange(userRowId, GB_BALANCE_PATH, gbBalanceInput(account, want), GB_BALANCE_TYPE)
-                .items();
+            List<NamuGbStockInquiryApiDto.BalanceOutput1> items =
+                NamuResponse.rows(gbBalance(userRowId, account, want).output1());
 
             BigDecimal rate = items.stream()
-                .filter(h -> want.equalsIgnoreCase(h.currency()))
-                .map(h -> decimal(h.baseExchangeRate()))
+                .filter(h -> want.equalsIgnoreCase(h.cur_cd()))
+                .map(NamuGbStockInquiryApiDto.BalanceOutput1::tdt_sby_bse_xcg_rt)
                 .filter(r -> r != null && r.signum() > 0)
                 .findFirst()
                 .orElse(null);
@@ -978,22 +939,22 @@ public class NamuQueryServiceImpl implements NamuQueryService {
         String symbol = probe.trim();
 
         try {
-            NamuMarketDto.GbPrice p = namuHttpClient.postObject(userRowId, GB_PRICE_PATH,
-                Map.of("iem_cd", symbol), GB_TYPE);
+            NamuGbStockQuoteApiDto.CurrentOutput0 p = gbQuoteApi.current(userRowId,
+                new NamuGbStockQuoteApiDto.CurrentRequest(symbol)).output0();
             if (p == null) {
                 log.warn("나무 환율 미확보 - 시세 응답이 비었다 (userRowId={}, 종목={})", userRowId, symbol);
                 return FxLookup.MISSING;
             }
-            if (!want.equalsIgnoreCase(p.currency())) {
+            if (!want.equalsIgnoreCase(p.currency_unit())) {
                 log.warn("나무 환율 미확보 - 폴백 종목의 통화가 다르다: 기대={} 실제={} (userRowId={}, 종목={}). "
                         + "app.namu.fx-probe-symbol 을 미국 상장 종목으로 바꿔라",
-                    want, p.currency(), userRowId, symbol);
+                    want, p.currency_unit(), userRowId, symbol);
                 return FxLookup.MISSING;
             }
-            BigDecimal rate = decimal(p.exchangeRate());
+            BigDecimal rate = p.currency_prc();
             if (rate == null || rate.signum() <= 0) {
                 log.warn("나무 환율 미확보 - 시세의 환율 필드가 비었다 (userRowId={}, 종목={}, currency_prc={})",
-                    userRowId, symbol, p.exchangeRate());
+                    userRowId, symbol, rate);
                 return FxLookup.MISSING;
             }
             log.debug("나무 환율 - 시세 폴백으로 확보 (userRowId={}, 종목={}, 환율={})", userRowId, symbol, rate);
@@ -1081,50 +1042,52 @@ public class NamuQueryServiceImpl implements NamuQueryService {
     }
 
     private NamuAccountDto.Holdings krHoldings(Long userRowId, String account) {
-        NamuPagedEnvelope<NamuAccountDto.KrBalanceSummary, NamuAccountDto.KrHolding> res =
-            namuHttpClient.exchange(userRowId, KR_BALANCE_PATH, Map.of(
-                "act_no", account,
-                "bnc_bse_cd", "5",     // 주식잔고평가(현재가기준) — 화면이 보여줄 평가액이라 체결기준(1)이 아니다
-                "ltg_aot_dit_cd", "1", // 상장종목만 (9=전체는 상장폐지분까지 섞인다)
-                "aet_bse", "2",        // 총자산
-                "qut_dit_cd", "UNT"    // 통합시세 — NXT 거래 종목도 한 번에 잡힌다(KRX/NXT 로 나눠 부를 필요가 없다)
-            ), KR_BALANCE_TYPE);
+        var res = krInquiryApi.balance(userRowId, new NamuKrStockInquiryApiDto.BalanceRequest(
+            account,
+            "5",   // bnc_bse_cd 주식잔고평가(현재가기준) — 화면이 보여줄 평가액이라 체결기준(1)이 아니다
+            "1",   // ltg_aot_dit_cd 상장종목만 (9=전체는 상장폐지분까지 섞인다)
+            "2",   // aet_bse 총자산
+            "UNT", // qut_dit_cd 통합시세 — NXT 거래 종목도 한 번에 잡힌다(KRX/NXT 로 나눠 부를 필요가 없다)
+            "1"    // aly_qut_cd 정규장 — 문서(2026-12-03)가 필수로 적은 칸인데 예전엔 보내지 않았다. 자산현황과 같은 값
+        ), null).body();
 
-        NamuAccountDto.KrBalanceSummary s = res.summary();
-        // 국내 잔고 Output_1 에는 매도가능 칸이 없다(nh-krstock-digest) → sellableQuantity null.
-        List<NamuAccountDto.HoldingItem> items = res.items().stream()
-            .map(h -> new NamuAccountDto.HoldingItem(h.symbol(), h.name(), h.quantity(),
-                h.avgPrice(), h.currentPrice(), h.evalAmount(), h.profitLoss(), null))
+        NamuKrStockInquiryApiDto.BalanceOutput0 s = res.output0();
+        // 국내 잔고 Output_1 에는 매도가능 칸이 없다 → sellableQuantity null.
+        List<NamuAccountDto.HoldingItem> items = NamuResponse.rows(res.output1()).stream()
+            .map(h -> new NamuAccountDto.HoldingItem(h.iem_cd(), h.iem_nm(), NamuMarketCodes.text(h.itg_bnc_qty()),
+                NamuMarketCodes.text(h.phs_pr()), NamuMarketCodes.text(h.now_pr()), NamuMarketCodes.text(h.eal_amt()),
+                NamuMarketCodes.text(h.eal_pls_amt()), null))
             .toList();
 
         // 예수금(dca) · 주문가능금액(orr_pbl_amt4 — 100%)은 요약에 이미 와 있다 — 호출이 늘지 않는다.
         return new NamuAccountDto.Holdings(account, KRW,
-            s == null ? "0" : s.totalEvalAmount(),
-            s == null ? "0" : s.totalProfitLoss(),
-            s == null ? "0" : s.profitRate(),
+            s == null ? "0" : NamuMarketCodes.text(s.tot_eal_amt()),
+            s == null ? "0" : NamuMarketCodes.text(s.tot_eal_pls()),
+            s == null ? "0" : NamuMarketCodes.text(s.pft_rt()),
             items,
-            s == null ? null : s.deposit(),
-            s == null ? null : s.orderableAmount());
+            s == null ? null : NamuMarketCodes.text(s.dca()),
+            s == null ? null : NamuMarketCodes.text(s.orr_pbl_amt4()));
     }
 
     private NamuAccountDto.Holdings gbHoldings(Long userRowId, String account, String currency) {
-        NamuPagedEnvelope<NamuAccountDto.GbBalanceSummary, NamuAccountDto.GbHolding> res =
-            namuHttpClient.exchange(userRowId, GB_BALANCE_PATH, gbBalanceInput(account, currency), GB_BALANCE_TYPE);
+        var res = gbBalance(userRowId, account, currency);
 
-        NamuAccountDto.GbBalanceSummary s = res.summary();
-        List<NamuAccountDto.HoldingItem> items = res.items().stream()
-            // 한글명이 비면 영문명으로 채운다 — 목록에 빈 칸이 남지 않게.
-            .map(h -> new NamuAccountDto.HoldingItem(h.symbol(),
-                h.name() == null || h.name().isBlank() ? h.nameEn() : h.name(),
-                h.quantity(), h.avgPrice(), h.currentPrice(), h.evalAmount(), h.profitLoss(),
-                NamuMarketCodes.blankToNull(h.sellableQuantity())))
+        NamuGbStockInquiryApiDto.BalanceOutput0 s = res.output0();
+        // 금액은 외화 기준(fc_*)을 쓴다. 한글명이 비면 null — 예전엔 영문명 칸으로 채웠는데 그 칸은
+        // 문서(2026-12-03)에 없다(L1 은 문서에 없는 칸을 읽지 않는다).
+        List<NamuAccountDto.HoldingItem> items = NamuResponse.rows(res.output1()).stream()
+            .map(h -> new NamuAccountDto.HoldingItem(h.iem_cd(),
+                h.iem_nm() == null || h.iem_nm().isBlank() ? null : h.iem_nm(),
+                NamuMarketCodes.text(h.cns_bse_bnc_qty()), NamuMarketCodes.text(h.fc_avg_phs_pr()),
+                NamuMarketCodes.text(h.fc_sec_end_pr()), NamuMarketCodes.text(h.fc_eal_amt()),
+                NamuMarketCodes.text(h.fc_eal_pls_amt()), NamuMarketCodes.text(h.sll_pbl_qty1())))
             .toList();
 
         // 요약도 종목과 같은 외화 기준이다 — 섞으면 원화 금액에 USD 를 붙여 보여주게 된다.
         return new NamuAccountDto.Holdings(account, currency,
-            s == null ? "0" : s.evalAmountSum(),
-            s == null ? "0" : s.profitLossSum(),
-            s == null ? "0" : s.profitRate(),
+            s == null ? "0" : NamuMarketCodes.text(s.fc_eal_amt()),
+            s == null ? "0" : NamuMarketCodes.text(s.fc_eal_pls_amt()),
+            s == null ? "0" : NamuMarketCodes.text(s.pft_rt()),
             items, null, null);
     }
 
@@ -1138,16 +1101,16 @@ public class NamuQueryServiceImpl implements NamuQueryService {
      * @throws InvalidValueException 미국에서 거래되지 않는 통화를 물었을 때
      *         — {@link #requireUsCompatible} 참고
      */
-    private static Map<String, String> gbBalanceInput(String account, String currency) {
+    private NamuGbStockInquiryApiDto.BalanceResponse gbBalance(Long userRowId, String account, String currency) {
         String cur = currency == null || currency.isBlank() ? USD : currency.trim().toUpperCase();
         requireUsCompatible(cur);
-        return Map.of(
-            "act_no", account,
-            "qut_iqr_dit_cd", "1",          // 정규장
-            "fc_sec_trd_nat_cd", NATION_US, // 미국 — "" 는 0건을 부른다. 위 상수 주석 참고
-            "cur_cd", cur,
-            "xns_dit_cd", "1"               // 비용 포함 — 실제 손익에 가깝다
-        );
+        return gbInquiryApi.balance(userRowId, new NamuGbStockInquiryApiDto.BalanceRequest(
+            account,
+            "1",       // qut_iqr_dit_cd 정규장
+            NATION_US, // fc_sec_trd_nat_cd 미국 — "" 는 0건을 부른다. 위 상수 주석 참고
+            cur,       // cur_cd
+            "1"        // xns_dit_cd 비용 포함 — 실제 손익에 가깝다
+        ), null).body();
     }
 
     /**
@@ -1198,25 +1161,22 @@ public class NamuQueryServiceImpl implements NamuQueryService {
      * 찍었다가 틀리면 <b>등락이 통째로 뒤집혀</b> 보인다. 전일 종가가 비어 있을 때만
      * 폴백으로 쓰고, 부호를 모르면 방향을 찍지 않고 비운다.
      */
-    private static PriceQuote quote(String symbol, String rawPrice, String currency,
-                                    String rawPreviousClose, String rawChange, String changeSign) {
-        BigDecimal price = decimal(rawPrice);
+    private static PriceQuote quote(String symbol, BigDecimal price, String currency,
+                                    BigDecimal previousClose, BigDecimal change, String changeSign) {
         if (price == null) {
-            log.warn("나무 시세 파싱 실패: symbol={}, price={}", symbol, rawPrice);
+            log.warn("나무 시세 파싱 실패 - 현재가가 비었다: symbol={}", symbol);
             return null;
         }
         String cur = currency == null || currency.isBlank() ? KRW : currency;
-        return new PriceQuote(symbol, price, cur, previousClose(price, rawPreviousClose, rawChange, changeSign));
+        return new PriceQuote(symbol, price, cur, previousClose(price, previousClose, change, changeSign));
     }
 
-    static BigDecimal previousClose(BigDecimal price, String rawPreviousClose,
-                                            String rawChange, String changeSign) {
-        BigDecimal direct = decimal(rawPreviousClose);
-        if (direct != null && direct.signum() > 0) {
-            return direct;
+    static BigDecimal previousClose(BigDecimal price, BigDecimal previousClose, BigDecimal change, String changeSign) {
+        if (previousClose != null && previousClose.signum() > 0) {
+            return previousClose;
         }
         // 폴백 — 응답에 전일 종가가 비어 있을 때만.
-        BigDecimal signed = signedChange(rawChange, changeSign);
+        BigDecimal signed = signedChange(change, changeSign);
         return signed == null ? null : price.subtract(signed);
     }
 
@@ -1227,8 +1187,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
      * 4 하한 · 5 하락)를 옮긴 가정이라, 전일 종가를 직접 못 받았을 때만 쓴다.
      * 모르는 값이면 null — 방향을 찍느니 등락을 감추는 편이 낫다.
      */
-    private static BigDecimal signedChange(String rawChange, String changeSign) {
-        BigDecimal change = decimal(rawChange);
+    private static BigDecimal signedChange(BigDecimal change, String changeSign) {
         if (change == null || changeSign == null) {
             return null;
         }

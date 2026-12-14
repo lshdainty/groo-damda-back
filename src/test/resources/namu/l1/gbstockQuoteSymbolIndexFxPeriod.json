@@ -1,0 +1,52 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": {
+    "qry_date": "20261201",
+    "qry_time": "093015",
+    "data_code": "2",
+    "iem_cd": "AAPL",
+    "iem_nm": "종목명",
+    "ovrs_prpr": "현재가",
+    "prdy_vrss_sign": "2",
+    "prdy_vrss": "대비",
+    "prdy_ctrt": "대비율",
+    "acml_vol": "거래량",
+    "acml_tr_pbmn": "거래대금",
+    "prdy_clpr": "전일종가",
+    "ovrs_oprc": "시가",
+    "ovrs_hgpr": "고가",
+    "ovrs_lwpr": "저가",
+    "prdy_oprc": "전일시가",
+    "prdy_hgpr": "전일고가",
+    "prdy_lwpr": "전일저가",
+    "prdy_prpr": "전일종가",
+    "tdw_ovrs_oprc": "이번주시가",
+    "tdw_ovrs_hgpr": "이번주고가",
+    "tdw_ovrs_lwpr": "이번주저가",
+    "tdm_ovrs_oprc": "이번달시가",
+    "tdm_ovrs_hgpr": "이번달고가",
+    "tdm_ovrs_lwpr": "이번달저가",
+    "send_cnt": "전송레코드건수"
+  },
+  "Output_1": [
+    {
+      "bsop_date": "20261201",
+      "bsop_time": "093015",
+      "ovrs_oprc": "시가",
+      "ovrs_hgpr": "고가",
+      "ovrs_lwpr": "저가",
+      "ovrs_prpr": "현재가",
+      "vol": "거래량"
+    },
+    {
+      "bsop_date": "20261130",
+      "bsop_time": "093014",
+      "ovrs_oprc": "시가 2",
+      "ovrs_hgpr": "고가 2",
+      "ovrs_lwpr": "저가 2",
+      "ovrs_prpr": "현재가 2",
+      "vol": "거래량 2"
+    }
+  ]
+}

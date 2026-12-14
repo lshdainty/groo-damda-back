@@ -1,7 +1,5 @@
 package io.groo.damda.namu.dto;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.annotation.JsonProperty;
 import io.groo.damda.toss.dto.TossMarketDto;
 import io.groo.damda.toss.dto.TossStockDto;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -22,8 +20,6 @@ public final class NamuQuoteDto {
 
     private NamuQuoteDto() {
     }
-
-    // === 응답 (우리 API) ===
 
     /**
      * 종목 상세 시세 — {@code GET /namu/kr/quote} · {@code /namu/gb/quote}.
@@ -130,69 +126,5 @@ public final class NamuQuoteDto {
     /** 환율 응답 — {@code /securities/exchange-rate} 와 같은 모양. */
     @Schema(name = "NamuExchangeRateResponse")
     public record ExchangeRate(String base, String quote, BigDecimal rate) {
-    }
-
-    // === 나무 응답 (상류) ===
-
-    /** 국내 체결 한 줄 ({@code currentExecution} {@code Output_0[]}). */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record KrExecutionRow(
-        @JsonProperty("bsop_hour") String time,
-        @JsonProperty("stck_prpr") String price,
-        @JsonProperty("cntg_vol") String volume
-    ) {
-    }
-
-    /** 해외 체결 한 줄 ({@code executionTrend} {@code Output_0[]}). */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record GbExecutionRow(
-        @JsonProperty("trade_date") String date,
-        @JsonProperty("trade_time") String time,
-        @JsonProperty("trdprc") String price,
-        @JsonProperty("fill_size") String volume
-    ) {
-    }
-
-    /** 국내 투자자별 한 줄 ({@code currentInvestor} {@code Output_0[]}). */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record InvestorRow(
-        @JsonProperty("bsop_date1") String date,
-        @JsonProperty("person") String individual,
-        @JsonProperty("frgn_ntby_qty") String foreigner,
-        @JsonProperty("gigwan") String institution
-    ) {
-    }
-
-    /** ETF 구성 종목 한 줄 ({@code etfComponents} {@code Output_0[]}). */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record EtfComponentRow(
-        @JsonProperty("iem_cd") String symbol,
-        @JsonProperty("iem_nm") String name,
-        @JsonProperty("stck_prpr") String price,
-        @JsonProperty("prdy_vrss_sign") String changeSign,
-        @JsonProperty("prdy_ctrt") String changeRate,
-        @JsonProperty("vol") String weight
-    ) {
-    }
-
-    /** 국내 시간외 단일가 ({@code afterHoursCurrent} {@code Output_0}). */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record AfterHoursRow(
-        @JsonProperty("ovtm_untp_prpr") String price,
-        @JsonProperty("prdy_vrss_sign") String changeSign,
-        @JsonProperty("ovtm_prdy_vrss") String change,
-        @JsonProperty("ovtm_prdy_ctrt") String changeRate,
-        @JsonProperty("ovtm_cntg_hour") String time
-    ) {
-    }
-
-    /** 해외 증거금 통화별 한 줄 ({@code margin} {@code Output_0[]}). */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record MarginRow(
-        @JsonProperty("cur_cd") String currency,
-        @JsonProperty("fc_dca") String foreignDeposit,
-        @JsonProperty("fc_drn_pbl_amt") String foreignWithdrawable,
-        @JsonProperty("sby_bse_xcg_rt") String baseExchangeRate
-    ) {
     }
 }

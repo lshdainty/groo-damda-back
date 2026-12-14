@@ -3,13 +3,12 @@ package io.groo.damda.namu.client;
 import io.groo.core.exception.ExternalServiceException;
 import io.groo.core.logging.UpstreamErrorLog;
 import io.groo.damda.common.exception.DeskErrorCode;
-import io.groo.damda.namu.client.dto.NamuEnvelope;
-import io.groo.damda.namu.client.dto.NamuListEnvelope;
 import io.groo.damda.namu.client.dto.NamuResponse;
 import io.groo.damda.securities.client.BrokerTokenManagers;
 import io.groo.damda.securities.client.http.AbstractBrokerHttpClient;
 import io.groo.damda.securities.client.http.BrokerRateLimitException;
 import io.groo.damda.securities.client.http.BrokerRequest;
+import io.groo.damda.securities.client.http.ContinuationPager;
 import io.groo.damda.securities.client.ratelimit.SlidingWindowRateLimiter;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.type.SecuritiesBroker;
@@ -37,7 +36,7 @@ import java.util.Map;
  *       ({@link NamuResponse#isSuccess()} — 2026-10-15 문서 개정에 맞춰 ① 기대한 블록에 값이 있는지
  *       ② {@code rsp_msg} 가 완료를 뜻하는지 ③ {@code rsp_cd} 는 로그 · 문의용 순서로 본다).
  *       상태코드만 보면 조용히 빈 화면이 된다({@link #verifyBody}).</li>
- *   <li><b>연속조회 표가 헤더로 온다</b> — {@code cts} · {@code cts_flag}({@link #exchangePage}).</li>
+ *   <li><b>연속조회 표가 헤더로 온다</b> — {@code cts} · {@code cts_flag}({@link #callPage}).</li>
  * </ol>
  *
  * <p>업스트림 에러 본문({@code rsp_msg})은 <b>로그에만</b> 남긴다. 사용자에게는 i18n 메시지만 나간다.
@@ -78,69 +77,58 @@ public class NamuHttpClient extends AbstractBrokerHttpClient {
     }
 
     /**
-     * {@code Output_0} 이 <b>객체</b>인 조회. 시세 계열이 이쪽이다.
+     * 조회 1건 — 봉투(원본 응답)를 통째로 돌려준다. L1 API({@code namu.api.Namu*Api})가 부른다.
      *
-     * @param typeRef {@code NamuEnvelope<페이로드>} 의 타입 참조
+     * @param input {@code Input_0} 에 실을 값(L1 요청 레코드 · 빈 맵). {@code {"Input_0": input}} 으로 감싸 보낸다
+     * @param type  L1 응답 봉투 타입
      */
-    public <T> T postObject(Long userRowId, String path, Map<String, ?> input,
-                            ParameterizedTypeReference<NamuEnvelope<T>> typeRef) {
-        return exchange(userRowId, path, input, typeRef).output0();
+    public <R extends NamuResponse> R call(Long userRowId, String path, Object input, Class<R> type) {
+        return exchange(userRowId, request(path, input, null), ParameterizedTypeReference.<R>forType(type)).getBody();
     }
 
     /**
-     * {@link #postObject(Long, String, Map, ParameterizedTypeReference)} 인데 유량 자리를 기다릴 시간을
-     * 호출부가 정한다 — 시세 묶음처럼 <b>전체 시간 예산</b>이 있는 자리가 남은 예산만큼만 기다리게.
+     * {@link #call(Long, String, Object, Class)} 인데 유량 자리를 기다릴 시간을 호출부가 정한다 — 시세 묶음처럼
+     * <b>전체 시간 예산</b>이 있는 자리가 남은 예산만큼만 기다리게.
      *
      * @param maxWait 자리 대기 상한. 설정값({@code app.namu.rate-limit-max-wait-ms})보다 길게 줘도 그 값을 넘지 않는다
      */
-    public <T> T postObject(Long userRowId, String path, Map<String, ?> input,
-                            ParameterizedTypeReference<NamuEnvelope<T>> typeRef, Duration maxWait) {
-        BrokerRequest request = request(path, input, null, null).maxWait(maxWait == null ? Duration.ZERO : maxWait);
-        return exchange(userRowId, request, typeRef).getBody().output0();
-    }
-
-    /**
-     * {@code Output_0} 이 <b>배열</b>인 조회. 우리가 쓰는 것 중에는 계좌목록 하나뿐이다.
-     *
-     * @param typeRef {@code NamuListEnvelope<페이로드>} 의 타입 참조
-     */
-    public <T> List<T> postList(Long userRowId, String path, Map<String, ?> input,
-                                ParameterizedTypeReference<NamuListEnvelope<T>> typeRef) {
-        return exchange(userRowId, path, input, typeRef).resultOrEmpty();
-    }
-
-    /**
-     * 조회 1건 — 봉투를 통째로 돌려준다. 요약({@code Output_0}) + 목록({@code Output_1})이
-     * 함께 오는 잔고 계열에 쓴다.
-     */
-    public <R extends NamuResponse> R exchange(Long userRowId, String path, Map<String, ?> input,
-                                               ParameterizedTypeReference<R> typeRef) {
-        return exchange(userRowId, request(path, input, null, null), typeRef).getBody();
+    public <R extends NamuResponse> R call(Long userRowId, String path, Object input, Class<R> type,
+                                           Duration maxWait) {
+        BrokerRequest request = request(path, input, null).maxWait(maxWait == null ? Duration.ZERO : maxWait);
+        return exchange(userRowId, request, ParameterizedTypeReference.<R>forType(type)).getBody();
     }
 
     /**
      * 연속조회 한 쪽 — 봉투와 함께 <b>응답 헤더</b>의 {@code cts} · {@code cts_flag} 를 돌려준다
-     * (문서: 본문이 아니라 헤더로 온다). 다음 쪽은 직전 {@code cts} · {@code cts_flag} 를 요청 헤더에
-     * 그대로 실어 부른다. 첫 쪽은 둘 다 null.
+     * (문서: 본문이 아니라 헤더로 온다). 다음 쪽은 직전 표({@link NamuPage#next()})를 그대로 넘겨 부른다.
+     *
+     * @param continuation 직전 쪽의 표. 첫 쪽은 null
      */
-    public <R extends NamuResponse> NamuPage<R> exchangePage(Long userRowId, String path, Map<String, ?> input,
-                                                             ParameterizedTypeReference<R> typeRef,
-                                                             String cts, String ctsFlag) {
-        ResponseEntity<R> res = exchange(userRowId, request(path, input, cts, ctsFlag), typeRef);
+    public <R extends NamuResponse> NamuPage<R> callPage(Long userRowId, String path, Object input, Class<R> type,
+                                                         Continuation continuation) {
+        ResponseEntity<R> res = exchange(userRowId, request(path, input, continuation),
+            ParameterizedTypeReference.<R>forType(type));
         HttpHeaders h = res.getHeaders();
         return new NamuPage<>(res.getBody(), h.getFirst(HEADER_CTS), h.getFirst(HEADER_CTS_FLAG));
     }
 
     /** 연속조회 한 쪽. {@code cts} · {@code ctsFlag} 는 응답 헤더 값(없으면 null). */
-    public record NamuPage<R>(R body, String cts, String ctsFlag) {
+    public record NamuPage<R extends NamuResponse>(R body, String cts, String ctsFlag) {
 
         /**
-         * 다음 쪽 표 — {@code cts_flag=Y} 이고 {@code cts} 가 있을 때만. L0 반복기
-         * ({@code ContinuationPager})에 그대로 넘긴다.
+         * 다음 쪽 표 — {@code cts_flag=Y} 이고 {@code cts} 가 있을 때만. 없으면 null(마지막 쪽).
          */
         public Continuation next() {
             boolean more = "Y".equalsIgnoreCase(ctsFlag) && cts != null && !cts.isBlank();
             return more ? new Continuation(cts, ctsFlag) : null;
+        }
+
+        /**
+         * L0 반복기({@link ContinuationPager})에 넘길 한 쪽 — 이 쪽의 줄 · 다음 표 · 응답코드. 헤더 없이 응답코드로만
+         * "다음 쪽이 있다" 고 알리는 API 의 판정은 반복기가 한다({@link ContinuationPager#namuPage}).
+         */
+        public <T> ContinuationPager.Page<T, Continuation> toPage(List<T> items) {
+            return ContinuationPager.namuPage(items, next(), body == null ? null : body.effectiveCode());
         }
     }
 
@@ -148,10 +136,10 @@ public class NamuHttpClient extends AbstractBrokerHttpClient {
     public record Continuation(String cts, String ctsFlag) {
     }
 
-    private static BrokerRequest request(String path, Map<String, ?> input, String cts, String ctsFlag) {
-        BrokerRequest request = BrokerRequest.post(path).body(Map.of("Input_0", input));
-        if (cts != null) {
-            request.header(HEADER_CTS, cts).header(HEADER_CTS_FLAG, ctsFlag);
+    private static BrokerRequest request(String path, Object input, Continuation continuation) {
+        BrokerRequest request = BrokerRequest.post(path).body(Map.of("Input_0", input == null ? Map.of() : input));
+        if (continuation != null) {
+            request.header(HEADER_CTS, continuation.cts()).header(HEADER_CTS_FLAG, continuation.ctsFlag());
         }
         return request;
     }
