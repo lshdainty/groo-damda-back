@@ -26,24 +26,11 @@ public interface TossQueryService {
     /** 호가 조회 */
     TossMarketDto.OrderbookResponse getOrderbook(Long userRowId, String symbol);
 
-    /** 현재가 조회 (여러 종목은 콤마로 구분) */
-    List<TossMarketDto.PriceResponse> getPrices(Long userRowId, String symbols);
-
     /** 최근 체결 내역 조회 */
     List<TossMarketDto.Trade> getTrades(Long userRowId, String symbol, Integer count);
 
     /** 상/하한가 조회 */
     TossMarketDto.PriceLimitResponse getPriceLimits(Long userRowId, String symbol);
-
-    /**
-     * 캔들 차트 조회 (interval: 1m | 1d). 커서 기반 단일 페이지 프록시.
-     * <p>요청당 {@code size} 개(토스 상한 200)를 조회하며, 더 과거 페이지가 있으면
-     * {@code CursorResponse.meta.nextCursor}(= 토스 nextBefore)를 다음 {@code cursor}로 전달한다.
-     *
-     * @param size   페이지 크기(null/0이하면 200, 200 초과 시 200으로 cap)
-     * @param cursor 직전 페이지의 nextCursor(= 토스 before). 첫 페이지면 null
-     */
-    CursorResponse<TossMarketDto.Candle> getCandles(Long userRowId, String symbol, String interval, Integer size, String cursor, Boolean adjusted);
 
     // === Stock Info (종목 정보) ===
 
@@ -73,14 +60,17 @@ public interface TossQueryService {
 
     /**
      * 시장 지표 캔들 조회. 지수는 1m|1d, 국채는 1d 만 지원.
-     * 페이지네이션 규약은 {@link #getCandles} 와 동일 (nextCursor = 토스 nextBefore).
+     * 요청당 {@code size} 개(토스 상한 200), 더 과거가 있으면 {@code meta.nextCursor}(= 토스 nextBefore)를 다음 {@code cursor} 로.
      */
     CursorResponse<TossIndicatorDto.IndicatorCandle> getMarketIndicatorCandles(Long userRowId, String symbol,
                                                                                String interval, Integer size, String cursor);
 
     // === Market Info (환율·장 일정) ===
 
-    /** 환율 조회 */
+    /**
+     * 환율 조회 — <b>과거 시점({@code dateTime})을 물을 때만</b> 쓴다. 지금 환율은 공통 캐시를 지나는
+     * {@code SecuritiesMarketService#getExchangeRate} 로 부른다(현재가 · 캔들도 마찬가지로 게이트웨이로 옮겼다).
+     */
     TossMarketInfoDto.ExchangeRateResponse getExchangeRate(Long userRowId, String baseCurrency, String quoteCurrency, String dateTime);
 
     /** 국내 장 운영 정보 조회 */

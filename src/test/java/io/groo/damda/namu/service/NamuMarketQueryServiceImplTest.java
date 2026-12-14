@@ -203,7 +203,7 @@ class NamuMarketQueryServiceImplTest {
         @Test
         @DisplayName("EPS 는 6시간 캐시 — 상세 캐시가 지나도 기간별 시세는 다시 부르지 않는다")
         void epsIsCachedLongerThanDetail() {
-            up.properties.setQuoteCacheTtlSeconds(0); // 상세 캐시를 끈다
+            up.cacheProperties.setNamuQuoteFreshSeconds(0); // 상세 캐시를 끈다
             up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
             up.server.expect(ExpectedCount.times(2), requestTo(NamuUpstreamFixture.BASE + KR_PRICE))
                 .andRespond(withSuccess(KR_QUOTE_JSON, org.springframework.http.MediaType.APPLICATION_JSON));

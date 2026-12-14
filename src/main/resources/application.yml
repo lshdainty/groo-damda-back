@@ -175,6 +175,28 @@ app:
     # 빠지는 이유는 대개 증권사 유량 제한(나무 429 뒤 2초 벌점)이라 그보다 길게 둔다.
     snapshot-retry-delay-ms: ${SECURITIES_SNAPSHOT_RETRY_DELAY_MS:3000}
     snapshot-price-retries: ${SECURITIES_SNAPSHOT_PRICE_RETRIES:2}
+    # 시세 캐시(L2) — 증권사 무관하게 한 곳(나무 설정에 있던 캐시 값을 여기로 옮겼다). 키는 증권사 · 사용자 · 시장 ·
+    # 종목이다(남의 키로 받은 값을 내주지 않는다). 근거는 SecuritiesCacheProperties 주석.
+    cache:
+      # 시세 신선 기간(초) — 이 안이면 상류를 안 부른다. 나무는 종목당 1콜 · 초당 4건이라 길게, 토스는 다건 1콜이라 짧게.
+      namu-quote-fresh-seconds: ${SECURITIES_NAMU_QUOTE_FRESH_SECONDS:20}
+      toss-quote-fresh-seconds: ${SECURITIES_TOSS_QUOTE_FRESH_SECONDS:5}
+      # 새로 못 받았을 때 대신 낼 지난 값의 최대 나이(초). 16시 스냅샷은 지난 값을 쓰지 않는다.
+      quote-stale-max-seconds: ${SECURITIES_QUOTE_STALE_MAX_SECONDS:600}
+      quote-max-entries: ${SECURITIES_QUOTE_MAX_ENTRIES:5000}
+      # 시세 묶음 전체 시간 예산(ms) — 넘기면 받은 것만 낸다(받은 건 캐시에 남아 다음 폴링이 이어 받는다).
+      price-batch-budget-ms: ${SECURITIES_PRICE_BATCH_BUDGET_MS:4000}
+      # 캔들(초) — 기간 탭이 같은 첫 페이지를 부르고 분봉 폴링(15초)이 겹친다. 폴링보다 길게.
+      candle-ttl-seconds: ${SECURITIES_CANDLE_TTL_SECONDS:20}
+      candle-max-entries: ${SECURITIES_CANDLE_MAX_ENTRIES:500}
+      # 환율(초) — 성공 · 실패 · 429. 토스는 응답의 validUntil 까지만(성공 값과 짧은 쪽).
+      fx-ttl-seconds: ${SECURITIES_FX_TTL_SECONDS:600}
+      fx-failure-ttl-seconds: ${SECURITIES_FX_FAILURE_TTL_SECONDS:60}
+      fx-rate-limit-ttl-seconds: ${SECURITIES_FX_RATE_LIMIT_TTL_SECONDS:300}
+      # 장 상태(초).
+      market-status-ttl-seconds: ${SECURITIES_MARKET_STATUS_TTL_SECONDS:60}
+      # 토스 전일 종가(사용자 × 시장 × 종목 × 시장 날짜) 항목 상한.
+      previous-close-max-entries: ${SECURITIES_PREVIOUS_CLOSE_MAX_ENTRIES:5000}
   # 토스증권 Open API 연동 (조회 프록시). base-url·타임아웃만 둔다.
   toss:
     base-url: ${TOSS_API_URL:https://openapi.tossinvest.com}
@@ -200,23 +222,6 @@ app:
     auth-base-url: https://api.nhplug.com:8443
     connect-timeout: ${NAMU_CONNECT_TIMEOUT:5000}
     read-timeout: ${NAMU_READ_TIMEOUT:10000}
-    # 나무엔 종목 다건 시세 API 가 없어 종목마다 1콜이 나간다. 자산 화면은 10초마다 폴링하므로
-    # 캐시가 없으면 한 사용자가 초당 몇 콜씩 지속적으로 내 유량 제한(429)에 걸린다.
-    quote-cache-ttl-seconds: ${NAMU_QUOTE_CACHE_TTL:20}
-    # 직렬 호출이라 종목이 많고 업스트림이 느리면 요청 하나가 스레드를 분 단위로 물고 있는다.
-    # 예산을 넘기면 받은 것만 돌려주고 나머지는 다음 조회로 미룬다.
-    price-batch-budget-ms: ${NAMU_PRICE_BATCH_BUDGET_MS:4000}
-    # 환율 캐시 (초). 시세(20초)보다 훨씬 길다 — 나무가 주는 환율은 그날의 기준환율이라
-    # 장중에 초 단위로 움직이지 않는다. 반면 한 번 물으면 계좌목록+잔고(+폴백 시 현재가)로
-    # 최대 3콜이 100ms 안에 몰려 나가 유량 제한(429)을 건드린다.
-    fx-cache-ttl-seconds: ${NAMU_FX_CACHE_TTL:600}
-    # 환율을 못 구했을 때의 캐시 (초). 실패를 안 담으면 환율이 안 나오는 사용자가 매 요청마다
-    # 3콜을 다시 낸다 — 그게 429 를 부른 모양이다. 복구가 늦지 않게 성공보다 짧게 둔다.
-    fx-failure-cache-ttl-seconds: ${NAMU_FX_FAILURE_CACHE_TTL:60}
-    # 429 를 맞은 뒤의 백오프 (초). 429 는 "지금 너무 많이 부르고 있다" 라 일반 실패와 뜻이
-    # 다르다 — 곧바로 다시 치면 원인을 재현한다. dev 에서 429 가 2~3분 간격으로 반복돼
-    # 그보다는 길게, 상류가 풀리면 곧 따라잡게 성공 캐시보다는 짧게 잡았다.
-    fx-rate-limit-backoff-seconds: ${NAMU_FX_RATE_LIMIT_BACKOFF:300}
     # 유량 조절 — 나무 한도는 사용자(AppKey)당 모든 API 합산 초당 5건이다. 모든 조회가 1초 슬라이딩 창으로
     # 이 수를 지킨다(공식 SDK 와 같은 4 — 한 칸은 시각 어긋남 여유). 5 를 넘기면 기동 시 5 로 깎는다.
     rate-limit-per-second: ${NAMU_RATE_LIMIT_PER_SECOND:4}
@@ -225,9 +230,6 @@ app:
     rate-limit-max-wait-ms: ${NAMU_RATE_LIMIT_MAX_WAIT_MS:1200}
     # 상류 429 뒤 그 사용자의 호출을 막는 시간(ms). 한도 창(1초) 두 개 — 공식 안내가 즉시 재시도 금지다.
     rate-limit-backoff-ms: ${NAMU_RATE_LIMIT_BACKOFF_MS:2000}
-    # 시세를 새로 못 받았을 때 대신 낼 수 있는 지난 값의 최대 나이(초). 넘으면 결과에서 뺀다.
-    # 16시 스냅샷은 지난 값을 쓰지 않는다.
-    quote-stale-max-seconds: ${NAMU_QUOTE_STALE_MAX_SECONDS:600}
   # 담다 챗봇 중계(13-②). 기본은 꺼짐이고 값이 하나도 없어도 서버는 뜬다 — 꺼져 있거나 값이 빠지면 새 문들이
   # ASSIST_001 하나로 답한다. 켜려면 아래 넷(ENABLED · AGENT_URL · SERVICE_SECRET · CALLER_SECRET)과 APP_ENCRYPTION_KEY 가
   # 다 있어야 한다. 비밀 둘은 32자 이상 · env 로만.

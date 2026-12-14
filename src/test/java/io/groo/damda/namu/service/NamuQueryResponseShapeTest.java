@@ -55,6 +55,11 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
  *
  * <p>컨트롤러는 이 값을 {@code ApiResponse.success(...)} 로 감싸기만 하므로 컨트롤러 테스트({@code NamuApiControllerTest})와
  * 합치면 응답 본문이 예전과 같다.
+ *
+ * <p><b>4a</b> — 시세 · 캔들 · 환율({@code q.*} 의 시세 쪽)은 나무 게이트웨이 + 공통 캐시 + 파사드로 옮겼다. 그 결과는 공통
+ * {@code PriceQuote} 라 칸이 더해졌다 — golden 의 칸은 그대로 같고 더한 칸만 허용한다({@link #assertSameOrAdded}).
+ * 옛 {@code /namu/prices}(목록 시세)의 모양({@code symbol · price · currency · previousClose · marketState})이 새
+ * {@code PriceQuote} 의 부분집합이라는 근거가 {@code q.listQuotes} 다.
  */
 @DisplayName("나무 조회 응답 모양 — L1 이전과 같다")
 class NamuQueryResponseShapeTest {
@@ -64,8 +69,19 @@ class NamuQueryResponseShapeTest {
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-10-23T05:00:00Z"), ZoneOffset.UTC);
     private static final long USER = 1L;
 
-    private record Services(NamuQueryServiceImpl q, NamuMarketQueryServiceImpl m, NamuAccountDetailQueryServiceImpl a) {
+    /**
+     * {@code q} 는 계좌 서비스, {@code n} 은 시세 · 캔들 · 환율 — 4a 에서 게이트웨이 + 공통 캐시 + 파사드로 옮겼다. golden 의
+     * {@code q.*} 이름은 옛 서비스 메서드 이름 그대로 두고, 지금 그 경로를 맡은 파사드를 부른다.
+     */
+    private record Services(NamuQueryServiceImpl q, NamuMarket n, NamuMarketQueryServiceImpl m,
+                            NamuAccountDetailQueryServiceImpl a) {
     }
+
+    /**
+     * 4a 가 공통 {@code PriceQuote} 에 <b>더한</b> 칸. 옛 golden 에 없던 칸은 이것만 허용한다 — 나머지는 null 칸까지 그대로
+     * 같아야 한다(옛 나무 목록 시세의 {@code marketState} 는 원래 있던 칸이라 값까지 본다).
+     */
+    static final java.util.Set<String> ADDED_FIELDS = java.util.Set.of("marketCode", "marketState", "asOf", "stale");
 
     private static List<InstrumentRef> refs() {
         return List.of(new InstrumentRef(null, "005930"), new InstrumentRef(null, "AAPL"));
@@ -74,23 +90,23 @@ class NamuQueryResponseShapeTest {
     /** golden 파일 이름 → 지금 서비스를 부르는 법(golden 을 뜰 때와 같은 인자). */
     private static Map<String, Function<Services, Object>> calls() {
         Map<String, Function<Services, Object>> c = new LinkedHashMap<>();
-        c.put("q.krPrice", s -> s.q().getKrPrice(USER, "005930", "KRX"));
-        c.put("q.gbPrice", s -> s.q().getGbPrice(USER, "AAPL"));
-        c.put("q.listQuotes", s -> s.q().getListQuotes(USER, refs()));
-        c.put("q.prices", s -> s.q().getPrices(USER, refs()));
-        c.put("q.freshPrices", s -> s.q().getFreshPrices(USER, refs()));
-        c.put("q.candles.kr.day", s -> s.q().getCandles(USER, new CandleQuery("005930", CandleInterval.DAY_1, 2, null, null)));
+        c.put("q.krPrice", s -> s.n().getPrices(USER, List.of(InstrumentRef.of("005930"))).get(0));
+        c.put("q.gbPrice", s -> s.n().getPrices(USER, List.of(InstrumentRef.of("AAPL"))).get(0));
+        c.put("q.listQuotes", s -> s.n().getPrices(USER, refs()));
+        c.put("q.prices", s -> s.n().getPrices(USER, refs()));
+        c.put("q.freshPrices", s -> s.n().getFreshPrices(USER, refs()));
+        c.put("q.candles.kr.day", s -> s.n().getCandles(USER, new CandleQuery("005930", CandleInterval.DAY_1, 2, null, null)));
         c.put("q.candles.kr.minute",
-            s -> s.q().getCandles(USER, new CandleQuery("005930", CandleInterval.MINUTE_1, 2, null, null)));
+            s -> s.n().getCandles(USER, new CandleQuery("005930", CandleInterval.MINUTE_1, 2, null, null)));
         c.put("q.candles.gb.week",
-            s -> s.q().getCandles(USER, new CandleQuery("AAPL", CandleInterval.WEEK_1, 2, "20261120", null)));
+            s -> s.n().getCandles(USER, new CandleQuery("AAPL", CandleInterval.WEEK_1, 2, "20261120", null)));
         c.put("q.accounts", s -> s.q().getAccounts(USER));
         c.put("q.resolveAccountNo", s -> s.q().resolveAccountNo(USER, null));
         c.put("q.holdings.krw", s -> s.q().getHoldings(USER, null, "KRW"));
         c.put("q.holdings.usd", s -> s.q().getHoldings(USER, null, "USD"));
         c.put("q.holdings.krw.empty", s -> s.q().getHoldings(USER, null, "KRW"));
-        c.put("q.fx.balance", s -> s.q().getFxRate(USER, "USD"));
-        c.put("q.fx.quoteFallback", s -> s.q().getFxRate(USER, "USD"));
+        c.put("q.fx.balance", s -> s.n().fxRate(USER, "USD"));
+        c.put("q.fx.quoteFallback", s -> s.n().fxRate(USER, "USD"));
         c.put("m.krQuote", s -> s.m().getKrQuote(USER, "005930"));
         c.put("m.krQuote.etf", s -> s.m().getKrQuote(USER, "069500"));
         c.put("m.gbQuote", s -> s.m().getGbQuote(USER, "AAPL"));
@@ -141,14 +157,36 @@ class NamuQueryResponseShapeTest {
                     .andRespond(withSuccess(MAPPER.writeValueAsString(body), MediaType.APPLICATION_JSON).headers(headers));
             }
 
-            NamuQueryServiceImpl q = up.queryService(CLOCK);
-            Services services = new Services(q, up.marketService(q, CLOCK), up.accountDetailService(q, CLOCK));
+            NamuQueryServiceImpl q = up.queryService();
+            NamuMarket n = NamuMarket.of(up.client, up.properties, up.resolver,
+                new io.groo.damda.securities.config.SecuritiesCacheProperties(), CLOCK);
+            Services services = new Services(q, n, up.marketService(q, CLOCK), up.accountDetailService(q, CLOCK));
             Object now = e.getValue().apply(services);
             up.server.verify();
 
-            assertThat(MAPPER.readTree(MAPPER.writeValueAsString(now))).as(e.getKey())
-                .isEqualTo(golden.get("result"));
+            assertSameOrAdded(e.getKey(), MAPPER.readTree(MAPPER.writeValueAsString(now)), golden.get("result"));
         }));
+    }
+
+    /**
+     * golden 과 같다 — 단 4a 가 더한 칸({@link #ADDED_FIELDS})은 golden 에 없어도 된다. golden 에 있는 칸은 null 까지 같아야
+     * 하고, 그 밖의 새 칸이 생기면 실패한다(칸 추가만 허용 · 이름 · 타입 변경 금지).
+     */
+    static void assertSameOrAdded(String path, JsonNode now, JsonNode golden) {
+        if (golden.isObject()) {
+            assertThat(now.isObject()).as(path + " 는 객체").isTrue();
+            golden.properties().forEach(f ->
+                assertSameOrAdded(path + "." + f.getKey(), now.path(f.getKey()), f.getValue()));
+            now.properties().forEach(f -> assertThat(golden.has(f.getKey()) || ADDED_FIELDS.contains(f.getKey()))
+                .as(path + " 에 허용되지 않은 새 칸 " + f.getKey()).isTrue());
+        } else if (golden.isArray()) {
+            assertThat(now.isArray() && now.size() == golden.size()).as(path + " 는 같은 길이의 배열").isTrue();
+            for (int i = 0; i < golden.size(); i++) {
+                assertSameOrAdded(path + "[" + i + "]", now.get(i), golden.get(i));
+            }
+        } else {
+            assertThat(now).as(path).isEqualTo(golden);
+        }
     }
 
     /** 고정 응답 이름 → 경로. {@code <자산군><Inquiry|Quote><API>} — 계좌목록만 {@code /n2/acctinfo}. */

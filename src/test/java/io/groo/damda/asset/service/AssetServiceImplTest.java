@@ -1,5 +1,7 @@
 package io.groo.damda.asset.service;
 
+import io.groo.damda.securities.support.TestQuotes;
+import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.core.exception.ForbiddenException;
 import io.groo.core.type.YNType;
 import io.groo.core.exception.InvalidValueException;
@@ -14,8 +16,7 @@ import io.groo.damda.card.repository.CardCatalogRepository;
 import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
-import io.groo.damda.securities.service.SecuritiesPriceProvider;
-import io.groo.damda.securities.service.SecuritiesPriceProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.securities.service.dto.InstrumentRef;
 import io.groo.damda.securities.service.dto.PriceQuote;
 import io.groo.damda.user.domain.User;
@@ -65,8 +66,7 @@ class AssetServiceImplTest {
     @Mock private AssetBalanceHistoryService balanceHistoryService;
     @Mock private SubscriptionEntitlementService entitlementService;
     @Mock private SecuritiesCredentialService securitiesCredentialService;
-    @Mock private SecuritiesPriceProviders priceProviders;
-    @Mock private SecuritiesPriceProvider priceProvider;
+    @Mock private SecuritiesMarketService marketService;
     // 날짜 판정용 — mock 이면 null 이 흘러 NPE. 실물을 주입하되 사용자 조회는 비어
     // 서비스 기준(Asia/Seoul)으로 폴백한다.
     @Spy private UserClock userClock = new UserClock(rowId -> null, new ServiceClock("Asia/Seoul"));
@@ -433,9 +433,9 @@ class AssetServiceImplTest {
                 .willReturn(List.of(linked));
         given(entitlementService.hasFeature(USER_ID, "SECURITIES")).willReturn(true);
         given(securitiesCredentialService.hasAnyConnection(USER_ID)).willReturn(true);
-        given(priceProviders.forUser(USER_ID)).willReturn(priceProvider);
-        given(priceProvider.getFreshPrices(USER_ID, List.of(InstrumentRef.of("005930")))).willReturn(List.of(
-                PriceQuote.of("005930", new java.math.BigDecimal("70000"), "KRW")));
+        given(marketService.valuationBroker(USER_ID)).willReturn(SecuritiesBroker.NAMU);
+        given(marketService.getFreshPrices(USER_ID, List.of(InstrumentRef.of("005930")), SecuritiesBroker.NAMU)).willReturn(List.of(
+                TestQuotes.quote("005930", new java.math.BigDecimal("70000"), "KRW")));
 
         sut.snapshotSecuritiesValuations();
 

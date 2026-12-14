@@ -4,7 +4,15 @@ import io.groo.core.controller.ApiResponse;
 import io.groo.core.controller.dto.CursorResponse;
 import io.groo.core.security.LoginUser;
 import io.groo.damda.security.principal.UserPrincipal;
+import io.groo.damda.securities.controller.SecuritiesApiController.SecuritiesRequests;
+import io.groo.damda.securities.service.SecuritiesMarketService;
+import io.groo.damda.securities.service.dto.CandlePage;
+import io.groo.damda.securities.service.dto.CandleQuery;
+import io.groo.damda.securities.service.dto.ExchangeRate;
+import io.groo.damda.securities.service.dto.InstrumentRef;
 import io.groo.damda.securities.service.dto.InvestorTradingDay;
+import io.groo.damda.securities.type.CandleInterval;
+import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.toss.dto.TossAccountDto;
 import io.groo.damda.toss.dto.TossIndicatorDto;
 import io.groo.damda.toss.dto.TossMarketDto;
@@ -31,7 +39,13 @@ import java.util.List;
 @RequiredArgsConstructor
 public class TossApiController {
 
+    /** 토스 현재가 다건 상한(문서 200). */
+    private static final int MAX_PRICE_SYMBOLS = 200;
+    /** 토스 캔들 한 페이지 상한(문서 200). */
+    private static final int MAX_CANDLE_SIZE = 200;
+
     private final TossQueryService tossQueryService;
+    private final SecuritiesMarketService marketService;
 
     // === Market Data (시세) ===
 
@@ -42,11 +56,20 @@ public class TossApiController {
         return ApiResponse.success(tossQueryService.getOrderbook(loginUser.getRowId(), symbol));
     }
 
+    /**
+     * 현재가 — 공통 캐시를 지난다(토스 신선 5초 · 지난 값 600초). 응답은 예전 모양 그대로다({@code lastPrice} 문자열 —
+     * PR5 전까지 유지). {@code timestamp} 는 서버가 받은 시각({@code PriceQuote.asOf})이다.
+     */
     @GetMapping("/prices")
     public ApiResponse<List<TossMarketDto.PriceResponse>> getPrices(
             @LoginUser UserPrincipal loginUser,
             @RequestParam String symbols) {
-        return ApiResponse.success(tossQueryService.getPrices(loginUser.getRowId(), symbols));
+        List<InstrumentRef> instruments =
+            SecuritiesRequests.symbols(symbols, MAX_PRICE_SYMBOLS, loginUser.getRowId());
+        return ApiResponse.success(marketService.getPrices(loginUser.getRowId(), instruments, SecuritiesBroker.TOSS)
+            .stream()
+            .map(q -> new TossMarketDto.PriceResponse(q.symbol(), q.asOf(), q.price().toPlainString(), q.currency()))
+            .toList());
     }
 
     @GetMapping("/trades")
@@ -65,8 +88,9 @@ public class TossApiController {
     }
 
     /**
-     * 캔들 차트 조회. 커서 기반 단일 페이지(요청당 {@code size}개, 토스 상한 200).
-     * 더 과거가 있으면 응답 {@code meta.nextCursor}를 다음 요청 {@code cursor}로 전달한다(시간 역방향 lazy-load).
+     * 캔들 차트 조회. 커서 기반 단일 페이지(요청당 {@code size}개, 토스 상한 200). 더 과거가 있으면 응답
+     * {@code meta.nextCursor} 를 다음 요청 {@code cursor} 로 전달한다. 공통 캔들 캐시(20초)를 지난다.
+     * 주봉({@code 1w})은 토스가 못 그려 400 이다.
      */
     @GetMapping("/candles")
     public ApiResponse<CursorResponse<TossMarketDto.Candle>> getCandles(
@@ -76,7 +100,15 @@ public class TossApiController {
             @RequestParam(required = false) Integer size,
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Boolean adjusted) {
-        return ApiResponse.success(tossQueryService.getCandles(loginUser.getRowId(), symbol, interval, size, cursor, adjusted));
+        int pageSize = SecuritiesRequests.pageSize(size, MAX_CANDLE_SIZE);
+        CandleQuery query = new CandleQuery(SecuritiesRequests.symbol(symbol), CandleInterval.from(interval), pageSize,
+            cursor == null || cursor.isBlank() ? null : cursor, adjusted);
+        CandlePage page = marketService.getCandles(loginUser.getRowId(), query, SecuritiesBroker.TOSS);
+        List<TossMarketDto.Candle> candles = page.candles().stream()
+            .map(c -> new TossMarketDto.Candle(c.timestamp(), c.openPrice(), c.highPrice(), c.lowPrice(),
+                c.closePrice(), c.volume(), c.currency()))
+            .toList();
+        return ApiResponse.success(CursorResponse.of(candles, pageSize, page.hasNext(), page.nextCursor()));
     }
 
     // === Stock Info (종목 정보) ===
@@ -149,13 +181,25 @@ public class TossApiController {
 
     // === Market Info (환율·장 일정) ===
 
+    /**
+     * 환율. 지금 환율은 공통 환율 캐시를 지난다 — 응답 칸 이름은 예전 그대로이고, 공통 환율에 없는 칸
+     * ({@code midRate · basisPoint · rateChangeType · validFrom · validUntil})은 null 이다(웹 · 앱이 읽는 곳 0).
+     * 과거 시점({@code dateTime})은 기억할 이유가 없어 토스를 바로 부른다.
+     */
     @GetMapping("/exchange-rate")
     public ApiResponse<TossMarketInfoDto.ExchangeRateResponse> getExchangeRate(
             @LoginUser UserPrincipal loginUser,
             @RequestParam String baseCurrency,
             @RequestParam String quoteCurrency,
             @RequestParam(required = false) String dateTime) {
-        return ApiResponse.success(tossQueryService.getExchangeRate(loginUser.getRowId(), baseCurrency, quoteCurrency, dateTime));
+        if (dateTime != null && !dateTime.isBlank()) {
+            return ApiResponse.success(
+                tossQueryService.getExchangeRate(loginUser.getRowId(), baseCurrency, quoteCurrency, dateTime));
+        }
+        ExchangeRate rate = marketService.getExchangeRate(loginUser.getRowId(), baseCurrency, quoteCurrency,
+            SecuritiesBroker.TOSS);
+        return ApiResponse.success(new TossMarketInfoDto.ExchangeRateResponse(rate.base(), rate.quote(),
+            rate.rate() == null ? null : rate.rate().toPlainString(), null, null, null, null, null));
     }
 
     @GetMapping("/market-calendar/KR")

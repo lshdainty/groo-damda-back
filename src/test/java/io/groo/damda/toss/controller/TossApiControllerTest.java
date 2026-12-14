@@ -5,7 +5,17 @@ import io.groo.damda.common.config.web.WebConfig;
 import io.groo.damda.security.filter.JwtAuthenticationFilter;
 import io.groo.damda.security.resolver.LoginUserArgumentResolver;
 import io.groo.damda.support.security.WithLoginUser;
+import io.groo.damda.securities.service.SecuritiesMarketService;
+import io.groo.damda.securities.service.dto.CandlePage;
+import io.groo.damda.securities.service.dto.CandleQuery;
+import io.groo.damda.securities.service.dto.ExchangeRate;
+import io.groo.damda.securities.service.dto.InstrumentRef;
+import io.groo.damda.securities.service.dto.PriceQuote;
+import io.groo.damda.securities.service.dto.SecuritiesCandle;
+import io.groo.damda.securities.type.CandleInterval;
+import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.toss.service.TossQueryService;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,8 +28,11 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.math.BigDecimal;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
@@ -46,6 +59,7 @@ class TossApiControllerTest {
 
     @Autowired private MockMvc mockMvc;
     @MockitoBean private TossQueryService tossQueryService;
+    @MockitoBean private SecuritiesMarketService marketService;
     // groo-core GlobalExceptionHandler(@ControllerAdvice) 의존 — 슬라이스 로드용 mock.
     @MockitoBean private MessageResolver messageResolver;
 
@@ -60,14 +74,25 @@ class TossApiControllerTest {
     }
 
     @Test
-    @DisplayName("GET /toss/prices — rowId·symbols 로 현재가 목록 조회")
+    @SuppressWarnings("unchecked")
+    @DisplayName("GET /toss/prices — 공통 파사드를 토스로 부르고 예전 모양으로 낸다(lastPrice 문자열 · 자릿수 그대로)")
     void getPrices() throws Exception {
-        given(tossQueryService.getPrices(1L, "005930,000660")).willReturn(List.of());
+        given(marketService.getPrices(eq(1L), any(), eq(SecuritiesBroker.TOSS))).willReturn(List.of(
+                new PriceQuote("AAPL", new BigDecimal("185.70"), "USD", new BigDecimal("183.20"), "NAS", null,
+                    "2026-12-14T10:00:00+09:00", false)));
 
-        mockMvc.perform(get("/api/v1/toss/prices").param("symbols", "005930,000660"))
-                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/toss/prices").param("symbols", "005930, AAPL"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].symbol").value("AAPL"))
+                .andExpect(jsonPath("$.data[0].lastPrice").value("185.70"))
+                .andExpect(jsonPath("$.data[0].currency").value("USD"))
+                .andExpect(jsonPath("$.data[0].timestamp").value("2026-12-14T10:00:00+09:00"))
+                // 예전 모양에 없던 칸은 싣지 않는다 — PR5 전까지 모양 그대로.
+                .andExpect(jsonPath("$.data[0].previousClose").doesNotExist());
 
-        verify(tossQueryService).getPrices(1L, "005930,000660");
+        ArgumentCaptor<List<InstrumentRef>> captor = ArgumentCaptor.forClass(List.class);
+        verify(marketService).getPrices(eq(1L), captor.capture(), eq(SecuritiesBroker.TOSS));
+        assertThat(captor.getValue()).containsExactly(InstrumentRef.of("005930"), InstrumentRef.of("AAPL"));
     }
 
     @Test
@@ -104,28 +129,41 @@ class TossApiControllerTest {
     }
 
     @Test
-    @DisplayName("GET /toss/candles — 모든 query 파라미터가 서비스로 매핑")
+    @DisplayName("GET /toss/candles — 모든 query 파라미터를 공통 캔들 질의로 옮겨 토스로 부르고, 예전 모양으로 낸다")
     void getCandles() throws Exception {
+        given(marketService.getCandles(eq(1L), any(), eq(SecuritiesBroker.TOSS))).willReturn(new CandlePage(List.of(
+                new SecuritiesCandle("2026-03-25T00:00:00+09:00", "71600", "72300", "71500", "72000", "3521000", "KRW")),
+                "2026-03-24T00:00:00+09:00"));
+
         mockMvc.perform(get("/api/v1/toss/candles")
                         .param("symbol", "005930")
                         .param("interval", "1d")
                         .param("size", "100")
                         .param("cursor", "CUR123")
                         .param("adjusted", "true"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].closePrice").value("72000"))
+                .andExpect(jsonPath("$.data.meta.size").value(100))
+                .andExpect(jsonPath("$.data.meta.hasNext").value(true))
+                .andExpect(jsonPath("$.data.meta.nextCursor").value("2026-03-24T00:00:00+09:00"));
 
-        verify(tossQueryService).getCandles(1L, "005930", "1d", 100, "CUR123", true);
+        verify(marketService).getCandles(1L, new CandleQuery("005930", CandleInterval.DAY_1, 100, "CUR123", true),
+                SecuritiesBroker.TOSS);
     }
 
     @Test
-    @DisplayName("GET /toss/candles — 선택 파라미터 미지정이면 null 로 위임")
+    @DisplayName("GET /toss/candles — 선택 파라미터 미지정이면 200 · 커서 없음 · 수정주가 null")
     void getCandles_optionalNull() throws Exception {
+        given(marketService.getCandles(eq(1L), any(), eq(SecuritiesBroker.TOSS))).willReturn(CandlePage.empty());
+
         mockMvc.perform(get("/api/v1/toss/candles")
                         .param("symbol", "005930")
                         .param("interval", "1m"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.meta.hasNext").value(false));
 
-        verify(tossQueryService).getCandles(eq(1L), eq("005930"), eq("1m"), isNull(), isNull(), isNull());
+        verify(marketService).getCandles(1L, new CandleQuery("005930", CandleInterval.MINUTE_1, 200, null, null),
+                SecuritiesBroker.TOSS);
     }
 
     @Test
@@ -151,7 +189,7 @@ class TossApiControllerTest {
     }
 
     @Test
-    @DisplayName("GET /toss/exchange-rate — base/quote/dateTime 매핑")
+    @DisplayName("GET /toss/exchange-rate — 과거 시점(dateTime)은 토스를 바로 부른다(기억할 이유가 없다)")
     void getExchangeRate() throws Exception {
         mockMvc.perform(get("/api/v1/toss/exchange-rate")
                         .param("baseCurrency", "USD")
@@ -160,6 +198,22 @@ class TossApiControllerTest {
                 .andExpect(status().isOk());
 
         verify(tossQueryService).getExchangeRate(1L, "USD", "KRW", "2026-07-01T00:00:00");
+    }
+
+    @Test
+    @DisplayName("GET /toss/exchange-rate — 지금 환율은 공통 캐시를 지나고, 칸 이름은 예전 그대로다(없는 칸은 null)")
+    void getExchangeRate_now() throws Exception {
+        given(marketService.getExchangeRate(1L, "USD", "KRW", SecuritiesBroker.TOSS))
+                .willReturn(new ExchangeRate("USD", "KRW", new BigDecimal("1380.5"), "2026-12-14T10:00:00+09:00"));
+
+        mockMvc.perform(get("/api/v1/toss/exchange-rate").param("baseCurrency", "USD").param("quoteCurrency", "KRW"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.baseCurrency").value("USD"))
+                .andExpect(jsonPath("$.data.quoteCurrency").value("KRW"))
+                .andExpect(jsonPath("$.data.rate").value("1380.5"))
+                .andExpect(jsonPath("$.data.midRate").doesNotExist());
+
+        verify(tossQueryService, org.mockito.Mockito.never()).getExchangeRate(any(), any(), any(), any());
     }
 
     @Test

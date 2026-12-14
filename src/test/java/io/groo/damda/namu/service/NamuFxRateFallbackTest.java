@@ -5,6 +5,7 @@ import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
 import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
+import io.groo.damda.securities.config.SecuritiesCacheProperties;
 import io.groo.damda.securities.type.NamuEnvironment;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.stock.repository.StockMasterRepository;
@@ -61,7 +62,7 @@ class NamuFxRateFallbackTest {
 
     private MockRestServiceServer server;
     private NamuProperties properties;
-    private NamuQueryServiceImpl sut;
+    private NamuMarket sut;
 
     @BeforeEach
     void setUp() {
@@ -73,9 +74,9 @@ class NamuFxRateFallbackTest {
         // 운영과 같은 RestTemplate 을 쓴다 — 컨버터 설정 차이로 테스트만 통과하는 일이 없게.
         RestTemplate restTemplate = new NamuHttpClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        sut = NamuUpstreamFixture.queryService(new NamuHttpClient(restTemplate, tokenManagers, properties,
-                io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()),
-            new StockMasterResolver(stockMasterRepository), properties, java.time.Clock.systemUTC());
+        sut = NamuMarket.of(new NamuHttpClient(restTemplate, tokenManagers, properties,
+                io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()), properties,
+            new StockMasterResolver(stockMasterRepository), new SecuritiesCacheProperties(), java.time.Clock.systemUTC());
     }
 
     private void stubToken() {
@@ -147,7 +148,7 @@ class NamuFxRateFallbackTest {
         expectAccountLookup();
         expectBalance(BALANCE_WITH_USD);
 
-        assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
+        assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
 
         // 기대한 요청이 전부 나갔고 그 외엔 안 나갔다 — 시세 폴백이 안 붙었다는 뜻이다.
         server.verify();
@@ -166,7 +167,7 @@ class NamuFxRateFallbackTest {
             .andExpect(jsonPath("$.Input_0.act_no").doesNotExist())
             .andRespond(withSuccess(quoteJson("USD", "1381.20"), MediaType.APPLICATION_JSON));
 
-        assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1381.20"));
+        assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1381.20"));
         server.verify();
     }
 
@@ -179,7 +180,7 @@ class NamuFxRateFallbackTest {
             .andExpect(method(HttpMethod.POST))
             .andRespond(withSuccess(quoteJson("USD", "1379.00"), MediaType.APPLICATION_JSON));
 
-        assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1379.00"));
+        assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1379.00"));
         server.verify();
     }
 
@@ -194,7 +195,7 @@ class NamuFxRateFallbackTest {
             .andExpect(method(HttpMethod.POST))
             .andRespond(withSuccess(quoteJson("USD", "1385.75"), MediaType.APPLICATION_JSON));
 
-        assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1385.75"));
+        assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1385.75"));
         server.verify();
     }
 
@@ -209,7 +210,7 @@ class NamuFxRateFallbackTest {
             // 티커 재사용·거래소 이전으로 엔화 종목이 걸리면 891.5 를 USD 환율로 쓰게 된다.
             .andRespond(withSuccess(quoteJson("JPY", "891.50"), MediaType.APPLICATION_JSON));
 
-        assertThat(sut.getFxRate(USER, "USD")).isNull();
+        assertThat(sut.fxRate(USER, "USD")).isNull();
         server.verify();
     }
 
@@ -221,7 +222,7 @@ class NamuFxRateFallbackTest {
             .andExpect(method(HttpMethod.POST))
             .andRespond(withSuccess(quoteJson("USD", ""), MediaType.APPLICATION_JSON));
 
-        assertThat(sut.getFxRate(USER, "USD")).isNull();
+        assertThat(sut.fxRate(USER, "USD")).isNull();
         server.verify();
     }
 
@@ -231,7 +232,7 @@ class NamuFxRateFallbackTest {
         properties.setFxProbeSymbol("  ");
         expectEmptyAccountLookup();
 
-        assertThat(sut.getFxRate(USER, "USD")).isNull();
+        assertThat(sut.fxRate(USER, "USD")).isNull();
 
         // 계좌 조회만 나갔다 — 시세 요청은 한 건도 안 나갔다.
         server.verify();
@@ -247,7 +248,7 @@ class NamuFxRateFallbackTest {
             .andExpect(jsonPath("$.Input_0.iem_cd").value("TSLA"))
             .andRespond(withSuccess(quoteJson("USD", "1382.00"), MediaType.APPLICATION_JSON));
 
-        assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1382.00"));
+        assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1382.00"));
         server.verify();
     }
 
@@ -256,7 +257,7 @@ class NamuFxRateFallbackTest {
     @Test
     @DisplayName("미국 외 통화는 업스트림에 나가지도 않는다 — 폴백이 생겨도 그대로다")
     void nonUsdStillShortCircuits() {
-        assertThat(sut.getFxRate(USER, "JPY")).isNull();
+        assertThat(sut.fxRate(USER, "JPY")).isNull();
         server.verify();
     }
 }

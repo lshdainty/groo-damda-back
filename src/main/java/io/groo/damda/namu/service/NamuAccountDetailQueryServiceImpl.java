@@ -201,7 +201,7 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
     }
 
     private static boolean sold(String qty) {
-        BigDecimal v = NamuQueryServiceImpl.decimal(qty);
+        BigDecimal v = NamuMarketCodes.decimal(qty);
         return v != null && v.signum() != 0;
     }
 

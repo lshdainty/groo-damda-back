@@ -14,8 +14,7 @@ import io.groo.damda.common.patch.Patch;
 import io.groo.damda.expense.domain.Expense;
 import io.groo.damda.expense.repository.ExpenseRepository;
 import io.groo.damda.expense.type.ExpenseType;
-import io.groo.damda.securities.service.SecuritiesPriceProvider;
-import io.groo.damda.securities.service.SecuritiesPriceProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.user.domain.User;
 import io.groo.damda.user.repository.UserRepository;
 import org.junit.jupiter.api.DisplayName;
@@ -73,8 +72,7 @@ class CardCarryoverTest {
     @Mock private AssetBalanceHistoryService balanceHistoryService;
     @Mock private io.groo.damda.subscription.service.SubscriptionEntitlementService entitlementService;
     @Mock private io.groo.damda.securities.service.SecuritiesCredentialService securitiesCredentialService;
-    @Mock private SecuritiesPriceProviders priceProviders;
-    @Mock private SecuritiesPriceProvider priceProvider;
+    @Mock private SecuritiesMarketService marketService;
     @Spy private UserClock userClock = new UserClock(rowId -> null, new ServiceClock("Asia/Seoul"));
     @Mock private io.groo.damda.stock.service.StockMasterResolver stockMasterResolver;
     // 회차별 결제일(D5) — 이력이 비어 있으면 카드의 지금 결제일 하나로 센다. 닫힌 회차의 "오늘"은 서울 시계(D11).

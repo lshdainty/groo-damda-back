@@ -1,0 +1,26 @@
+package io.groo.damda.securities.service.dto;
+
+import io.groo.damda.securities.type.SecuritiesMarketState;
+
+/**
+ * 종목 상세 시세(4b). 표시용 칸이라 수치는 문자열(toPlainString)이다 — 증권사마다 자릿수가 달라 숫자로 바꾸면 뒤
+ * 0 이 잘린다. 칸은 모두 null 허용이고 {@code symbol · currency · asOf · stale} 만 늘 찬다.
+ */
+public record QuoteDetail(
+        String symbol,
+        String marketCode,
+        String name,
+        String currency,
+        String price,
+        String previousClose,
+        String open,
+        String high,
+        String low,
+        String volume,
+        String upperLimit,
+        String lowerLimit,
+        SecuritiesMarketState marketState,
+        String asOf,
+        boolean stale
+) {
+}

@@ -7,6 +7,8 @@ import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
 import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
+import io.groo.damda.securities.config.SecuritiesCacheProperties;
+import io.groo.damda.securities.support.StockMasterStubs;
 import io.groo.damda.securities.service.dto.CandlePage;
 import io.groo.damda.securities.service.dto.CandleQuery;
 import io.groo.damda.securities.service.dto.SecuritiesCandle;
@@ -77,10 +79,12 @@ class NamuCandleQueryTest {
     @Mock private StockMasterRepository stockMasterRepository;
 
     private MockRestServiceServer server;
-    private NamuQueryServiceImpl sut;
+    private NamuMarket sut;
+    private StockMasterStubs masters;
 
     @BeforeEach
     void setUp() {
+        masters = new StockMasterStubs(stockMasterRepository);
         given(tokenManagers.of(SecuritiesBroker.NAMU)).willReturn(tokenManager);
         HttpHeaders auth = new HttpHeaders();
         auth.setBearerAuth("tok");
@@ -91,15 +95,14 @@ class NamuCandleQueryTest {
         // 운영과 같은 RestTemplate 을 쓴다 — 컨버터 설정 차이로 테스트만 통과하는 일이 없게.
         RestTemplate restTemplate = new NamuHttpClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        sut = NamuUpstreamFixture.queryService(new NamuHttpClient(restTemplate, tokenManagers, properties,
-                io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()),
-            new StockMasterResolver(stockMasterRepository), properties, java.time.Clock.systemUTC());
+        sut = NamuMarket.of(new NamuHttpClient(restTemplate, tokenManagers, properties,
+                io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()), properties,
+            new StockMasterResolver(stockMasterRepository), new SecuritiesCacheProperties(), java.time.Clock.systemUTC());
     }
 
     private void givenMaster(String symbol, StockMarket market, String currency) {
-        StockMaster stock = StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-            market, symbol, null, null, symbol, symbol, StockSecurityType.STOCK, currency));
-        given(stockMasterRepository.findAllActiveBySymbol(symbol)).willReturn(List.of(stock));
+        masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
+            market, symbol, null, null, symbol, symbol, StockSecurityType.STOCK, currency)));
     }
 
     private org.springframework.test.web.client.ResponseActions expect(String path) {

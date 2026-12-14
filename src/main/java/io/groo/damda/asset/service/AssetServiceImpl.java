@@ -25,10 +25,10 @@ import io.groo.damda.common.validation.FieldLimits;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
 import io.groo.damda.securities.config.SecuritiesProperties;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
-import io.groo.damda.securities.service.SecuritiesPriceProvider;
-import io.groo.damda.securities.service.SecuritiesPriceProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.securities.service.dto.InstrumentRef;
 import io.groo.damda.securities.service.dto.PriceQuote;
+import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.service.StockMasterResolver;
 import io.groo.damda.expense.domain.Expense;
@@ -84,7 +84,7 @@ public class AssetServiceImpl implements AssetService {
     private final UserClock userClock;
     private final SubscriptionEntitlementService entitlementService;
     private final SecuritiesCredentialService securitiesCredentialService;
-    private final SecuritiesPriceProviders priceProviders;
+    private final SecuritiesMarketService marketService;
     // 저장할 시장코드 확정용 — 조회 규칙과 달리 모호하면 비워 둔다(confirmMarketCode).
     private final StockMasterResolver stockMasterResolver;
     // 신용카드 회차별 결제일(D5) — 결제일 변경은 다음 회차부터, 닫힌 회차 판정도 이것으로.
@@ -790,7 +790,8 @@ public class AssetServiceImpl implements AssetService {
             return manual;
         }
         try {
-            SecuritiesPriceProvider provider = priceProviders.forUser(userRowId);
+            // 가격과 환율은 같은 증권사로 묶는다 — 섞이면 잔고 화면의 평가와 어긋난다.
+            SecuritiesBroker broker = marketService.valuationBroker(userRowId);
             // 편집 폼이 보낸 값이라 시장코드가 없다 — 해석기 우선순위로 종목을 정한다.
             List<InstrumentRef> instruments = linked.stream()
                 .map(AssetServiceDto.HoldingCommand::symbol)
@@ -798,7 +799,7 @@ public class AssetServiceImpl implements AssetService {
                 .map(InstrumentRef::of)
                 .toList();
             Map<String, PriceQuote> priceBySymbol = new HashMap<>();
-            for (PriceQuote q : provider.getPrices(userRowId, instruments)) {
+            for (PriceQuote q : marketService.getPrices(userRowId, instruments, broker)) {
                 priceBySymbol.put(q.symbol(), q);
             }
 
@@ -809,7 +810,7 @@ public class AssetServiceImpl implements AssetService {
                 if (q == null) {
                     return null;
                 }
-                BigDecimal krw = toKrw(userRowId, provider, q, fxByCurrency);
+                BigDecimal krw = toKrw(userRowId, broker, q, fxByCurrency);
                 if (krw == null) {
                     return null; // 외화인데 환율 미확보
                 }
@@ -1357,7 +1358,7 @@ public class AssetServiceImpl implements AssetService {
      * 그 대기를 DB 트랜잭션 안에서 하면 커넥션을 수십 초 붙잡는다. 그래서
      * <ol>
      *   <li>대상 읽기 — 짧은 읽기 전용 트랜잭션</li>
-     *   <li>시세 · 환율 수집(재시도 대기 포함) — <b>트랜잭션 밖</b>. 시세는 {@link SecuritiesPriceProvider#getFreshPrices}
+     *   <li>시세 · 환율 수집(재시도 대기 포함) — <b>트랜잭션 밖</b>. 시세는 {@link SecuritiesMarketService#getFreshPrices}
      *       로만 받는다(종가 기록이라 지난 값 금지)</li>
      *   <li>기록 — 쓰기 트랜잭션 하나. 대상을 다시 읽어 2에서 받은 값만 쓴다(여기선 상류를 안 부른다)</li>
      * </ol>
@@ -1383,8 +1384,9 @@ public class AssetServiceImpl implements AssetService {
                 if (!securitiesCredentialService.hasAnyConnection(userRowId)) {
                     continue;
                 }
-                SecuritiesPriceProvider provider = priceProviders.forUser(userRowId);
-                Map<String, PriceQuote> priceBySymbol = freshPricesWithRetry(userRowId, provider, plan.instruments());
+                // 가격과 환율은 같은 증권사로 묶는다(사용자당 한 번 고른다).
+                SecuritiesBroker broker = marketService.valuationBroker(userRowId);
+                Map<String, PriceQuote> priceBySymbol = freshPricesWithRetry(userRowId, broker, plan.instruments());
                 // 통화별 환율 — 시세 환산과 외화 예수금 줄이 같은 맵을 쓴다(사용자당 통화마다 1회).
                 // 기록 단계에서 상류를 부르지 않도록 여기서 다 받아 둔다.
                 Set<String> currencies = new LinkedHashSet<>(plan.fxCurrencies());
@@ -1394,7 +1396,7 @@ public class AssetServiceImpl implements AssetService {
                     .forEach(currencies::add);
                 Map<String, BigDecimal> fxByCurrency = new HashMap<>();
                 for (String currency : currencies) {
-                    fxRate(userRowId, provider, currency, fxByCurrency);
+                    fxRate(userRowId, broker, currency, fxByCurrency);
                 }
                 marketByUser.put(userRowId, new SnapshotMarket(priceBySymbol, fxByCurrency));
             } catch (Exception ex) {
@@ -1458,7 +1460,7 @@ public class AssetServiceImpl implements AssetService {
         Map<Long, SnapshotPlan> plans = new LinkedHashMap<>();
         t.byUser().forEach((userRowId, userAssets) -> {
             // 저장된 시장코드를 그대로 태운다 — 같은 티커가 여러 시장에 걸려도 종목이 확정된다.
-            // 확정 못 한 행은 null 로 나가고, 그때는 provider 쪽 우선순위 해석에 맡긴다.
+            // 확정 못 한 행은 null 로 나가고, 그때는 파사드의 마스터 우선순위 해석에 맡긴다.
             List<InstrumentRef> instruments = userAssets.stream()
                 .flatMap(a -> valuationPairs(a, t.linkedHoldingsByAsset()).stream())
                 .map(p -> InstrumentRef.of(p.marketCode(), p.symbol()))
@@ -1478,14 +1480,14 @@ public class AssetServiceImpl implements AssetService {
      * 신선한 시세만 받되 빠진 종목은 {@code app.securities.snapshot-retry-delay-ms} 쉬고 다시 묻는다
      * (최대 {@code snapshot-price-retries} 번, 빠진 종목만). <b>트랜잭션 밖에서만 부른다</b> — 여기서 잔다.
      */
-    private Map<String, PriceQuote> freshPricesWithRetry(Long userRowId, SecuritiesPriceProvider provider,
+    private Map<String, PriceQuote> freshPricesWithRetry(Long userRowId, SecuritiesBroker broker,
                                                          List<InstrumentRef> instruments) {
         Map<String, PriceQuote> bySymbol = new HashMap<>();
         List<InstrumentRef> pending = instruments;
         int retries = Math.max(0, securitiesProperties.getSnapshotPriceRetries());
         for (int attempt = 0; !pending.isEmpty(); attempt++) {
             try {
-                for (PriceQuote q : provider.getFreshPrices(userRowId, pending)) {
+                for (PriceQuote q : marketService.getFreshPrices(userRowId, pending, broker)) {
                     bySymbol.put(q.symbol(), q);
                 }
             } catch (RuntimeException ex) {
@@ -1610,7 +1612,7 @@ public class AssetServiceImpl implements AssetService {
      *
      * @return 못 구했거나 0 이하면 null
      */
-    private BigDecimal fxRate(Long userRowId, SecuritiesPriceProvider provider, String currency,
+    private BigDecimal fxRate(Long userRowId, SecuritiesBroker broker, String currency,
                               Map<String, BigDecimal> fxByCurrency) {
         if (currency == null) {
             return null;
@@ -1618,7 +1620,7 @@ public class AssetServiceImpl implements AssetService {
         if (!fxByCurrency.containsKey(currency)) {
             BigDecimal fetched = null;
             try {
-                fetched = provider.getFxRate(userRowId, currency, "KRW");
+                fetched = marketService.getExchangeRate(userRowId, currency, "KRW", broker).rate();
             } catch (Exception ex) {
                 log.warn("환율 조회 실패 - userRowId={}, {}→KRW: {}", userRowId, currency, ex.getMessage());
             }
@@ -1662,7 +1664,7 @@ public class AssetServiceImpl implements AssetService {
      *
      * @return 원화 환산가. 외화인데 환율을 못 구하면 null(호출부가 그 자산 평가를 접는다)
      */
-    private BigDecimal toKrw(Long userRowId, SecuritiesPriceProvider provider,
+    private BigDecimal toKrw(Long userRowId, SecuritiesBroker broker,
                              PriceQuote quote, Map<String, BigDecimal> fxByCurrency) {
         if (quote.price() == null) {
             return null;
@@ -1672,15 +1674,14 @@ public class AssetServiceImpl implements AssetService {
         }
         // computeIfAbsent 는 null 을 저장하지 않아 실패한 통화를 매번 다시 묻는다 —
         // 나무는 환율 조회가 잔고 2콜이라 그게 비싸다. fxRate 가 containsKey 로 직접 캐시한다.
-        BigDecimal rate = fxRate(userRowId, provider, quote.currency(), fxByCurrency);
+        BigDecimal rate = fxRate(userRowId, broker, quote.currency(), fxByCurrency);
         return rate == null ? null : quote.price().multiply(rate);
     }
 
     /** 기본 소스 증권사가 이 종목 시세를 주는지 — 유효 종목 검증(미인식/조회실패 시 false). */
     private boolean isPriceAvailable(Long userRowId, String marketCode, String symbol) {
         try {
-            return priceProviders.forUser(userRowId)
-                .getPrices(userRowId, List.of(InstrumentRef.of(marketCode, symbol))).stream()
+            return marketService.getPrices(userRowId, List.of(InstrumentRef.of(marketCode, symbol)), null).stream()
                 .anyMatch(q -> symbol.equalsIgnoreCase(q.symbol()) && q.price() != null);
         } catch (Exception ex) {
             log.warn("종목 시세 검증 실패 - symbol={}: {}", symbol, ex.getMessage());
@@ -1696,14 +1697,14 @@ public class AssetServiceImpl implements AssetService {
      */
     private Long computeValuationKrw(Long userRowId, String marketCode, String symbol, BigDecimal quantity) {
         try {
-            SecuritiesPriceProvider provider = priceProviders.forUser(userRowId);
-            PriceQuote q = provider.getPrices(userRowId, List.of(InstrumentRef.of(marketCode, symbol))).stream()
+            SecuritiesBroker broker = marketService.valuationBroker(userRowId);
+            PriceQuote q = marketService.getPrices(userRowId, List.of(InstrumentRef.of(marketCode, symbol)), broker).stream()
                 .filter(x -> symbol.equalsIgnoreCase(x.symbol()))
                 .findFirst().orElse(null);
             if (q == null || q.price() == null) {
                 return null;
             }
-            BigDecimal krw = toKrw(userRowId, provider, q, new HashMap<>());
+            BigDecimal krw = toKrw(userRowId, broker, q, new HashMap<>());
             if (krw == null) {
                 return null;
             }

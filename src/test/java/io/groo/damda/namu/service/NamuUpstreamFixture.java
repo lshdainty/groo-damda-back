@@ -8,6 +8,8 @@ import io.groo.damda.securities.client.ratelimit.SlidingWindowRateLimiter;
 import io.groo.damda.securities.client.ratelimit.TestRateLimiters;
 import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
+import io.groo.damda.securities.config.SecuritiesCacheProperties;
+import io.groo.damda.securities.support.StockMasterStubs;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.domain.StockMaster;
@@ -44,8 +46,10 @@ final class NamuUpstreamFixture {
     final MockRestServiceServer server;
     final NamuHttpClient client;
     final NamuProperties properties = new NamuProperties();
+    final SecuritiesCacheProperties cacheProperties = new SecuritiesCacheProperties();
     final StockMasterRepository stockMasterRepository = mock(StockMasterRepository.class);
     final StockMasterResolver resolver = new StockMasterResolver(stockMasterRepository);
+    private final StockMasterStubs masters = new StockMasterStubs(stockMasterRepository);
 
     NamuUpstreamFixture(long... users) {
         this(TestRateLimiters.unlimited(), users);
@@ -78,23 +82,32 @@ final class NamuUpstreamFixture {
         return NamuL1Apis.of(client);
     }
 
-    /** 이 가짜 상류에 붙은 시세 · 계좌 서비스. */
-    NamuQueryServiceImpl queryService(Clock clock) {
-        return queryService(client, resolver, properties, clock);
+    /** 이 가짜 상류에 붙은 계좌 서비스. */
+    NamuQueryServiceImpl queryService() {
+        return queryService(client, properties);
     }
 
-    /** 다른 클라이언트(유량 · 토큰을 따로 꾸민 것) 위에 시세 · 계좌 서비스를 세운다. */
-    static NamuQueryServiceImpl queryService(NamuHttpClient client, StockMasterResolver resolver,
-                                             NamuProperties properties, Clock clock) {
+    /** 다른 클라이언트(유량 · 토큰을 따로 꾸민 것) 위에 계좌 서비스를 세운다. */
+    static NamuQueryServiceImpl queryService(NamuHttpClient client, NamuProperties properties) {
         NamuL1Apis a = NamuL1Apis.of(client);
-        return new NamuQueryServiceImpl(a.common(), a.krQuote(), a.krInquiry(), a.gbQuote(), a.gbInquiry(),
-            resolver, properties, clock);
+        return new NamuQueryServiceImpl(a.common(), a.krInquiry(), a.gbInquiry(), properties);
+    }
+
+    /** 이 가짜 상류에 붙은 나무 게이트웨이(시세 · 캔들 · 환율 · 장 상태). */
+    NamuSecuritiesGateway gateway(Clock clock) {
+        return gateway(client, properties, clock);
+    }
+
+    static NamuSecuritiesGateway gateway(NamuHttpClient client, NamuProperties properties, Clock clock) {
+        NamuL1Apis a = NamuL1Apis.of(client);
+        return new NamuSecuritiesGateway(a.krQuote(), a.gbQuote(), a.gbInquiry(), queryService(client, properties),
+            properties, clock);
     }
 
     NamuMarketQueryServiceImpl marketService(NamuQueryService namuQueryService, Clock clock) {
         NamuL1Apis a = apis();
         return new NamuMarketQueryServiceImpl(a.krQuote(), a.gbQuote(), a.gbInquiry(), resolver, properties,
-            namuQueryService, clock);
+            cacheProperties, namuQueryService, clock);
     }
 
     NamuAccountDetailQueryServiceImpl accountDetailService(NamuQueryService namuQueryService, Clock clock) {
@@ -111,8 +124,7 @@ final class NamuUpstreamFixture {
     }
 
     void givenMaster(String symbol, StockMarket market, StockSecurityType type, String currency) {
-        StockMaster stock = StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-            market, symbol, null, null, symbol, symbol, type, currency));
-        given(stockMasterRepository.findAllActiveBySymbol(symbol)).willReturn(List.of(stock));
+        masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
+            market, symbol, null, null, symbol, symbol, type, currency)));
     }
 }

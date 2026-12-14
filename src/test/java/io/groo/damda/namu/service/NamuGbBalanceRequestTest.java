@@ -9,8 +9,6 @@ import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.type.NamuEnvironment;
 import io.groo.damda.securities.type.SecuritiesBroker;
-import io.groo.damda.stock.repository.StockMasterRepository;
-import io.groo.damda.stock.service.StockMasterResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -57,10 +55,11 @@ class NamuGbBalanceRequestTest {
 
     @Mock private BrokerTokenManagers tokenManagers;
     @Mock private BrokerTokenManager tokenManager;
-    @Mock private StockMasterRepository stockMasterRepository;
 
     private MockRestServiceServer server;
     private NamuQueryServiceImpl sut;
+    /** 환율 1순위(해외 잔고)가 같은 요청을 쓰는지 — 환율은 게이트웨이로 옮겼다. */
+    private NamuSecuritiesGateway gateway;
 
     @BeforeEach
     void setUp() {
@@ -76,9 +75,10 @@ class NamuGbBalanceRequestTest {
         // 운영과 같은 RestTemplate 을 쓴다 — 컨버터 설정 차이로 테스트만 통과하는 일이 없게.
         RestTemplate restTemplate = new NamuHttpClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        sut = NamuUpstreamFixture.queryService(new NamuHttpClient(restTemplate, tokenManagers, properties,
-                io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()),
-            new StockMasterResolver(stockMasterRepository), properties, java.time.Clock.systemUTC());
+        NamuHttpClient client = new NamuHttpClient(restTemplate, tokenManagers, properties,
+                io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited());
+        sut = NamuUpstreamFixture.queryService(client, properties);
+        gateway = NamuUpstreamFixture.gateway(client, properties, java.time.Clock.systemUTC());
     }
 
     /** 잔고 조회는 계좌 목록을 먼저 부른다. 실계좌 1건만 준다. */
@@ -133,7 +133,7 @@ class NamuGbBalanceRequestTest {
 
         // 환율은 요약이 아니라 종목 행(tdt_sby_bse_xcg_rt)에서만 나온다. 잔고가 0건이면
         // 환율도 없다 — 그래서 이 버그는 해외 잔고와 환율을 동시에 죽이고 있었다.
-        assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
+        assertThat(gateway.getExchangeRate(USER, "USD", "KRW").rate()).isEqualByComparingTo(new BigDecimal("1383.50"));
         server.verify();
     }
 
@@ -153,7 +153,7 @@ class NamuGbBalanceRequestTest {
     @DisplayName("미국 외 통화 환율은 던지지 않고 null 로 접는다 — 자산 평가를 멈추면 안 된다")
     void foldsNonUsdFxRateToNull() {
         // 계좌 조회조차 안 나간다 — 통화를 먼저 본다.
-        assertThat(sut.getFxRate(USER, "JPY")).isNull();
+        assertThat(gateway.getExchangeRate(USER, "JPY", "KRW").rate()).isNull();
         server.verify();
     }
 }

@@ -19,7 +19,8 @@ class NamuRateLimitConfigTest {
         assertThat(p.getRateLimitPerSecond()).isEqualTo(4);
         assertThat(p.getRateLimitMaxWaitMs()).isEqualTo(1200);
         assertThat(p.getRateLimitBackoffMs()).isEqualTo(2000);
-        assertThat(p.getQuoteStaleMaxSeconds()).isEqualTo(600);
+        // 지난 값 상한은 증권사 무관 캐시 설정으로 옮겼다.
+        assertThat(new SecuritiesCacheProperties().getQuoteStaleMaxSeconds()).isEqualTo(600);
         assertThat(new NamuHttpClientConfig().namuRateLimiter(p, clock, clock).permitsPerWindow()).isEqualTo(4);
     }
 
