@@ -104,10 +104,17 @@ public class NamuQueryServiceImpl implements NamuQueryService {
     private static final String GB_MARKET_REGULAR = "1";
 
     /**
-     * 국내 정규장시세보기여부 {@code view_main_yn} — Y.정규장. 문서(2026-12-03)가 <b>필수</b>로 적은 칸인데 예전엔
-     * 보내지 않았다. 해외({@link #GB_MARKET_REGULAR})와 같은 이유로 정규장 봉만 받는다.
+     * 국내 기간별시세의 정규장시세보기여부 {@code view_main_yn} — <b>N(전체장)</b>. 봉 종가를 KRX 공식 종가(= 토스 일봉 종가)와
+     * 맞추려는 값이다.
+     *
+     * <p>문서(2026-12-03)는 필수로 적었지만 #468 전에는 보내지 않았고, 그때 종가가 토스와 정확히 같았다. #468 이 해외
+     * {@link #GB_MARKET_REGULAR} 처럼 정규장만 받겠다고 {@code Y} 를 채우자 dev 실계좌에서 지난 종가가 KRX 공식 종가와
+     * 어긋났다(삼성전자 12-11 공식 179,500 → 175,900). {@code Y}(정규장 시세)가 주는 봉 종가는 공식 종가가 아니라는
+     * 뜻이다(어느 시점 값인지는 문서에 없다). 그래서 {@code Y} 가 아닌 쪽인 {@code N} 을 명시한다 — 빈 값을 따로 받는 코드가
+     * 문서에 없어 빈 값은 Y 가 아닌 쪽(= N)으로 읽혔다고 본다. 이 판단은 dev 에서 토스 일봉과 대조해 확인한다.
+     * 국내 체결({@code currentExecution})도 예전부터 {@code N} 을 보낸다.
      */
-    private static final String KR_VIEW_MAIN_REGULAR = "Y";
+    static final String KR_VIEW_MAIN_ALL = "N";
 
     /** {@code edate}/{@code end_dt} 와 커서에 쓰는 {@code YYYYMMDD}. */
     private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
@@ -561,7 +568,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
             minute ? KR_XTICK_1MIN : null,      // xtick — 국내는 "분/초/틱시 입력" 이라 일봉에는 넣지 않는다
             TODAY_CLS_ALL,                      // today_cls_code
             null, null, null, null, null, null, // fake_tick · sur_flag · sur_gb_day_cnt · sur_bf_end_time · out1/out2_scale_change
-            KR_VIEW_MAIN_REGULAR);              // view_main_yn(필수)
+            KR_VIEW_MAIN_ALL);                  // view_main_yn(필수) N — 종가를 KRX 공식 종가와 맞춘다(상수 주석)
 
         // 봉은 Output_1 이다. 종가가 stck_prpr(현재가)인 것은 오타가 아니다 — 나무는 봉의 종가를 그 봉 시점의 "현재가" 로 부른다.
         List<NamuKrStockQuoteApiDto.PeriodOutput1> rows =

@@ -17,7 +17,8 @@ import java.util.List;
  *   <li>필드 이름은 문서의 영문 코드 그대로다(snake_case). 자바 관례보다 문서와 1:1 이 먼저다 — 이름을 바꾸면 문서와 대조할 수 없다.</li>
  *   <li>블록({@code Output_0} · {@code Output_1} …)도 문서의 순서 · 객체/배열 구분 그대로다. 블록은 데이터가 있을 때만 온다(없으면 null).</li>
  *   <li>문서가 숫자로 적은 칸((정수) · (실수))은 {@link BigDecimal}, 표기 없는 칸은 문자열이다. 정수도 BigDecimal 인 이유 —
- *       금액 · 수량이 대부분이고, 길이 18 자리 정수는 long 을 넘볼 수 있으며, 나무가 숫자를 문자열로 보내도 그대로 읽힌다.</li>
+ *       금액 · 수량이 대부분이고, 길이 18 자리 정수는 long 을 넘볼 수 있으며, 나무가 숫자를 문자열로 보내도 그대로 읽힌다.
+ *       <b>예외</b>: {@code periodPnl} 응답 두 블록은 숫자 칸도 문자열이다 — 실현손익 화면이 상류 문자열을 그대로 내보낸다(그 레코드 주석).</li>
  *   <li>요청 레코드의 각 칸에 필수 · 선택을 적었다. null 칸은 보내지 않는다.</li>
  * </ul>
  *
@@ -815,30 +816,42 @@ public final class NamuGbStockInquiryApiDto {
         }
     }
 
-    /** {@code /gbstock/inquiry/v1/periodPnl} 응답 {@code Output_0} (객체). */
+    /**
+     * {@code /gbstock/inquiry/v1/periodPnl} 응답 {@code Output_0} (객체).
+     *
+     * <p><b>숫자 칸도 문자열이다(예외)</b> — 실현손익({@code /api/v1/namu/account/realized-pnl})이 이 값을 <b>상류 문자열 그대로</b>
+     * 내보내기 때문이다(#468 이전 동작). {@link BigDecimal} 로 읽어 다시 글로 쓰면 앞자리 0 · 부호 · 지수 표기가 바뀔 수 있다.
+     * 문서를 다시 옮길 때 이 두 블록은 BigDecimal 로 돌리지 않는다.
+     */
     public record PeriodPnlOutput0(
             /** 매수수량합계 / 길이 15 */
-            BigDecimal byn_qty_sum,
+            String byn_qty_sum,
             /** 외화매수금액합계 / 길이 18.3 */
-            BigDecimal fc_byn_amt_sum,
+            String fc_byn_amt_sum,
             /** 매도수량합계 / 길이 15 */
-            BigDecimal sll_qty_sum,
+            String sll_qty_sum,
             /** 외화매도금액합계 / 길이 18.3 */
-            BigDecimal fc_sll_amt_sum,
+            String fc_sll_amt_sum,
             /** 외화매매손익합계 / 길이 15.3 */
-            BigDecimal fc_sby_pls_sum,
+            String fc_sby_pls_sum,
             /** 외화매매수익율 / 길이 15.9 */
-            BigDecimal fc_sby_pft_rt,
+            String fc_sby_pft_rt,
             /** 외화제비용합계 / 길이 15.3 */
-            BigDecimal fc_sdr_xps_sum,
+            String fc_sdr_xps_sum,
             /** 외화실현손익합계 / 길이 15.3 */
-            BigDecimal fc_rzt_pls_sum,
+            String fc_rzt_pls_sum,
             /** 외화실현수익율 / 길이 15.9 */
-            BigDecimal fc_rzt_pft_rt
+            String fc_rzt_pft_rt
     ) {
     }
 
-    /** {@code /gbstock/inquiry/v1/periodPnl} 응답 {@code Output_1} (배열 한 줄). */
+    /**
+     * {@code /gbstock/inquiry/v1/periodPnl} 응답 {@code Output_1} (배열 한 줄).
+     *
+     * <p><b>숫자 칸도 문자열이다(예외)</b> — 실현손익({@code /api/v1/namu/account/realized-pnl})이 이 값을 <b>상류 문자열 그대로</b>
+     * 내보내기 때문이다(#468 이전 동작). {@link BigDecimal} 로 읽어 다시 글로 쓰면 앞자리 0 · 부호 · 지수 표기가 바뀔 수 있다.
+     * 문서를 다시 옮길 때 이 두 블록은 BigDecimal 로 돌리지 않는다.
+     */
     public record PeriodPnlOutput1(
             /** 주문일자 / 길이 8 / YYYYMMDD */
             String orr_dt,
@@ -849,27 +862,27 @@ public final class NamuGbStockInquiryApiDto {
             /** 거래통화코드 / 길이 3 / KRW.KRW USD.USD CNY.CNY HKD.HKD JPY.JPY */
             String trd_cur_cd,
             /** 매수수량 / 길이 18 */
-            BigDecimal byn_qty,
+            String byn_qty,
             /** 매수단가 / 길이 15.3 */
-            BigDecimal byn_uit_pr,
+            String byn_uit_pr,
             /** 외화매수금액1 / 길이 15.3 */
-            BigDecimal fc_byn_amt1,
+            String fc_byn_amt1,
             /** 매도수량 / 길이 18 */
-            BigDecimal sll_qty,
+            String sll_qty,
             /** 매도단가 / 길이 15.3 */
-            BigDecimal sll_uit_pr,
+            String sll_uit_pr,
             /** 외화매도금액 / 길이 15.3 */
-            BigDecimal fc_sll_amt,
+            String fc_sll_amt,
             /** 외화매매손익 / 길이 15.3 */
-            BigDecimal fc_sby_pls,
+            String fc_sby_pls,
             /** 외화매매수익율 / 길이 15.9 */
-            BigDecimal fc_sby_pft_rt,
+            String fc_sby_pft_rt,
             /** 외화제비용 / 길이 15.3 */
-            BigDecimal fc_sdr_xps,
+            String fc_sdr_xps,
             /** 외화실현손익 / 길이 15.3 */
-            BigDecimal fc_rzt_pls,
+            String fc_rzt_pls,
             /** 외화실현수익율 / 길이 15.9 */
-            BigDecimal fc_rzt_pft_rt
+            String fc_rzt_pft_rt
     ) {
     }
 
