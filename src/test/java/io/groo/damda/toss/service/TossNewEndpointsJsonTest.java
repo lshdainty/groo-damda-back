@@ -1,22 +1,15 @@
 package io.groo.damda.toss.service;
 
-import io.groo.damda.securities.client.BrokerTokenManager;
-import io.groo.damda.securities.client.BrokerTokenManagers;
 import io.groo.damda.securities.service.dto.InvestorTradingDay;
-import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.stock.service.StockMasterResolver;
-import io.groo.damda.toss.client.TossApiClient;
-import io.groo.damda.toss.config.TossApiClientConfig;
-import io.groo.damda.toss.config.TossProperties;
 import io.groo.damda.toss.dto.TossAccountDto;
+import io.groo.damda.toss.support.TossUpstreamFixture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
-import org.springframework.web.client.RestTemplate;
 
 import java.util.List;
 import java.util.Optional;
@@ -31,33 +24,25 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 /**
  * 13b-0 — 토스 새 경로 셋을 <b>실제 JSON 으로</b> 태운다(가짜 상류 · 실제 키 아님). 서비스 시험이
- * {@code TossApiClient} 를 목으로 바꿔 레코드를 직접 돌려주면 문서 칸 이름과 {@code result} 봉투,
+ * HTTP 층을 목으로 바꿔 레코드를 직접 돌려주면 문서 칸 이름과 {@code result} 봉투,
  * {@code individual: null} 역직렬화가 잠기지 않는다. 운영과 같은 RestTemplate 설정을 쓴다.
  */
 class TossNewEndpointsJsonTest {
 
-    private static final String BASE = "https://openapi.toss.test";
-    private static final long USER = 1L;
+    private static final String BASE = TossUpstreamFixture.BASE;
+    private static final long USER = TossUpstreamFixture.USER;
 
     private MockRestServiceServer server;
     private TossQueryServiceImpl sut;
 
     @BeforeEach
     void setUp() {
-        BrokerTokenManagers managers = mock(BrokerTokenManagers.class);
-        BrokerTokenManager manager = mock(BrokerTokenManager.class);
-        given(managers.of(SecuritiesBroker.TOSS)).willReturn(manager);
-        HttpHeaders auth = new HttpHeaders();
-        auth.setBearerAuth("tok");
-        given(manager.authHeaders(USER)).willReturn(auth);
-
-        TossProperties props = new TossProperties();
-        props.setBaseUrl(BASE);
-        RestTemplate rt = new TossApiClientConfig().tossRestTemplate(props);
-        server = MockRestServiceServer.createServer(rt);
+        TossUpstreamFixture f = new TossUpstreamFixture();
+        server = f.server;
         StockMasterResolver resolver = mock(StockMasterResolver.class);
         given(resolver.resolve((io.groo.damda.stock.type.StockMarket) null, "005930")).willReturn(Optional.empty());
-        sut = new TossQueryServiceImpl(new TossApiClient(rt, managers, props), resolver);
+        sut = new TossQueryServiceImpl(f.marketApi, f.stockApi, f.rankingApi, f.indicatorApi, f.marketInfoApi,
+            f.accountApi, f.tradingTrendApi, resolver);
     }
 
     @Test

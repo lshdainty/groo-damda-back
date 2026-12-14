@@ -1,11 +1,11 @@
 package io.groo.damda.namu.service;
 
-import io.groo.damda.namu.client.NamuApiClient;
+import io.groo.damda.namu.client.NamuHttpClient;
 import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
 import io.groo.damda.securities.client.ratelimit.SlidingWindowRateLimiter;
 import io.groo.damda.securities.client.ratelimit.TestRateLimiters;
-import io.groo.damda.securities.config.NamuApiClientConfig;
+import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.stock.client.dto.InstrumentRecord;
@@ -32,7 +32,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 /**
  * 13b-0 시험이 쓰는 <b>가짜 상류</b> — 실제 증권사 키로 부르지 않는다. 운영과 같은 RestTemplate 에
- * {@link MockRestServiceServer} 를 붙이고, 진짜 {@link NamuApiClient} 와 {@link StockMasterResolver}
+ * {@link MockRestServiceServer} 를 붙이고, 진짜 {@link NamuHttpClient} 와 {@link StockMasterResolver}
  * (저장소만 목)를 쓴다. 그래서 실제 JSON 이 Jackson 을 지난다.
  */
 final class NamuUpstreamFixture {
@@ -40,7 +40,7 @@ final class NamuUpstreamFixture {
     static final String BASE = "https://api.nhplug.com:8443";
 
     final MockRestServiceServer server;
-    final NamuApiClient client;
+    final NamuHttpClient client;
     final NamuProperties properties = new NamuProperties();
     final StockMasterRepository stockMasterRepository = mock(StockMasterRepository.class);
     final StockMasterResolver resolver = new StockMasterResolver(stockMasterRepository);
@@ -52,7 +52,7 @@ final class NamuUpstreamFixture {
     /**
      * 조절기를 직접 끼운다 — 유량을 시험하는 테스트용.
      *
-     * <p>429 벌점은 기본으로 끈다({@code rate-limit-backoff-ms=0}). 벌점 자체는 {@code NamuApiClientTest} 와
+     * <p>429 벌점은 기본으로 끈다({@code rate-limit-backoff-ms=0}). 벌점 자체는 {@code NamuHttpClientTest} 와
      * 조절기 테스트가 보고, 여기 쓰는 테스트는 "429 뒤 다른 경로가 어떻게 되나" 를 상류 응답만으로 본다.
      */
     NamuUpstreamFixture(SlidingWindowRateLimiter limiter, long... users) {
@@ -66,9 +66,9 @@ final class NamuUpstreamFixture {
             given(tokenManager.authHeaders(user)).willReturn(auth);
         }
         properties.setBaseUrl(BASE);
-        RestTemplate restTemplate = new NamuApiClientConfig().namuRestTemplate(properties);
+        RestTemplate restTemplate = new NamuHttpClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        client = new NamuApiClient(restTemplate, tokenManagers, properties, limiter);
+        client = new NamuHttpClient(restTemplate, tokenManagers, properties, limiter);
     }
 
     ResponseActions expect(String path) {

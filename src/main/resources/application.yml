@@ -180,6 +180,11 @@ app:
     base-url: ${TOSS_API_URL:https://openapi.tossinvest.com}
     connect-timeout: ${TOSS_CONNECT_TIMEOUT:5000}
     read-timeout: ${TOSS_READ_TIMEOUT:10000}
+    # 유량 조절 — 토스 한도는 사용자(클라이언트) × API 그룹별 초당 건수다(문서 Rate Limits, 그룹 표는
+    # TossRateLimitGroup). 그룹마다 한 칸 여유를 둔다. 자리 대기 상한(ms) — 못 얻으면 부르지 않고 429 와 같은 길로.
+    rate-limit-max-wait-ms: ${TOSS_RATE_LIMIT_MAX_WAIT_MS:1200}
+    # 상류 429 에 Retry-After 가 없을 때 그 사용자 · 그룹을 막는 시간(ms). 있으면 Retry-After 를 따른다.
+    rate-limit-backoff-ms: ${TOSS_RATE_LIMIT_BACKOFF_MS:1000}
   # 나무증권(NH PLUG) Open API 연동.
   namu:
     # 연동 환경 — LIVE(운영) | MOCK(모의투자). 도메인과 유효 계좌구분(acct_type)을 함께 결정하는

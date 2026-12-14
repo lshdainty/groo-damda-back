@@ -12,10 +12,11 @@ import io.groo.damda.namu.dto.NamuAccountDto;
 import io.groo.damda.namu.dto.NamuMarketDto;
 import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
+import io.groo.damda.securities.client.http.BrokerRateLimitException;
 import io.groo.damda.securities.client.ratelimit.ManualClock;
 import io.groo.damda.securities.client.ratelimit.SlidingWindowRateLimiter;
 import io.groo.damda.securities.client.ratelimit.TestRateLimiters;
-import io.groo.damda.securities.config.NamuApiClientConfig;
+import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import org.junit.jupiter.api.BeforeEach;
@@ -71,7 +72,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
-class NamuApiClientTest {
+class NamuHttpClientTest {
 
     private static final String BASE = "https://api.nhplug.com:8443";
 
@@ -91,7 +92,7 @@ class NamuApiClientTest {
 
     private RestTemplate restTemplate;
     private MockRestServiceServer server;
-    private NamuApiClient sut;
+    private NamuHttpClient sut;
 
     @BeforeEach
     void setUp() {
@@ -105,9 +106,9 @@ class NamuApiClientTest {
         properties.setBaseUrl(BASE);
         // 운영과 같은 RestTemplate 을 쓴다 — 컨버터·UriTemplateHandler 설정 차이로
         // 테스트만 통과하는 일이 없게.
-        restTemplate = new NamuApiClientConfig().namuRestTemplate(properties);
+        restTemplate = new NamuHttpClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        sut = new NamuApiClient(restTemplate, tokenManagers, properties, TestRateLimiters.unlimited());
+        sut = new NamuHttpClient(restTemplate, tokenManagers, properties, TestRateLimiters.unlimited());
     }
 
     private void expect(String path, String responseJson) {
@@ -471,12 +472,12 @@ class NamuApiClientTest {
     }
 
     @Test
-    @DisplayName("429 는 기존 그대로 API 오류 코드를 든 NamuRateLimitException 이다")
+    @DisplayName("429 는 기존 그대로 API 오류 코드를 든 BrokerRateLimitException 이다")
     void rateLimitStaysApiError() {
         server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
 
         Throwable t = callQuote();
-        assertThat(t).isInstanceOf(NamuRateLimitException.class);
+        assertThat(t).isInstanceOf(BrokerRateLimitException.class);
         assertCode(t, io.groo.damda.common.exception.DeskErrorCode.SECURITIES_API_ERROR);
     }
 
@@ -513,7 +514,7 @@ class NamuApiClientTest {
         // 바인딩돼 실제로 생길 수 있다(기동 검사가 먼저 막지만 클라이언트도 스스로 지킨다).
         NamuProperties blank = new NamuProperties();
         blank.setEnvironment(null);
-        NamuApiClient unconfigured = new NamuApiClient(restTemplate, tokenManagers, blank, TestRateLimiters.unlimited());
+        NamuHttpClient unconfigured = new NamuHttpClient(restTemplate, tokenManagers, blank, TestRateLimiters.unlimited());
 
         assertThatThrownBy(() -> unconfigured.postObject(1L, "/x", Map.of(), KR_PRICE))
             .isInstanceOf(ExternalServiceException.class);
@@ -576,7 +577,7 @@ class NamuApiClientTest {
         }
 
         private ListAppender<ILoggingEvent> attachAppender() {
-            Logger logger = (Logger) LoggerFactory.getLogger(NamuApiClient.class);
+            Logger logger = (Logger) LoggerFactory.getLogger(NamuHttpClient.class);
             logger.setLevel(Level.DEBUG);
             ListAppender<ILoggingEvent> appender = new ListAppender<>();
             appender.start();
@@ -585,7 +586,7 @@ class NamuApiClientTest {
         }
 
         private void detachAppender(ListAppender<ILoggingEvent> appender) {
-            ((Logger) LoggerFactory.getLogger(NamuApiClient.class)).detachAppender(appender);
+            ((Logger) LoggerFactory.getLogger(NamuHttpClient.class)).detachAppender(appender);
         }
 
         private List<String> messagesOf(ListAppender<ILoggingEvent> appender) {
@@ -609,7 +610,7 @@ class NamuApiClientTest {
 
         private final ManualClock clock = new ManualClock(1_000_000L);
         private NamuProperties properties;
-        private NamuApiClient limited;
+        private NamuHttpClient limited;
         private ListAppender<ILoggingEvent> appender;
 
         /** 초당 {@code permits} 건 · 자리 대기 {@code maxWaitMs} 인 클라이언트. 시계는 손으로 민다. */
@@ -617,9 +618,9 @@ class NamuApiClientTest {
             properties = new NamuProperties();
             properties.setBaseUrl(BASE);
             properties.setRateLimitMaxWaitMs(maxWaitMs);
-            limited = new NamuApiClient(restTemplate, tokenManagers, properties,
+            limited = new NamuHttpClient(restTemplate, tokenManagers, properties,
                 new SlidingWindowRateLimiter(permits, Duration.ofSeconds(1), clock, clock));
-            Logger logger = (Logger) LoggerFactory.getLogger(NamuApiClient.class);
+            Logger logger = (Logger) LoggerFactory.getLogger(NamuHttpClient.class);
             appender = new ListAppender<>();
             appender.start();
             logger.addAppender(appender);
@@ -628,7 +629,7 @@ class NamuApiClientTest {
         @org.junit.jupiter.api.AfterEach
         void detach() {
             if (appender != null) {
-                ((Logger) LoggerFactory.getLogger(NamuApiClient.class)).detachAppender(appender);
+                ((Logger) LoggerFactory.getLogger(NamuHttpClient.class)).detachAppender(appender);
             }
         }
 
@@ -645,7 +646,7 @@ class NamuApiClientTest {
         }
 
         @Test
-        @DisplayName("창이 차면 부르지 않고 NamuRateLimitException(우리가 안 부름)을 낸다 — 상류엔 한도만큼만 나간다")
+        @DisplayName("창이 차면 부르지 않고 BrokerRateLimitException(우리가 안 부름)을 낸다 — 상류엔 한도만큼만 나간다")
         void refusesBeyondWindowWithoutCallingUpstream() {
             clientWith(2, 0);
             expectOk();
@@ -655,8 +656,8 @@ class NamuApiClientTest {
             assertThat(call()).isNull();
             Throwable third = call();
 
-            assertThat(third).isInstanceOf(NamuRateLimitException.class);
-            assertThat(((NamuRateLimitException) third).isRejectedUpstream()).isFalse();
+            assertThat(third).isInstanceOf(BrokerRateLimitException.class);
+            assertThat(((BrokerRateLimitException) third).isRejectedUpstream()).isFalse();
             assertCode(third, io.groo.damda.common.exception.DeskErrorCode.SECURITIES_API_ERROR);
             assertThat(events(Level.WARN)).anyMatch(e -> e.getFormattedMessage().contains("부르지 않았다"));
             server.verify(); // 셋째 호출이 나갔으면 기대 밖 요청으로 여기서 터진다
@@ -686,7 +687,7 @@ class NamuApiClientTest {
             Throwable t = catchThrowable(() -> limited.postObject(1L, QUOTE_PATH, Map.of("iem_cd", "005930"),
                 KR_PRICE, Duration.ofMillis(300)));
 
-            assertThat(t).isInstanceOf(NamuRateLimitException.class);
+            assertThat(t).isInstanceOf(BrokerRateLimitException.class);
             assertThat(clock.slept()).isEmpty();
             server.verify();
         }
@@ -702,16 +703,16 @@ class NamuApiClientTest {
                     .contentType(MediaType.APPLICATION_JSON));
 
             Throwable first = call();
-            assertThat(first).isInstanceOf(NamuRateLimitException.class);
-            assertThat(((NamuRateLimitException) first).isRejectedUpstream()).isTrue();
+            assertThat(first).isInstanceOf(BrokerRateLimitException.class);
+            assertThat(((BrokerRateLimitException) first).isRejectedUpstream()).isTrue();
             assertThat(events(Level.ERROR)).isEmpty();
             assertThat(events(Level.WARN)).singleElement()
                 .satisfies(e -> assertThat(e.getFormattedMessage()).contains("429").contains("2000ms"));
 
             // 벌점 중 — 대기 예산(1.2초)으로는 2초 벌점이 안 풀리니 자지 않고 바로 거절, 상류는 안 부른다.
             Throwable during = call();
-            assertThat(during).isInstanceOf(NamuRateLimitException.class);
-            assertThat(((NamuRateLimitException) during).isRejectedUpstream()).isFalse();
+            assertThat(during).isInstanceOf(BrokerRateLimitException.class);
+            assertThat(((BrokerRateLimitException) during).isRejectedUpstream()).isFalse();
             server.verify();
 
             // 벌점이 끝나면 다시 나간다.
@@ -732,7 +733,7 @@ class NamuApiClientTest {
             server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
             expectOk();
 
-            assertThat(call()).isInstanceOf(NamuRateLimitException.class);
+            assertThat(call()).isInstanceOf(BrokerRateLimitException.class);
             assertThat(catchThrowable(() -> limited.postObject(2L, QUOTE_PATH, Map.of("iem_cd", "005930"), KR_PRICE)))
                 .isNull();
             server.verify();
@@ -745,7 +746,7 @@ class NamuApiClientTest {
             server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withServerError());
             expectOk();
 
-            assertThat(call()).isNotInstanceOf(NamuRateLimitException.class);
+            assertThat(call()).isNotInstanceOf(BrokerRateLimitException.class);
             assertThat(events(Level.ERROR)).hasSize(1);
             assertThat(call()).isNull();
             server.verify();
@@ -759,7 +760,7 @@ class NamuApiClientTest {
             expectOk();
 
             assertThat(call()).isNull();                                       // 401 → 재시도 성공(2건)
-            assertThat(call()).isInstanceOf(NamuRateLimitException.class);     // 창이 찼다
+            assertThat(call()).isInstanceOf(BrokerRateLimitException.class);     // 창이 찼다
             server.verify();
         }
 
@@ -774,7 +775,7 @@ class NamuApiClientTest {
             assertThat(catchThrowable(() -> limited.exchangePage(1L, "/gbstock/inquiry/v1/balance",
                 Map.of("act_no", "1"), GB_BALANCE, null, null))).isNull();
             assertThat(catchThrowable(() -> limited.exchange(1L, "/gbstock/inquiry/v1/balance",
-                Map.of("act_no", "1"), GB_BALANCE))).isInstanceOf(NamuRateLimitException.class);
+                Map.of("act_no", "1"), GB_BALANCE))).isInstanceOf(BrokerRateLimitException.class);
             server.verify();
         }
     }

@@ -2,8 +2,8 @@ package io.groo.damda.namu.service;
 
 import io.groo.core.exception.InvalidValueException;
 import io.groo.damda.common.exception.DeskErrorCode;
-import io.groo.damda.namu.client.NamuApiClient;
-import io.groo.damda.namu.client.NamuRateLimitException;
+import io.groo.damda.namu.client.NamuHttpClient;
+import io.groo.damda.securities.client.http.BrokerRateLimitException;
 import io.groo.damda.namu.client.dto.NamuListEnvelope;
 import io.groo.damda.namu.client.dto.NamuLooseEnvelope;
 import io.groo.damda.namu.client.dto.NamuQuoteEnvelope;
@@ -105,7 +105,7 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
         new ParameterizedTypeReference<>() {
         };
 
-    private final NamuApiClient namuApiClient;
+    private final NamuHttpClient namuHttpClient;
     private final StockMasterResolver stockMasterResolver;
     private final NamuProperties namuProperties;
     private final NamuQueryService namuQueryService;
@@ -149,7 +149,7 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
         if (hit != null) {
             return hit;
         }
-        Map<String, String> m = namuApiClient.exchange(userRowId, GB_PRICE_PATH,
+        Map<String, String> m = namuHttpClient.exchange(userRowId, GB_PRICE_PATH,
             Map.of("iem_cd", symbol), QUOTE_TYPE).output0();
         String currency = orDefault(NamuMarketCodes.get(m, "currency_unit"), USD);
         String price = NamuMarketCodes.nonZero(NamuMarketCodes.get(m, "trdprc"));
@@ -195,7 +195,7 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
     }
 
     private NamuQuoteDto.Detail krStockDetail(Long userRowId, String symbol) {
-        var res = namuApiClient.exchange(userRowId, KR_PRICE_PATH,
+        var res = namuHttpClient.exchange(userRowId, KR_PRICE_PATH,
             Map.of("market_cd", MARKET_UNT, "iem_cd", symbol), QUOTE_TYPE);
         Map<String, String> m = res.output0();
         String price = NamuMarketCodes.nonZero(NamuMarketCodes.get(m, "stck_prpr"));
@@ -235,7 +235,7 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
 
     /** ETF 는 {@code etfCurrent} 하나로 현재가 · 시고저 · 상하한가 · 호가 · NAV 를 받는다. */
     private NamuQuoteDto.Detail krEtfDetail(Long userRowId, String symbol) {
-        var res = namuApiClient.exchange(userRowId, KR_ETF_PATH, Map.of("iem_cd", symbol), QUOTE_TYPE);
+        var res = namuHttpClient.exchange(userRowId, KR_ETF_PATH, Map.of("iem_cd", symbol), QUOTE_TYPE);
         Map<String, String> m = res.output0();
         Map<String, String> nav = res.output3();
         String price = NamuMarketCodes.nonZero(NamuMarketCodes.get(m, "stck_prpr"));
@@ -299,10 +299,10 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
             input.put("array_cnt", "1");
             input.put("gubun", "1");
             input.put("today_cls_code", "0");
-            NamuLooseEnvelope res = namuApiClient.exchange(userRowId, KR_PERIOD_PATH, input, LOOSE_TYPE);
+            NamuLooseEnvelope res = namuHttpClient.exchange(userRowId, KR_PERIOD_PATH, input, LOOSE_TYPE);
             eps = epsOf(res.output0());
             ttl = eps == null ? EPS_FAILURE_TTL_MILLIS : namuProperties.getEpsCacheTtlSeconds() * 1000L;
-        } catch (NamuRateLimitException e) {
+        } catch (BrokerRateLimitException e) {
             log.warn("나무 EPS 조회 건너뜀 - 유량 제한(429): userRowId={}", userRowId);
         } catch (RuntimeException e) {
             log.warn("나무 EPS 조회 실패 - 상세는 EPS 없이 내린다: userRowId={}, symbol={}: {}",
@@ -354,7 +354,7 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
         input.put("iem_cd", symbol);
         input.put("array_cnt", String.valueOf(n));
         input.put("view_main_yn", "N");
-        List<NamuQuoteDto.KrExecutionRow> rows = namuApiClient
+        List<NamuQuoteDto.KrExecutionRow> rows = namuHttpClient
             .exchange(userRowId, KR_EXECUTION_PATH, input, KR_EXEC_TYPE).resultOrEmpty();
         ZoneId zone = zoneOf("KR");
         return rows.stream()
@@ -373,7 +373,7 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
         input.put("period_type", "1");
         input.put("req_cnt", n);
         input.put("iem_cd", symbol);
-        List<NamuQuoteDto.GbExecutionRow> rows = namuApiClient
+        List<NamuQuoteDto.GbExecutionRow> rows = namuHttpClient
             .exchange(userRowId, GB_EXECUTION_PATH, input, GB_EXEC_TYPE).resultOrEmpty();
         StockMaster master = master(symbol);
         // 문서에 시간대가 없다 — 캔들과 같은 가정(거래소 현지 시각).
@@ -405,7 +405,7 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
         input.put("market_cd", MARKET_KRX);
         input.put("iem_cd", symbol);
         input.put("array_cnt", String.valueOf(n));
-        return namuApiClient.exchange(userRowId, KR_INVESTOR_PATH, input, INVESTOR_TYPE).resultOrEmpty().stream()
+        return namuHttpClient.exchange(userRowId, KR_INVESTOR_PATH, input, INVESTOR_TYPE).resultOrEmpty().stream()
             .map(r -> new InvestorTradingDay(isoDate(r.date()), NamuMarketCodes.blankToNull(r.individual()),
                 NamuMarketCodes.blankToNull(r.foreigner()), NamuMarketCodes.blankToNull(r.institution())))
             .filter(d -> d.date() != null)
@@ -419,7 +419,7 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
     @Override
     public List<NamuQuoteDto.EtfComponent> getEtfComponents(Long userRowId, String rawSymbol) {
         String symbol = requireSymbol(rawSymbol);
-        return namuApiClient.exchange(userRowId, KR_ETF_COMPONENTS_PATH, Map.of("iem_cd", symbol), COMPONENT_TYPE)
+        return namuHttpClient.exchange(userRowId, KR_ETF_COMPONENTS_PATH, Map.of("iem_cd", symbol), COMPONENT_TYPE)
             .resultOrEmpty().stream()
             .sorted(Comparator.comparing((NamuQuoteDto.EtfComponentRow r) -> NamuQueryServiceImpl.decimal(r.weight()),
                 Comparator.nullsLast(Comparator.reverseOrder())))
@@ -438,7 +438,7 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
         if (hit != null && hit.isFresh(System.currentTimeMillis())) {
             return hit.value();
         }
-        NamuQuoteDto.AfterHoursRow row = namuApiClient.postObject(userRowId, KR_AFTER_HOURS_PATH,
+        NamuQuoteDto.AfterHoursRow row = namuHttpClient.postObject(userRowId, KR_AFTER_HOURS_PATH,
             Map.of("iem_cd", symbol), AFTER_HOURS_TYPE);
         String price = row == null ? null : NamuMarketCodes.nonZero(row.price());
         NamuQuoteDto.AfterHours value = price == null ? NamuQuoteDto.AfterHours.empty()
@@ -461,7 +461,7 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
         if (account == null) {
             return NamuQuoteDto.Margin.empty();
         }
-        return namuApiClient.exchange(userRowId, GB_MARGIN_PATH, Map.of("act_no", account), MARGIN_TYPE)
+        return namuHttpClient.exchange(userRowId, GB_MARGIN_PATH, Map.of("act_no", account), MARGIN_TYPE)
             .resultOrEmpty().stream()
             .filter(r -> USD.equalsIgnoreCase(r.currency()))
             .findFirst()

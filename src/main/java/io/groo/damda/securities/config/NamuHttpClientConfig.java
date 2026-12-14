@@ -28,7 +28,7 @@ import java.time.Duration;
  */
 @Slf4j
 @Configuration
-public class NamuApiClientConfig {
+public class NamuHttpClientConfig {
 
     /** 나무 REST 한도 — AppKey 하나당 모든 API 합산 초당 5건. 이보다 크게 주면 429 를 부를 뿐이다. */
     static final int NAMU_MAX_PER_SECOND = 5;
@@ -47,7 +47,7 @@ public class NamuApiClientConfig {
 
     /**
      * 나무 조회 유량 조절기 — 사용자(AppKey)마다 1초 창에 {@code app.namu.rate-limit-per-second} 건.
-     * 토큰 발급({@code namuAuthRestTemplate})은 지나지 않는다 — 이유는 {@code NamuApiClient} 주석.
+     * 토큰 발급({@code namuAuthRestTemplate})은 지나지 않는다 — 이유는 {@code NamuHttpClient} 주석.
      */
     @Bean
     @Qualifier("namuRateLimiter")

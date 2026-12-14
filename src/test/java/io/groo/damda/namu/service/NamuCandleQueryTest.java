@@ -2,10 +2,10 @@ package io.groo.damda.namu.service;
 
 import io.groo.core.exception.InvalidValueException;
 import io.groo.damda.common.exception.DeskErrorCode;
-import io.groo.damda.namu.client.NamuApiClient;
+import io.groo.damda.namu.client.NamuHttpClient;
 import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
-import io.groo.damda.securities.config.NamuApiClientConfig;
+import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.service.dto.CandlePage;
 import io.groo.damda.securities.service.dto.CandleQuery;
@@ -89,9 +89,9 @@ class NamuCandleQueryTest {
         NamuProperties properties = new NamuProperties();
         properties.setBaseUrl(BASE);
         // 운영과 같은 RestTemplate 을 쓴다 — 컨버터 설정 차이로 테스트만 통과하는 일이 없게.
-        RestTemplate restTemplate = new NamuApiClientConfig().namuRestTemplate(properties);
+        RestTemplate restTemplate = new NamuHttpClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        sut = new NamuQueryServiceImpl(new NamuApiClient(restTemplate, tokenManagers, properties,
+        sut = new NamuQueryServiceImpl(new NamuHttpClient(restTemplate, tokenManagers, properties,
                 io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()),
             new StockMasterResolver(stockMasterRepository), properties, java.time.Clock.systemUTC());
     }

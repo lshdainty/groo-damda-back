@@ -3,10 +3,10 @@ package io.groo.damda.securities.client;
 import io.groo.core.exception.ExternalServiceException;
 import io.groo.core.type.YNType;
 import io.groo.damda.common.crypto.AesGcmCipher;
-import io.groo.damda.namu.client.NamuApiClient;
+import io.groo.damda.namu.client.NamuHttpClient;
 import io.groo.damda.namu.client.dto.NamuEnvelope;
 import io.groo.damda.namu.dto.NamuMarketDto;
-import io.groo.damda.securities.config.NamuApiClientConfig;
+import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.domain.UserSecuritiesCredential;
 import io.groo.damda.securities.repository.UserSecuritiesCredentialRepository;
@@ -82,7 +82,7 @@ class NamuTokenIssuanceTest {
 
     private BrokerTokenStore store;
     private NamuTokenManager tokenManager;
-    private NamuApiClient client;
+    private NamuHttpClient client;
     private MockRestServiceServer authServer;
     private MockRestServiceServer apiServer;
     private AtomicInteger tokenCalls;
@@ -93,7 +93,7 @@ class NamuTokenIssuanceTest {
         properties.setBaseUrl(API_BASE);
         properties.setAuthBaseUrl(AUTH_BASE);
 
-        NamuApiClientConfig config = new NamuApiClientConfig();
+        NamuHttpClientConfig config = new NamuHttpClientConfig();
         RestTemplate apiTemplate = config.namuRestTemplate(properties);
         RestTemplate authTemplate = config.namuAuthRestTemplate(properties);
         apiServer = MockRestServiceServer.bindTo(apiTemplate).build();
@@ -110,7 +110,7 @@ class NamuTokenIssuanceTest {
                 USER, SecuritiesBroker.NAMU, "keyEnc", "secretEnc", LocalDateTime.now())));
 
         tokenManager = new NamuTokenManager(credentialRepository, cipher, store, authTemplate);
-        client = new NamuApiClient(apiTemplate, new BrokerTokenManagers(List.of(tokenManager)), properties,
+        client = new NamuHttpClient(apiTemplate, new BrokerTokenManagers(List.of(tokenManager)), properties,
             io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited());
 
         authServer.expect(ExpectedCount.manyTimes(), tokenRequest()).andRespond(issueToken());

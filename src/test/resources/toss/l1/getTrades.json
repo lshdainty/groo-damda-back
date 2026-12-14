@@ -1,0 +1,40 @@
+{
+  "krStock": {
+    "result": [
+      {
+        "price": "72000",
+        "volume": "120",
+        "timestamp": "2026-03-25T09:30:42.000+09:00",
+        "currency": "KRW"
+      },
+      {
+        "price": "71900",
+        "volume": "50",
+        "timestamp": "2026-03-25T09:30:41.500+09:00",
+        "currency": "KRW"
+      },
+      {
+        "price": "72000",
+        "volume": "200",
+        "timestamp": "2026-03-25T09:30:40.800+09:00",
+        "currency": "KRW"
+      }
+    ]
+  },
+  "usStock": {
+    "result": [
+      {
+        "price": "185.70",
+        "volume": "15",
+        "timestamp": "2026-03-25T22:30:42.100+09:00",
+        "currency": "USD"
+      },
+      {
+        "price": "185.75",
+        "volume": "8",
+        "timestamp": "2026-03-25T22:30:41.700+09:00",
+        "currency": "USD"
+      }
+    ]
+  }
+}

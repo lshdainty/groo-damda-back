@@ -110,7 +110,7 @@ public class SecuritiesApiController {
      *
      * <p><b>왜 필요한가</b> — 캔들 경로가 {@code /api/v1/toss/candles} 하나뿐이라
      * <b>나무만 연결한 사용자는 차트를 아예 못 봤다.</b> 토스 키가 없으면 그 뒤의
-     * {@code TossApiClient} 가 {@code SECURITIES_CREDENTIAL_REQUIRED} 를 던지기 때문이다.
+     * {@code TossHttpClient} 가 {@code SECURITIES_CREDENTIAL_REQUIRED} 를 던지기 때문이다.
      * 나무에도 기간별시세가 있었고 연동을 안 했을 뿐이다.
      *
      * <p>{@code /api/v1/toss/candles} 는 <b>그대로 둔다</b> — 옛 앱이 아직 부른다.

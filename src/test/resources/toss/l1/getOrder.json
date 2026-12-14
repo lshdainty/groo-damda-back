@@ -1,0 +1,77 @@
+{
+  "krLimitFilled": {
+    "result": {
+      "orderId": "0d5QIHjmtksbsmM-hBRAgP-ExI8iodGm9fAR5txelPfnMM8XQ_swoJdwL5RpGWMo",
+      "symbol": "005930",
+      "side": "BUY",
+      "orderType": "LIMIT",
+      "timeInForce": "DAY",
+      "status": "FILLED",
+      "price": "70000",
+      "quantity": "10",
+      "orderAmount": null,
+      "currency": "KRW",
+      "orderedAt": "2026-03-28T09:30:00+09:00",
+      "canceledAt": null,
+      "execution": {
+        "filledQuantity": "10",
+        "averageFilledPrice": "70000",
+        "filledAmount": "700000",
+        "commission": "1400",
+        "tax": "0",
+        "filledAt": "2026-03-28T09:31:15+09:00",
+        "settlementDate": "2026-03-30"
+      }
+    }
+  },
+  "usMarketPartialFilled": {
+    "result": {
+      "orderId": "J4lDkgVA-pMiRPOqXd2nBjxTj8hsTVhzOhIth7i1Izq14XYxIg1r_QTDEH7RTL8d",
+      "symbol": "AAPL",
+      "side": "BUY",
+      "orderType": "MARKET",
+      "timeInForce": "DAY",
+      "status": "PARTIAL_FILLED",
+      "price": null,
+      "quantity": "5",
+      "orderAmount": null,
+      "currency": "USD",
+      "orderedAt": "2026-03-28T23:30:00+09:00",
+      "canceledAt": null,
+      "execution": {
+        "filledQuantity": "3",
+        "averageFilledPrice": "185.25",
+        "filledAmount": "555.75",
+        "commission": "0.99",
+        "tax": "0",
+        "filledAt": "2026-03-28T23:30:05+09:00",
+        "settlementDate": null
+      }
+    }
+  },
+  "rejected": {
+    "result": {
+      "orderId": "Oqqsu76YSdwKZsdKbPwy-D7buUwy-RH2xZYbYSzAyAnlPy48Al5Lb7FyMKwibw4i",
+      "symbol": "AAPL",
+      "side": "BUY",
+      "orderType": "MARKET",
+      "timeInForce": "DAY",
+      "status": "REJECTED",
+      "price": null,
+      "quantity": "0.5",
+      "orderAmount": null,
+      "currency": "USD",
+      "orderedAt": "2026-03-28T23:30:00+09:00",
+      "canceledAt": null,
+      "execution": {
+        "filledQuantity": "0",
+        "averageFilledPrice": null,
+        "filledAmount": null,
+        "commission": null,
+        "tax": null,
+        "filledAt": null,
+        "settlementDate": null
+      }
+    }
+  }
+}

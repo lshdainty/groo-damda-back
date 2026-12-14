@@ -28,6 +28,20 @@ public class TossProperties {
     private int readTimeout = 10000;
 
     /**
+     * 유량 자리 하나를 기다릴 수 있는 최대 시간 (ms). 못 얻으면 <b>부르지 않고</b> 유량 제한(429)과 같은 예외를 낸다.
+     *
+     * <p>1200 인 근거는 나무와 같다 — 벌점이 없으면 창 하나(1초, 한도 1 그룹은 1.2초)가 지나면 자리는 반드시
+     * 난다. 더 길게 두면 429 벌점 중에 톰캣 스레드를 붙잡는다.
+     */
+    private long rateLimitMaxWaitMs = 1200;
+
+    /**
+     * 상류 429 에 {@code Retry-After} 가 없거나 읽을 수 없을 때 그 사용자 · 그룹을 막는 시간 (ms).
+     * 문서 권고가 "Retry-After 만큼 대기, 없으면 1초부터 지수 백오프" 라 첫 칸인 1초다.
+     */
+    private long rateLimitBackoffMs = 1000;
+
+    /**
      * 연동에 필요한 필수 설정(base URL)이 주입되었는지 여부.
      * 미설정 시 토큰 발급을 시도하지 않고 명확한 에러를 던지기 위한 가드.
      */

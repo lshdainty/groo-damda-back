@@ -2,8 +2,8 @@ package io.groo.damda.namu.service;
 
 import io.groo.core.exception.InvalidValueException;
 import io.groo.damda.common.exception.DeskErrorCode;
-import io.groo.damda.namu.client.NamuApiClient;
-import io.groo.damda.namu.client.NamuRateLimitException;
+import io.groo.damda.namu.client.NamuHttpClient;
+import io.groo.damda.securities.client.http.BrokerRateLimitException;
 import io.groo.damda.namu.client.dto.NamuEnvelope;
 import io.groo.damda.namu.client.dto.NamuListEnvelope;
 import io.groo.damda.namu.client.dto.NamuPagedEnvelope;
@@ -66,7 +66,7 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
         new ParameterizedTypeReference<>() {
         };
 
-    private final NamuApiClient namuApiClient;
+    private final NamuHttpClient namuHttpClient;
     private final NamuQueryService namuQueryService;
     private final NamuProperties namuProperties;
     private final Clock clock;
@@ -89,10 +89,10 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
         String flag = null;
         int max = Math.max(1, namuProperties.getMaxContinuationPages());
         for (int page = 1; ; page++) {
-            NamuApiClient.NamuPage<R> res;
+            NamuHttpClient.NamuPage<R> res;
             try {
-                res = namuApiClient.exchangePage(userRowId, path, input, typeRef, cts, flag);
-            } catch (NamuRateLimitException e) {
+                res = namuHttpClient.exchangePage(userRowId, path, input, typeRef, cts, flag);
+            } catch (BrokerRateLimitException e) {
                 if (page == 1) {
                     throw e;
                 }
@@ -125,7 +125,7 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
             }
             cts = res.cts();
             flag = res.ctsFlag();
-            // 쪽 사이 간격은 여기서 두지 않는다 — NamuApiClient 의 유량 조절기가 모든 호출을 초당 한도 안으로
+            // 쪽 사이 간격은 여기서 두지 않는다 — NamuHttpClient 의 유량 조절기가 모든 호출을 초당 한도 안으로
             // 맞춘다. 예전 고정 200ms 잠은 다른 호출(시세 폴링)과 합친 유량을 몰라 한도를 못 지켰다.
         }
     }
@@ -142,7 +142,7 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
         input.put("aet_bse", "2");      // 총자산
         input.put("qut_dit_cd", "UNT"); // 통합시세
         input.put("aly_qut_cd", "1");   // 정규장
-        NamuAccountDetailDto.AssetStatusRaw raw = namuApiClient.postObject(userRowId, ASSET_PATH, input, ASSET_TYPE);
+        NamuAccountDetailDto.AssetStatusRaw raw = namuHttpClient.postObject(userRowId, ASSET_PATH, input, ASSET_TYPE);
         if (raw == null) {
             return new NamuAccountDetailDto.AssetStatus(null, null, null, null, null);
         }
