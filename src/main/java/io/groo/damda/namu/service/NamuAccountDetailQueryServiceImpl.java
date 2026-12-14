@@ -106,10 +106,16 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
 
     @Override
     public NamuAccountDetailDto.RealizedPnl getRealizedPnl(Long userRowId, LocalDate from, LocalDate to) {
+        return getRealizedPnl(userRowId, null, from, to);
+    }
+
+    @Override
+    public NamuAccountDetailDto.RealizedPnl getRealizedPnl(Long userRowId, String accountNo, LocalDate from,
+                                                           LocalDate to) {
         if (from == null || to == null || from.isAfter(to)) {
             throw new InvalidValueException(DeskErrorCode.INVALID_DATE_VALUE);
         }
-        String account = namuQueryService.resolveAccountNo(userRowId, null);
+        String account = namuQueryService.resolveAccountNo(userRowId, accountNo);
         if (account == null) {
             return new NamuAccountDetailDto.RealizedPnl(null, null, null, null, false);
         }

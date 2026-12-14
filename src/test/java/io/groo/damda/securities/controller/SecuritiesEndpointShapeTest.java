@@ -76,6 +76,7 @@ class SecuritiesEndpointShapeTest {
 
     @Autowired private MockMvc mockMvc;
     @MockitoBean private SecuritiesMarketService marketService;
+    @MockitoBean private io.groo.damda.securities.service.SecuritiesAccountService accountService;
     @MockitoBean private TossQueryService tossQueryService;
     @MockitoBean private NamuQueryService namuQueryService;
     @MockitoBean private NamuMarketQueryService namuMarketQueryService;

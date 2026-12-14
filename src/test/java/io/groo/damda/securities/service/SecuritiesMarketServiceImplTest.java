@@ -118,8 +118,8 @@ class SecuritiesMarketServiceImplTest {
             ArgumentCaptor<List<ResolvedInstrument>> captor = ArgumentCaptor.forClass(List.class);
             verify(toss).getPrices(eq(USER), captor.capture(), any());
             assertThat(captor.getValue()).containsExactly(
-                new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK),
-                new ResolvedInstrument("NAS", "AAPL", "US", "USD", InstrumentKind.STOCK),
+                new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK, "STOCK"),
+                new ResolvedInstrument("NAS", "AAPL", "US", "USD", InstrumentKind.STOCK, "STOCK"),
                 ResolvedInstrument.unresolved("NOPE"));
         }
 
@@ -244,7 +244,7 @@ class SecuritiesMarketServiceImplTest {
 
             sut.getCandles(USER, weekly, null);
             verify(namu).getCandles(eq(USER),
-                eq(new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK)), eq(weekly));
+                eq(new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK, "STOCK")), eq(weekly));
 
             assertThatThrownBy(() -> sut.getCandles(USER, weekly, SecuritiesBroker.TOSS))
                 .isInstanceOf(InvalidValueException.class)

@@ -5,7 +5,13 @@ import io.groo.damda.common.config.web.WebConfig;
 import io.groo.damda.security.filter.JwtAuthenticationFilter;
 import io.groo.damda.security.resolver.LoginUserArgumentResolver;
 import io.groo.damda.support.security.WithLoginUser;
+import io.groo.damda.securities.service.SecuritiesAccountService;
 import io.groo.damda.securities.service.SecuritiesMarketService;
+import io.groo.damda.securities.service.dto.CashBalance;
+import io.groo.damda.securities.service.dto.Orderbook;
+import io.groo.damda.securities.service.dto.OrderbookLevel;
+import io.groo.damda.securities.service.dto.SecuritiesAccount;
+import io.groo.damda.securities.service.dto.SecuritiesTrade;
 import io.groo.damda.securities.service.dto.CandlePage;
 import io.groo.damda.securities.service.dto.CandleQuery;
 import io.groo.damda.securities.service.dto.ExchangeRate;
@@ -37,6 +43,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -60,17 +67,22 @@ class TossApiControllerTest {
     @Autowired private MockMvc mockMvc;
     @MockitoBean private TossQueryService tossQueryService;
     @MockitoBean private SecuritiesMarketService marketService;
+    @MockitoBean private SecuritiesAccountService accountService;
     // groo-core GlobalExceptionHandler(@ControllerAdvice) 의존 — 슬라이스 로드용 mock.
     @MockitoBean private MessageResolver messageResolver;
 
     @Test
-    @DisplayName("GET /toss/orderbook — rowId·symbol 로 호가 조회")
+    @DisplayName("GET /toss/orderbook — 공통 파사드를 토스로 부르고 예전 칸 이름으로 낸다")
     void getOrderbook() throws Exception {
+        given(marketService.getOrderbook(1L, InstrumentRef.of("005930"), SecuritiesBroker.TOSS)).willReturn(
+                new Orderbook("2026-12-14T10:00:00+09:00", "KRW", List.of(new OrderbookLevel("70100", "5")), List.of()));
+
         mockMvc.perform(get("/api/v1/toss/orderbook").param("symbol", "005930"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true));
-
-        verify(tossQueryService).getOrderbook(1L, "005930");
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.asks[0].price").value("70100"))
+                .andExpect(jsonPath("$.data.asks[0].volume").value("5"))
+                .andExpect(jsonPath("$.data.bids").isEmpty());
     }
 
     @Test
@@ -96,27 +108,26 @@ class TossApiControllerTest {
     }
 
     @Test
-    @DisplayName("GET /toss/trades — count 지정 시 rowId·symbol·count 로 체결 조회")
+    @DisplayName("GET /toss/trades — count 지정 시 공통 파사드에 그대로 넘긴다")
     void getTrades_withCount() throws Exception {
-        given(tossQueryService.getTrades(1L, "005930", 30)).willReturn(List.of());
+        given(marketService.getTrades(1L, InstrumentRef.of("005930"), 30, SecuritiesBroker.TOSS))
+                .willReturn(List.of(new SecuritiesTrade("70000", "3", "2026-12-14T10:00:00+09:00", "KRW")));
 
         mockMvc.perform(get("/api/v1/toss/trades")
                         .param("symbol", "005930")
                         .param("count", "30"))
-                .andExpect(status().isOk());
-
-        verify(tossQueryService).getTrades(1L, "005930", 30);
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].price").value("70000"))
+                .andExpect(jsonPath("$.data[0].volume").value("3"));
     }
 
     @Test
-    @DisplayName("GET /toss/trades — count 미지정이면 null 로 위임")
+    @DisplayName("GET /toss/trades — count 미지정이면 0(토스 기본 건수)으로 위임")
     void getTrades_withoutCount() throws Exception {
-        given(tossQueryService.getTrades(eq(1L), eq("005930"), isNull())).willReturn(List.of());
-
         mockMvc.perform(get("/api/v1/toss/trades").param("symbol", "005930"))
                 .andExpect(status().isOk());
 
-        verify(tossQueryService).getTrades(eq(1L), eq("005930"), isNull());
+        verify(marketService).getTrades(1L, InstrumentRef.of("005930"), 0, SecuritiesBroker.TOSS);
     }
 
     @Test
@@ -235,14 +246,17 @@ class TossApiControllerTest {
     }
 
     @Test
-    @DisplayName("GET /toss/accounts — rowId 로 계좌 목록 조회")
+    @DisplayName("GET /toss/accounts — 공통 계좌를 예전 모양(accountSeq 숫자)으로 낸다")
     void getAccounts() throws Exception {
-        given(tossQueryService.getAccounts(1L)).willReturn(List.of());
+        given(accountService.getAccounts(1L, SecuritiesBroker.TOSS)).willReturn(List.of(
+                new SecuritiesAccount(SecuritiesBroker.TOSS, "77", "123-45", "BROKERAGE", null)));
 
         mockMvc.perform(get("/api/v1/toss/accounts"))
-                .andExpect(status().isOk());
-
-        verify(tossQueryService).getAccounts(1L);
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].accountNo").value("123-45"))
+                .andExpect(jsonPath("$.data[0].accountSeq").value(77))
+                .andExpect(jsonPath("$.data[0].accountType").value("BROKERAGE"))
+                .andExpect(jsonPath("$.data[0].broker").doesNotExist());
     }
 
     @Test
@@ -262,17 +276,30 @@ class TossApiControllerTest {
         mockMvc.perform(get("/api/v1/toss/stocks/005930/investor-trading"))
                 .andExpect(status().isOk());
 
-        verify(tossQueryService).getInvestorTrading(1L, "005930", 5);
+        verify(marketService).getInvestorTrading(1L, InstrumentRef.of("005930"), 5, SecuritiesBroker.TOSS);
     }
 
     @Test
-    @DisplayName("[13b-0] GET /toss/buying-power — accountSeq·currency 매핑")
+    @DisplayName("[13b-0] GET /toss/buying-power — 공통 예수금의 orderable 을 cashBuyingPower 로 낸다")
     void getBuyingPower() throws Exception {
+        given(accountService.getCash(1L, SecuritiesBroker.TOSS, "77", "KRW")).willReturn(
+                new CashBalance(SecuritiesBroker.TOSS, "77", "KRW", null, null, "500000", null, "t"));
+
         mockMvc.perform(get("/api/v1/toss/buying-power")
                         .param("accountSeq", "77").param("currency", "KRW"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.currency").value("KRW"))
+                .andExpect(jsonPath("$.data.cashBuyingPower").value("500000"));
+    }
 
-        verify(tossQueryService).getBuyingPower(1L, 77L, "KRW");
+    @Test
+    @DisplayName("[13b-0] GET /toss/buying-power — 모르는 통화는 예전처럼 400 이고 상류를 부르지 않는다")
+    void getBuyingPowerRejectsCurrency() throws Exception {
+        mockMvc.perform(get("/api/v1/toss/buying-power")
+                        .param("accountSeq", "77").param("currency", "JPY"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(accountService);
     }
 
     @Test

@@ -158,14 +158,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
     }
 
     private NamuAccountDto.Holdings krHoldings(Long userRowId, String account) {
-        var res = krInquiryApi.balance(userRowId, new NamuKrStockInquiryApiDto.BalanceRequest(
-            account,
-            "5",   // bnc_bse_cd 주식잔고평가(현재가기준) — 화면이 보여줄 평가액이라 체결기준(1)이 아니다
-            "1",   // ltg_aot_dit_cd 상장종목만 (9=전체는 상장폐지분까지 섞인다)
-            "2",   // aet_bse 총자산
-            "UNT", // qut_dit_cd 통합시세 — NXT 거래 종목도 한 번에 잡힌다(KRX/NXT 로 나눠 부를 필요가 없다)
-            "1"    // aly_qut_cd 정규장 — 문서(2026-12-03)가 필수로 적은 칸인데 예전엔 보내지 않았다. 자산현황과 같은 값
-        ), null).body();
+        var res = krInquiryApi.balance(userRowId, krBalanceRequest(account), null).body();
 
         NamuKrStockInquiryApiDto.BalanceOutput0 s = res.output0();
         // 국내 잔고 Output_1 에는 매도가능 칸이 없다 → sellableQuantity null.
@@ -183,6 +176,21 @@ public class NamuQueryServiceImpl implements NamuQueryService {
             items,
             s == null ? null : NamuMarketCodes.text(s.dca()),
             s == null ? null : NamuMarketCodes.text(s.orr_pbl_amt4()));
+    }
+
+    /**
+     * 국내 잔고 요청 — 잔고 화면과 나무 게이트웨이(보유 · 예수금)가 같은 요청을 쓴다. 한 곳에 두어 두 경로의 평가 기준이
+     * 어긋나지 않게 한다.
+     */
+    static NamuKrStockInquiryApiDto.BalanceRequest krBalanceRequest(String account) {
+        return new NamuKrStockInquiryApiDto.BalanceRequest(
+            account,
+            "5",   // bnc_bse_cd 주식잔고평가(현재가기준) — 화면이 보여줄 평가액이라 체결기준(1)이 아니다
+            "1",   // ltg_aot_dit_cd 상장종목만 (9=전체는 상장폐지분까지 섞인다)
+            "2",   // aet_bse 총자산
+            "UNT", // qut_dit_cd 통합시세 — NXT 거래 종목도 한 번에 잡힌다(KRX/NXT 로 나눠 부를 필요가 없다)
+            "1"    // aly_qut_cd 정규장 — 문서(2026-12-03)가 필수로 적은 칸인데 예전엔 보내지 않았다. 자산현황과 같은 값
+        );
     }
 
     private NamuAccountDto.Holdings gbHoldings(Long userRowId, String account, String currency) {

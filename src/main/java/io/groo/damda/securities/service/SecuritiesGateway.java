@@ -10,12 +10,14 @@ import io.groo.damda.securities.service.dto.HoldingsOverview;
 import io.groo.damda.securities.service.dto.InstrumentInfo;
 import io.groo.damda.securities.service.dto.InvestorTradingDay;
 import io.groo.damda.securities.service.dto.MarketStatus;
+import io.groo.damda.securities.service.dto.OrderQuery;
 import io.groo.damda.securities.service.dto.Orderbook;
 import io.groo.damda.securities.service.dto.PriceBatch;
 import io.groo.damda.securities.service.dto.QuoteBundle;
 import io.groo.damda.securities.service.dto.RealizedPnl;
 import io.groo.damda.securities.service.dto.ResolvedInstrument;
 import io.groo.damda.securities.service.dto.SecuritiesAccount;
+import io.groo.damda.securities.service.dto.SecuritiesOrder;
 import io.groo.damda.securities.service.dto.SecuritiesTrade;
 import io.groo.damda.securities.service.dto.SecuritiesTransaction;
 import io.groo.damda.securities.service.dto.TransactionQuery;
@@ -43,7 +45,13 @@ import java.util.Set;
  * {@code SecuritiesMarketService} 와 {@code cache} 패키지가 한 곳에서 한다. 예외는 종목마다 몇 번 부를지
  * (나무는 종목당 1콜 · 토스는 다건 1콜)로, 그건 구현체가 정하고 결과를 {@link PriceBatch} 깃발로 알린다.
  *
- * <p>4b 메서드(시세 상세 이하)는 선언만 있고 아직 어느 구현체도 덮어쓰지 않았다 — 부르면 409 다.
+ * <h2>계좌 식별자</h2>
+ * 계좌 계열 메서드의 {@code accountId} 는 토스면 {@code accountSeq} 문자열, 나무면 계좌번호다. <b>null 이면 첫 사용
+ * 가능 계좌</b>를 쓴다(나무는 운영 · 모의투자 환경에 맞는 첫 계좌). 계좌가 하나도 없으면 오류가 아니라 빈 결과다 —
+ * 연동은 됐는데 계좌가 없는 상태는 정상이다.
+ *
+ * <p>주문은 <b>조회만</b> 있다. 주문을 내는 메서드는 만들지 않는다 — 나무는 실제 체결이 나가는 운영 도메인 하나뿐이라
+ * 잘못 부르면 되돌릴 수 없다.
  */
 public interface SecuritiesGateway {
 
@@ -76,25 +84,41 @@ public interface SecuritiesGateway {
     /** 지금 장 상태. */
     MarketStatus getMarketStatus(Long userRowId, MarketRegion region);
 
-    // === 4b ===
+    // === 4b — 종목 ===
 
+    /**
+     * 종목 상세 시세(+ 같은 응답에 오면 호가 · 종목 정보). 상류가 시세를 비워 보내면 가격 칸이 빈 상세를 낸다(예외 아님).
+     */
     QuoteBundle getQuote(Long userRowId, ResolvedInstrument instrument);
 
+    /** 호가. 상류가 비워 보내면 null. */
     Orderbook getOrderbook(Long userRowId, ResolvedInstrument instrument);
 
+    /** 최근 체결, 최신이 먼저. {@code count} 가 0 이하면 증권사 기본 건수, 넘치면 증권사 상한으로 자른다. */
     List<SecuritiesTrade> getTrades(Long userRowId, ResolvedInstrument instrument, int count);
 
+    /** 투자자별 매매동향, 최신이 먼저. 국내 종목만 — 해외 종목이면 상류를 부르지 않고 빈 목록. */
     List<InvestorTradingDay> getInvestorTrading(Long userRowId, ResolvedInstrument instrument, int count);
 
+    /** 종목 기본 정보. 못 받은 종목은 빠진다. */
     List<InstrumentInfo> getInstrumentInfo(Long userRowId, List<ResolvedInstrument> instruments);
+
+    // === 4b — 계좌 ===
 
     List<SecuritiesAccount> getAccounts(Long userRowId);
 
+    /** 보유 전체. {@code totalKrw} 는 비워서 낸다 — 환율을 붙여 합치는 일은 파사드가 한다. */
     HoldingsOverview getHoldings(Long userRowId, String accountId);
 
     CashBalance getCash(Long userRowId, String accountId, String currency);
 
     CursorResponse<SecuritiesTransaction> getTransactions(Long userRowId, TransactionQuery query);
+
+    /** 주문 목록 한 페이지. */
+    CursorResponse<SecuritiesOrder> getOrders(Long userRowId, String accountId, OrderQuery query);
+
+    /** 주문 하나. 없으면 404({@code SECURITIES_ORDER_NOT_FOUND}). */
+    SecuritiesOrder getOrder(Long userRowId, String accountId, String orderId);
 
     RealizedPnl getRealizedPnl(Long userRowId, String accountId, LocalDate from, LocalDate to);
 }

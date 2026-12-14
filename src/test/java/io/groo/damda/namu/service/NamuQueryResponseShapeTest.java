@@ -1,5 +1,9 @@
 package io.groo.damda.namu.service;
 
+import io.groo.damda.namu.dto.NamuQuoteDto;
+import io.groo.damda.securities.type.SecuritiesBroker;
+import io.groo.damda.toss.dto.TossMarketDto;
+
 import io.groo.damda.securities.service.dto.CandleQuery;
 import io.groo.damda.securities.service.dto.InstrumentRef;
 import io.groo.damda.securities.type.CandleInterval;
@@ -60,6 +64,11 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
  * {@code PriceQuote} 라 칸이 더해졌다 — golden 의 칸은 그대로 같고 더한 칸만 허용한다({@link #assertSameOrAdded}).
  * 옛 {@code /namu/prices}(목록 시세)의 모양({@code symbol · price · currency · previousClose · marketState})이 새
  * {@code PriceQuote} 의 부분집합이라는 근거가 {@code q.listQuotes} 다.
+ *
+ * <p><b>4b</b> — 상세 · 체결 · 투자자별({@code m.krQuote*} · {@code m.gbQuote*} · {@code m.*Executions} · {@code m.krInvestors})
+ * 도 게이트웨이 + 공통 파사드로 옮겼다. 컨트롤러와 같은 변환을 거쳐 같은 golden 과 비교한다. 예외는 둘 — 웹 · 앱이 읽지 않는
+ * 칸({@link #EMPTIED_FIELDS})은 칸만 남고 값이 null 이고, 상세가 더는 EPS 용 기간별 시세를 부르지 않는다(그 녹음 응답은
+ * 상류에 걸지 않는다 — 불렀다면 기대하지 않은 호출로 깨진다).
  */
 @DisplayName("나무 조회 응답 모양 — L1 이전과 같다")
 class NamuQueryResponseShapeTest {
@@ -83,8 +92,26 @@ class NamuQueryResponseShapeTest {
      */
     static final java.util.Set<String> ADDED_FIELDS = java.util.Set.of("marketCode", "marketState", "asOf", "stale");
 
+    /**
+     * 4b 가 <b>값을 비운</b> 나무 상세 칸 — 웹 · 앱이 읽는 곳이 0 이라 공통 DTO 에 없다. 칸 이름은 그대로 있고 값은 null
+     * 이어야 한다(golden 에 값이 있어도). 이 밖의 칸은 null 까지 같아야 한다.
+     */
+    static final java.util.Set<String> EMPTIED_FIELDS = java.util.Set.of("per", "pbr", "eps", "high52w", "low52w",
+        "foreignRate", "extendedSession", "etf");
+
     private static List<InstrumentRef> refs() {
         return List.of(new InstrumentRef(null, "005930"), new InstrumentRef(null, "AAPL"));
+    }
+
+    /** 옛 {@code /namu/kr|gb/quote} — 컨트롤러와 같이 공통 파사드 + 옛 모양 변환(4b). */
+    private static Object detail(Services s, String symbol) {
+        return NamuQuoteDto.Detail.from(s.n().market().getQuote(USER, InstrumentRef.of(symbol), SecuritiesBroker.NAMU));
+    }
+
+    /** 옛 {@code /namu/kr|gb/executions} — 컨트롤러와 같은 변환(4b). */
+    private static Object trades(Services s, String symbol, int count) {
+        return s.n().market().getTrades(USER, InstrumentRef.of(symbol), count, SecuritiesBroker.NAMU).stream()
+            .map(TossMarketDto.Trade::from).toList();
     }
 
     /** golden 파일 이름 → 지금 서비스를 부르는 법(golden 을 뜰 때와 같은 인자). */
@@ -107,13 +134,14 @@ class NamuQueryResponseShapeTest {
         c.put("q.holdings.krw.empty", s -> s.q().getHoldings(USER, null, "KRW"));
         c.put("q.fx.balance", s -> s.n().fxRate(USER, "USD"));
         c.put("q.fx.quoteFallback", s -> s.n().fxRate(USER, "USD"));
-        c.put("m.krQuote", s -> s.m().getKrQuote(USER, "005930"));
-        c.put("m.krQuote.etf", s -> s.m().getKrQuote(USER, "069500"));
-        c.put("m.gbQuote", s -> s.m().getGbQuote(USER, "AAPL"));
-        c.put("m.gbQuote.extended", s -> s.m().getGbQuote(USER, "AAPL"));
-        c.put("m.krExecutions", s -> s.m().getKrExecutions(USER, "005930", null));
-        c.put("m.gbExecutions", s -> s.m().getGbExecutions(USER, "AAPL", 2));
-        c.put("m.krInvestors", s -> s.m().getKrInvestors(USER, "005930", 5));
+        c.put("m.krQuote", s -> detail(s, "005930"));
+        c.put("m.krQuote.etf", s -> detail(s, "069500"));
+        c.put("m.gbQuote", s -> detail(s, "AAPL"));
+        c.put("m.gbQuote.extended", s -> detail(s, "AAPL"));
+        c.put("m.krExecutions", s -> trades(s, "005930", 0));
+        c.put("m.gbExecutions", s -> trades(s, "AAPL", 2));
+        c.put("m.krInvestors", s -> s.n().market().getInvestorTrading(USER, InstrumentRef.of("005930"), 5,
+            SecuritiesBroker.NAMU));
         c.put("m.etfComponents", s -> s.m().getEtfComponents(USER, "069500"));
         c.put("m.afterHours", s -> s.m().getKrAfterHours(USER, "005930"));
         c.put("m.margin", s -> s.m().getMargin(USER));
@@ -150,6 +178,9 @@ class NamuQueryResponseShapeTest {
 
             for (JsonNode recorded : golden.get("responses")) {
                 String operationId = recorded.get("operationId").asString();
+                if (e.getKey().startsWith("m.krQuote") && "krstockQuotePeriod".equals(operationId)) {
+                    continue; // 4b — EPS 용 기간별 시세를 더 부르지 않는다(EPS 는 웹 · 앱이 읽지 않는다)
+                }
                 JsonNode body = recorded.get("body");
                 HttpHeaders headers = new HttpHeaders();
                 recorded.get("headers").properties().forEach(h -> headers.set(h.getKey(), h.getValue().asString()));
@@ -175,8 +206,14 @@ class NamuQueryResponseShapeTest {
     static void assertSameOrAdded(String path, JsonNode now, JsonNode golden) {
         if (golden.isObject()) {
             assertThat(now.isObject()).as(path + " 는 객체").isTrue();
-            golden.properties().forEach(f ->
-                assertSameOrAdded(path + "." + f.getKey(), now.path(f.getKey()), f.getValue()));
+            golden.properties().forEach(f -> {
+                if (path.startsWith("m.") && EMPTIED_FIELDS.contains(f.getKey())) {
+                    assertThat(now.has(f.getKey()) && now.get(f.getKey()).isNull())
+                        .as(path + "." + f.getKey() + " 는 칸은 남고 값은 null").isTrue();
+                } else {
+                    assertSameOrAdded(path + "." + f.getKey(), now.path(f.getKey()), f.getValue());
+                }
+            });
             now.properties().forEach(f -> assertThat(golden.has(f.getKey()) || ADDED_FIELDS.contains(f.getKey()))
                 .as(path + " 에 허용되지 않은 새 칸 " + f.getKey()).isTrue());
         } else if (golden.isArray()) {

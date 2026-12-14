@@ -1,5 +1,11 @@
 package io.groo.damda.namu.controller;
 
+import io.groo.damda.securities.service.dto.InstrumentInfo;
+import io.groo.damda.securities.service.dto.InstrumentWarning;
+import io.groo.damda.securities.service.dto.QuoteBundle;
+import io.groo.damda.securities.service.dto.QuoteDetail;
+import io.groo.damda.securities.type.SecuritiesMarketState;
+
 import io.groo.core.util.MessageResolver;
 import io.groo.damda.common.config.web.WebConfig;
 import io.groo.damda.namu.service.NamuAccountDetailQueryService;
@@ -69,13 +75,28 @@ class NamuApiControllerTest {
     @MockitoBean private MessageResolver messageResolver;
 
     @Test
-    @DisplayName("GET /namu/kr/quote · /namu/gb/quote — 상세 시세")
+    @DisplayName("GET /namu/kr/quote · /namu/gb/quote — 공통 상세 묶음을 나무로 부르고 옛 칸 이름으로 낸다")
     void quotes() throws Exception {
-        mockMvc.perform(get("/api/v1/namu/kr/quote").param("symbol", "005930")).andExpect(status().isOk());
+        QuoteDetail q = new QuoteDetail("005930", "KOSPI", "삼성전자", "KRW", "70000", "69500", null, null, null, "10",
+                null, null, SecuritiesMarketState.REGULAR, "t", false);
+        InstrumentInfo info = new InstrumentInfo("005930", "KOSPI", "삼성전자", "STOCK", "KRW", "전기전자", "19750611",
+                "100", "4000", null, List.of(new InstrumentWarning("VI", null, null, null)));
+        given(marketService.getQuote(eq(1L), any(), eq(SecuritiesBroker.NAMU)))
+                .willReturn(new QuoteBundle(q, null, info));
+
+        mockMvc.perform(get("/api/v1/namu/kr/quote").param("symbol", "005930"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.price").value("70000"))
+                .andExpect(jsonPath("$.data.marketState").value("REGULAR"))
+                .andExpect(jsonPath("$.data.sector").value("전기전자"))
+                .andExpect(jsonPath("$.data.listedShares").value("100"))
+                .andExpect(jsonPath("$.data.warnings[0].warningType").value("VI"))
+                .andExpect(jsonPath("$.data.orderbook").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.eps").value(org.hamcrest.Matchers.nullValue()));
         mockMvc.perform(get("/api/v1/namu/gb/quote").param("symbol", "MOA")).andExpect(status().isOk());
 
-        verify(namuMarketQueryService).getKrQuote(1L, "005930");
-        verify(namuMarketQueryService).getGbQuote(1L, "MOA");
+        verify(marketService).getQuote(1L, InstrumentRef.of("005930"), SecuritiesBroker.NAMU);
+        verify(marketService).getQuote(1L, InstrumentRef.of("MOA"), SecuritiesBroker.NAMU);
     }
 
     @Test
@@ -85,8 +106,8 @@ class NamuApiControllerTest {
         mockMvc.perform(get("/api/v1/namu/gb/executions").param("symbol", "MOA").param("count", "30"))
                 .andExpect(status().isOk());
 
-        verify(namuMarketQueryService).getKrExecutions(1L, "005930", 20);
-        verify(namuMarketQueryService).getGbExecutions(1L, "MOA", 30);
+        verify(marketService).getTrades(1L, InstrumentRef.of("005930"), 20, SecuritiesBroker.NAMU);
+        verify(marketService).getTrades(1L, InstrumentRef.of("MOA"), 30, SecuritiesBroker.NAMU);
     }
 
     @Test
@@ -97,7 +118,7 @@ class NamuApiControllerTest {
         mockMvc.perform(get("/api/v1/namu/kr/after-hours").param("symbol", "005930")).andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/namu/margin")).andExpect(status().isOk());
 
-        verify(namuMarketQueryService).getKrInvestors(1L, "005930", 5);
+        verify(marketService).getInvestorTrading(1L, InstrumentRef.of("005930"), 5, SecuritiesBroker.NAMU);
         verify(namuMarketQueryService).getEtfComponents(1L, "069500");
         verify(namuMarketQueryService).getKrAfterHours(1L, "005930");
         verify(namuMarketQueryService).getMargin(1L);

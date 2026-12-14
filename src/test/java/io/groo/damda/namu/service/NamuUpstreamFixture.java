@@ -93,21 +93,21 @@ final class NamuUpstreamFixture {
         return new NamuQueryServiceImpl(a.common(), a.krInquiry(), a.gbInquiry(), properties);
     }
 
-    /** 이 가짜 상류에 붙은 나무 게이트웨이(시세 · 캔들 · 환율 · 장 상태). */
+    /** 이 가짜 상류에 붙은 나무 게이트웨이(4a 시세 · 캔들 · 환율 · 장 상태 + 4b 상세 · 계좌 계열). */
     NamuSecuritiesGateway gateway(Clock clock) {
         return gateway(client, properties, clock);
     }
 
     static NamuSecuritiesGateway gateway(NamuHttpClient client, NamuProperties properties, Clock clock) {
         NamuL1Apis a = NamuL1Apis.of(client);
-        return new NamuSecuritiesGateway(a.krQuote(), a.gbQuote(), a.gbInquiry(), queryService(client, properties),
-            properties, clock);
+        NamuQueryServiceImpl q = queryService(client, properties);
+        return new NamuSecuritiesGateway(a.krQuote(), a.gbQuote(), a.gbInquiry(), a.krInquiry(), a.common(), q,
+            new NamuAccountDetailQueryServiceImpl(a.krInquiry(), a.gbInquiry(), q, properties, clock), properties, clock);
     }
 
     NamuMarketQueryServiceImpl marketService(NamuQueryService namuQueryService, Clock clock) {
         NamuL1Apis a = apis();
-        return new NamuMarketQueryServiceImpl(a.krQuote(), a.gbQuote(), a.gbInquiry(), resolver, properties,
-            cacheProperties, namuQueryService, clock);
+        return new NamuMarketQueryServiceImpl(a.krQuote(), a.gbInquiry(), namuQueryService, cacheProperties, clock);
     }
 
     NamuAccountDetailQueryServiceImpl accountDetailService(NamuQueryService namuQueryService, Clock clock) {

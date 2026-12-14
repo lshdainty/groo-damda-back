@@ -1,26 +1,18 @@
 package io.groo.damda.toss.service;
 
 import io.groo.core.controller.dto.CursorResponse;
-import io.groo.core.exception.InvalidValueException;
-import io.groo.damda.common.exception.DeskErrorCode;
-import io.groo.damda.securities.service.dto.InvestorTradingDay;
-import io.groo.damda.stock.domain.StockMaster;
-import io.groo.damda.stock.service.StockMasterResolver;
-import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.toss.api.TossAccountApi;
 import io.groo.damda.toss.api.TossIndicatorApi;
 import io.groo.damda.toss.api.TossMarketApi;
 import io.groo.damda.toss.api.TossMarketInfoApi;
 import io.groo.damda.toss.api.TossRankingApi;
 import io.groo.damda.toss.api.TossStockApi;
-import io.groo.damda.toss.api.TossTradingTrendApi;
 import io.groo.damda.toss.api.dto.TossAccountApiDto;
 import io.groo.damda.toss.api.dto.TossIndicatorApiDto;
 import io.groo.damda.toss.api.dto.TossMarketApiDto;
 import io.groo.damda.toss.api.dto.TossMarketInfoApiDto;
 import io.groo.damda.toss.api.dto.TossRankingApiDto;
 import io.groo.damda.toss.api.dto.TossStockApiDto;
-import io.groo.damda.toss.api.dto.TossTradingTrendApiDto;
 import io.groo.damda.toss.dto.TossAccountDto;
 import io.groo.damda.toss.dto.TossIndicatorDto;
 import io.groo.damda.toss.dto.TossMarketDto;
@@ -52,24 +44,11 @@ public class TossQueryServiceImpl implements TossQueryService {
     private final TossIndicatorApi indicatorApi;
     private final TossMarketInfoApi marketInfoApi;
     private final TossAccountApi accountApi;
-    private final TossTradingTrendApi tradingTrendApi;
-    private final StockMasterResolver stockMasterResolver;
 
     /** 토스 candles count 상한(min:1 max:200). 한 페이지 최대 크기. */
     private static final int TOSS_CANDLE_MAX = 200;
 
     // === Market Data ===
-
-    @Override
-    public TossMarketDto.OrderbookResponse getOrderbook(Long userRowId, String symbol) {
-        return toOrderbook(marketApi.getOrderbook(userRowId, symbol));
-    }
-
-    @Override
-    public List<TossMarketDto.Trade> getTrades(Long userRowId, String symbol, Integer count) {
-        return mapList(marketApi.getTrades(userRowId, symbol, count),
-                t -> new TossMarketDto.Trade(t.price(), t.volume(), t.timestamp(), t.currency()));
-    }
 
     @Override
     public TossMarketDto.PriceLimitResponse getPriceLimits(Long userRowId, String symbol) {
@@ -154,53 +133,12 @@ public class TossQueryServiceImpl implements TossQueryService {
     // === Account / Asset ===
 
     @Override
-    public List<TossAccountDto.Account> getAccounts(Long userRowId) {
-        // 계좌목록은 키 주인 본인 계좌 → 사용자 개인 토큰(계좌 헤더 없음)
-        return mapList(accountApi.getAccounts(userRowId),
-                a -> new TossAccountDto.Account(a.accountNo(), a.accountSeq(), a.accountType()));
-    }
-
-    @Override
     public TossAccountDto.HoldingsOverview getHoldings(Long userRowId, Long accountSeq, String symbol) {
         // 보유주식은 본인 계좌 → 사용자 개인 토큰 + X-Tossinvest-Account
         return toHoldings(accountApi.getHoldings(userRowId, accountSeq, symbol));
     }
 
-    // === 13b-0 · 투자자별 · 주문 가능 · 수수료 ===
-
-    /** 토스 investor-trading count 상한. */
-    private static final int TOSS_INVESTOR_MAX = 100;
-
-    @Override
-    public List<InvestorTradingDay> getInvestorTrading(Long userRowId, String symbol, Integer count) {
-        // 국내 종목만 지원한다 — 토스는 다른 시장을 400 unsupported-market 으로 답하고 그게 502 가 된다.
-        // 나무와 같은 판정으로 마스터 국가가 KR 이 아니면 상류를 부르지 않고 빈 목록을 돌려준다.
-        StockMaster master = stockMasterResolver.resolve((StockMarket) null, symbol).orElse(null);
-        if (master != null && !"KR".equals(master.getCountryCode())) {
-            return List.of();
-        }
-        Integer capped = (count != null && count > 0) ? Math.min(count, TOSS_INVESTOR_MAX) : null;
-        TossTradingTrendApiDto.StockInvestorTradingResponse res =
-                tradingTrendApi.getStockInvestorTrading(userRowId, symbol, capped, null);
-        if (res == null || res.records() == null) {
-            return List.of();
-        }
-        return res.records().stream()
-                .map(r -> new InvestorTradingDay(r.date(),
-                        r.individual() == null ? null : r.individual().netBuyVolume(),
-                        r.foreigner() == null ? null : r.foreigner().netBuyVolume(),
-                        r.institution() == null ? null : r.institution().netBuyVolume()))
-                .toList();
-    }
-
-    @Override
-    public TossAccountDto.BuyingPower getBuyingPower(Long userRowId, Long accountSeq, String currency) {
-        if (!"KRW".equals(currency) && !"USD".equals(currency)) {
-            throw new InvalidValueException(DeskErrorCode.INVALID_PARAMETER_VALUE);
-        }
-        TossAccountApiDto.BuyingPowerResponse r = accountApi.getBuyingPower(userRowId, accountSeq, currency);
-        return r == null ? null : new TossAccountDto.BuyingPower(r.currency(), r.cashBuyingPower());
-    }
+    // === 13b-0 · 수수료 ===
 
     @Override
     public List<TossAccountDto.Commission> getCommissions(Long userRowId, Long accountSeq) {
@@ -213,16 +151,6 @@ public class TossQueryServiceImpl implements TossQueryService {
     /** 목록이 null 이면 null 그대로 — 예전에도 {@code result} 가 비면 null 이 나갔다. */
     private static <A, B> List<B> mapList(List<A> source, Function<A, B> f) {
         return source == null ? null : source.stream().map(a -> a == null ? null : f.apply(a)).toList();
-    }
-
-    private static TossMarketDto.OrderbookResponse toOrderbook(TossMarketApiDto.OrderbookResponse r) {
-        if (r == null) {
-            return null;
-        }
-        Function<TossMarketApiDto.OrderbookEntry, TossMarketDto.OrderbookEntry> entry =
-                e -> new TossMarketDto.OrderbookEntry(e.price(), e.volume());
-        return new TossMarketDto.OrderbookResponse(r.timestamp(), r.currency(),
-                mapList(r.asks(), entry), mapList(r.bids(), entry));
     }
 
     private static TossStockDto.StockInfo toStockInfo(TossStockApiDto.StockInfo s) {

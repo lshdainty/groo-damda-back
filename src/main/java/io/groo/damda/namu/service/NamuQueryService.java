@@ -11,7 +11,10 @@ import java.util.List;
  * 없다.
  *
  * <p>시세 · 캔들 · 환율은 여기 없다 — 증권사 무관 게이트웨이({@link NamuSecuritiesGateway})로 옮겼고 화면은
- * {@code SecuritiesMarketService} 로 부른다(공통 캐시를 지난다). 계좌 계열은 4b 에서 게이트웨이로 옮긴다.
+ * {@code SecuritiesMarketService} 로 부른다(공통 캐시를 지난다). 계좌 계열의 공통 모양({@code /securities/accounts ·
+ * /holdings})은 4b 에서 게이트웨이가 낸다 — 여기는 옛 {@code /namu/accounts · /namu/holdings} 의 통화별 모양과 계좌 고르기
+ * ({@link #resolveAccountNo})를 맡는다. 옛 보유 모양(통화 하나 · 예수금 · 주문 가능 칸)은 공통 DTO(두 통화를 합친 것)로
+ * 다시 만들 수 없어 남긴다.
  */
 public interface NamuQueryService {
 

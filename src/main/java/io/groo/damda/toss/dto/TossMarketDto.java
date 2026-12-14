@@ -1,5 +1,8 @@
 package io.groo.damda.toss.dto;
 
+import io.groo.damda.securities.service.dto.Orderbook;
+import io.groo.damda.securities.service.dto.SecuritiesTrade;
+
 import java.util.List;
 
 /**
@@ -19,6 +22,16 @@ public final class TossMarketDto {
             List<OrderbookEntry> asks,
             List<OrderbookEntry> bids
     ) {
+
+        /**
+         * 공통 호가 → 이 모양. 옛 {@code /toss/orderbook} · 나무 상세의 {@code orderbook} 이 4b 부터 공통 파사드를 지나며
+         * 칸 이름은 그대로 둔다. 공통 호가가 없으면(상류가 비워 보냄) null.
+         */
+        public static OrderbookResponse from(Orderbook o) {
+            return o == null ? null : new OrderbookResponse(o.timestamp(), o.currency(),
+                o.asks().stream().map(l -> new OrderbookEntry(l.price(), l.volume())).toList(),
+                o.bids().stream().map(l -> new OrderbookEntry(l.price(), l.volume())).toList());
+        }
     }
 
     /** 호가 한 단계 (가격/잔량) */
@@ -44,6 +57,11 @@ public final class TossMarketDto {
             String timestamp,
             String currency
     ) {
+
+        /** 공통 체결 → 이 모양(칸이 같다). 옛 {@code /toss/trades} · {@code /namu/kr|gb/executions} 가 쓴다. */
+        public static Trade from(SecuritiesTrade t) {
+            return new Trade(t.price(), t.volume(), t.timestamp(), t.currency());
+        }
     }
 
     /** 상/하한가 조회 응답. 미국 주식 등 가격제한이 없는 시장은 limit 가 null */

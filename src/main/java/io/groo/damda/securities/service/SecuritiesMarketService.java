@@ -3,9 +3,14 @@ package io.groo.damda.securities.service;
 import io.groo.damda.securities.service.dto.CandlePage;
 import io.groo.damda.securities.service.dto.CandleQuery;
 import io.groo.damda.securities.service.dto.ExchangeRate;
+import io.groo.damda.securities.service.dto.InstrumentInfo;
 import io.groo.damda.securities.service.dto.InstrumentRef;
+import io.groo.damda.securities.service.dto.InvestorTradingDay;
 import io.groo.damda.securities.service.dto.MarketStatus;
+import io.groo.damda.securities.service.dto.Orderbook;
 import io.groo.damda.securities.service.dto.PriceQuote;
+import io.groo.damda.securities.service.dto.QuoteBundle;
+import io.groo.damda.securities.service.dto.SecuritiesTrade;
 import io.groo.damda.securities.type.MarketRegion;
 import io.groo.damda.securities.type.SecuritiesBroker;
 
@@ -20,6 +25,9 @@ import java.util.List;
  *
  * <p>{@code broker} 는 모두 선택이다. 지정하면 그 증권사만, null 이면 기본 증권사 → 그 기능을 주는 다른 연결 증권사
  * 순이다({@link SecuritiesGateways}).
+ *
+ * <p>계좌 계열(계좌 · 보유 · 예수금 · 거래내역 · 주문 · 실현손익)은 {@link SecuritiesAccountService} 다 — 증권사를 반드시
+ * 지정하고 캐시가 없어 규칙이 다르다.
  */
 public interface SecuritiesMarketService {
 
@@ -52,4 +60,22 @@ public interface SecuritiesMarketService {
 
     /** 지금 장 상태. */
     MarketStatus getMarketStatus(Long userRowId, MarketRegion region, SecuritiesBroker broker);
+
+    /**
+     * 종목 상세 시세(+ 같은 응답에 오면 호가). 사용자 × 증권사 × 종목으로 20초 기억하고, 새로 못 받으면 10분 안의 지난
+     * 상세를 {@code stale=true} 로 낸다(호가는 지난 값을 내지 않는다).
+     */
+    QuoteBundle getQuote(Long userRowId, InstrumentRef ref, SecuritiesBroker broker);
+
+    /** 호가. 같은 증권사의 신선한 상세 묶음에 호가가 있으면 그걸 쓰고, 없을 때만 증권사를 부른다. 없으면 null. */
+    Orderbook getOrderbook(Long userRowId, InstrumentRef ref, SecuritiesBroker broker);
+
+    /** 최근 체결, 최신이 먼저. 캐시 없음. {@code count} 0 이하면 증권사 기본 건수. */
+    List<SecuritiesTrade> getTrades(Long userRowId, InstrumentRef ref, int count, SecuritiesBroker broker);
+
+    /** 투자자별 매매동향(국내 종목만 — 해외는 빈 목록). 캐시 없음. */
+    List<InvestorTradingDay> getInvestorTrading(Long userRowId, InstrumentRef ref, int count, SecuritiesBroker broker);
+
+    /** 종목 기본 정보. 6시간 기억한다. 못 받은 종목은 빠진다. 결과는 요청 순서다. */
+    List<InstrumentInfo> getInstruments(Long userRowId, List<InstrumentRef> refs, SecuritiesBroker broker);
 }

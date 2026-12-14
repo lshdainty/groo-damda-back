@@ -321,6 +321,15 @@ public enum DeskErrorCode implements ErrorCodeProvider {
      */
     SECURITIES_AUTH_EXPIRED("SEC_015", "error.securities.auth.expired", HttpStatus.BAD_GATEWAY),
 
+    /**
+     * 계좌 계열 공통 경로({@code /securities/accounts} 등)에 증권사를 안 줬다. 시세와 달리 계좌는 증권사마다 따로라
+     * "기본 증권사로 알아서" 가 뜻이 없다 — 토스 계좌번호로 나무를 부르는 일을 막는다.
+     */
+    SECURITIES_BROKER_REQUIRED("SEC_016", "error.securities.broker.required", HttpStatus.BAD_REQUEST),
+
+    /** 그 계좌에 없는 주문 · 알아볼 수 없는 주문 ID. */
+    SECURITIES_ORDER_NOT_FOUND("SEC_017", "error.securities.order.not.found", HttpStatus.NOT_FOUND),
+
     // API Token (프로그램용 증권 조회 토큰)
     /** 없는 토큰 · 폐기된 토큰 · 주인이 해지한 토큰. 어느 쪽인지는 밝히지 않는다. */
     API_TOKEN_INVALID("APITOKEN_001", "error.api.token.invalid", HttpStatus.UNAUTHORIZED),

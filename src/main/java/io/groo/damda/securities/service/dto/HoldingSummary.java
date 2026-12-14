@@ -1,6 +1,9 @@
 package io.groo.damda.securities.service.dto;
 
-/** 통화 하나의 보유 요약(4b). 수익률은 % 문자열. */
+import io.swagger.v3.oas.annotations.media.Schema;
+
+/** 통화 하나의 보유 요약. 수익률은 % 문자열. */
+@Schema(name = "SecuritiesHoldingSummary")
 public record HoldingSummary(
         String currency,
         String purchaseAmount,

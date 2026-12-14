@@ -39,8 +39,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
- * 서비스 규칙 — 지표 캔들 커서 프록시(토스 nextBefore → CursorResponse.meta.nextCursor), 선택 파라미터 생략, 국내 종목
- * 판정, 통화 검사. 종목 현재가 · 캔들은 게이트웨이로 옮겼다({@code TossSecuritiesGatewayTest}). L1 API 는 목으로 두고 <b>무엇을 넘겼는지</b>를 본다.
+ * 서비스 규칙 — 지표 캔들 커서 프록시(토스 nextBefore → CursorResponse.meta.nextCursor), 선택 파라미터 생략. 종목 현재가 ·
+ * 캔들(4a)과 호가 · 체결 · 투자자별 · 계좌 · 매수 가능 금액(4b)은 게이트웨이로 옮겼다({@code TossSecuritiesGateway*Test}). L1 API 는 목으로 두고 <b>무엇을 넘겼는지</b>를 본다.
  *
  * <p>L1 로 옮기면서 목 대상만 바꿨다(예전 {@code client.get(path, query)} → L1 메서드의 인자). 검증 내용은 같다.
  * 응답 JSON 모양이 예전과 같은지는 {@code TossQueryResponseShapeTest} 가 실제 문서 예시로 본다.
@@ -54,8 +54,6 @@ class TossQueryServiceImplTest {
     @Mock private TossIndicatorApi indicatorApi;
     @Mock private TossMarketInfoApi marketInfoApi;
     @Mock private TossAccountApi accountApi;
-    @Mock private TossTradingTrendApi tradingTrendApi;
-    @Mock private io.groo.damda.stock.service.StockMasterResolver stockMasterResolver;
     @InjectMocks private TossQueryServiceImpl sut;
 
     private static final long USER = 1L;
@@ -118,70 +116,6 @@ class TossQueryServiceImplTest {
     // === 13b-0 ===
 
 
-    private static TossTradingTrendApiDto.InvestorTradingVolume vol(String net) {
-        return new TossTradingTrendApiDto.InvestorTradingVolume(null, null, net);
-    }
-
-    @Test
-    @DisplayName("[13b-0 줄 5] 투자자별 — 나무와 같은 InvestorTradingDay · 당일 잠정의 개인 null 은 그대로 null · count 상한 100")
-    void getInvestorTrading_mapsToCommonShape() {
-        given(tradingTrendApi.getStockInvestorTrading(USER, "005930", 100, null))
-                .willReturn(new TossTradingTrendApiDto.StockInvestorTradingResponse(null, List.of(
-                        new TossTradingTrendApiDto.StockInvestorTradingRecord("2026-10-23", null, null, vol("-300"),
-                                new TossTradingTrendApiDto.StockInstitutionTradingVolume(null, null, "100", null),
-                                null, null, null),
-                        new TossTradingTrendApiDto.StockInvestorTradingRecord("2026-10-22", null, vol("200"),
-                                vol("-50"), null, null, null, null))));
-
-        List<InvestorTradingDay> days = sut.getInvestorTrading(USER, "005930", 500);
-
-        assertThat(days).containsExactly(
-                new InvestorTradingDay("2026-10-23", null, "-300", "100"),
-                new InvestorTradingDay("2026-10-22", "200", "-50", null));
-    }
-
-    @Test
-    @DisplayName("[13b-0 줄 5] 투자자별 — 응답이 비면 빈 목록 · count 를 안 주면 싣지 않는다")
-    void getInvestorTrading_empty() {
-        assertThat(sut.getInvestorTrading(USER, "005930", null)).isEmpty();
-
-        verify(tradingTrendApi).getStockInvestorTrading(USER, "005930", null, null);
-    }
-
-    @Test
-    @DisplayName("[13b-0 줄 5] 투자자별 — 미국 종목은 400 이 아니라 빈 목록, 상류를 부르지 않는다")
-    void getInvestorTrading_usSymbolReturnsEmptyWithoutUpstream() {
-        io.groo.damda.stock.domain.StockMaster us = io.groo.damda.stock.domain.StockMaster.create(
-                io.groo.damda.stock.type.MasterSource.KIS,
-                io.groo.damda.stock.client.dto.InstrumentRecord.kis(io.groo.damda.stock.type.StockMarket.NAS,
-                        "MOA", null, null, "MOA", "MOA", io.groo.damda.stock.type.StockSecurityType.STOCK, "USD"));
-        given(stockMasterResolver.resolve((io.groo.damda.stock.type.StockMarket) null, "MOA"))
-                .willReturn(java.util.Optional.of(us));
-
-        assertThat(sut.getInvestorTrading(USER, "MOA", 5)).isEmpty();
-
-        verify(tradingTrendApi, never()).getStockInvestorTrading(any(), any(), any(), any());
-    }
-
-    @Test
-    @DisplayName("[13b-0 검수] 주문 가능 — KRW · USD 가 아닌 통화는 400 (상류 502 로 새지 않는다)")
-    void getBuyingPower_rejectsUnknownCurrency() {
-        assertThatThrownBy(() -> sut.getBuyingPower(USER, 77L, "JPY")).isInstanceOf(InvalidValueException.class);
-
-        verifyNoInteractions(accountApi);
-    }
-
-    @Test
-    @DisplayName("[13b-0 줄 6] 주문 가능 — 본인 계좌(accountSeq)와 통화를 넘긴다")
-    void getBuyingPower() {
-        given(accountApi.getBuyingPower(USER, 77L, "USD"))
-                .willReturn(new TossAccountApiDto.BuyingPowerResponse("USD", "1234.56"));
-
-        TossAccountDto.BuyingPower bp = sut.getBuyingPower(USER, 77L, "USD");
-
-        assertThat(bp).isEqualTo(new TossAccountDto.BuyingPower("USD", "1234.56"));
-    }
-
     @Test
     @DisplayName("[13b-0 줄 7] 수수료율 — 본인 계좌로 그대로 내린다")
     void getCommissions() {
@@ -199,11 +133,9 @@ class TossQueryServiceImplTest {
     void nullResultStaysNull() {
         given(accountApi.getCommissions(USER, 1L)).willReturn(null);
 
-        assertThat(sut.getOrderbook(USER, "005930")).isNull();
         assertThat(sut.getHoldings(USER, 1L, null)).isNull();
         assertThat(sut.getKrMarketCalendar(USER, null)).isNull();
         assertThat(sut.getCommissions(USER, 1L)).isNull();
-        verify(marketApi).getOrderbook(eq(USER), eq("005930"));
         verify(accountApi).getHoldings(eq(USER), eq(1L), isNull());
         verify(marketApi, never()).getCandles(any(), any(), any(), anyInt(), any(), any());
     }

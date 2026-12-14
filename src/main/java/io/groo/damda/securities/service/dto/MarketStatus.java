@@ -1,5 +1,7 @@
 package io.groo.damda.securities.service.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import io.groo.damda.securities.type.MarketRegion;
 import io.groo.damda.securities.type.SecuritiesMarketState;
 
@@ -17,6 +19,7 @@ import io.groo.damda.securities.type.SecuritiesMarketState;
  * @param nextBusinessDay 다음 거래일({@code yyyy-MM-dd}). 모르면 null
  * @param asOf            서버가 판정한 시각
  */
+@Schema(name = "SecuritiesMarketStatus")
 public record MarketStatus(
         MarketRegion market,
         SecuritiesMarketState state,

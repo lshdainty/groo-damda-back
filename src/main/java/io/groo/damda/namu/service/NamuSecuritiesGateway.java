@@ -1,6 +1,36 @@
 package io.groo.damda.namu.service;
 
 import io.groo.core.exception.InvalidValueException;
+import io.groo.core.controller.dto.CursorResponse;
+import io.groo.core.exception.EntityNotFoundException;
+import io.groo.damda.namu.api.NamuCommonApi;
+import io.groo.damda.namu.api.NamuKrStockInquiryApi;
+import io.groo.damda.namu.api.dto.NamuCommonApiDto;
+import io.groo.damda.namu.api.dto.NamuKrStockInquiryApiDto;
+import io.groo.damda.namu.client.NamuHttpClient;
+import io.groo.damda.namu.dto.NamuAccountDetailDto;
+import io.groo.damda.securities.client.http.ContinuationPager;
+import io.groo.damda.securities.service.SecuritiesNumbers;
+import io.groo.damda.securities.service.dto.CashBalance;
+import io.groo.damda.securities.service.dto.Holding;
+import io.groo.damda.securities.service.dto.HoldingSummary;
+import io.groo.damda.securities.service.dto.HoldingsOverview;
+import io.groo.damda.securities.service.dto.InstrumentInfo;
+import io.groo.damda.securities.service.dto.InstrumentWarning;
+import io.groo.damda.securities.service.dto.InvestorTradingDay;
+import io.groo.damda.securities.service.dto.OrderQuery;
+import io.groo.damda.securities.service.dto.Orderbook;
+import io.groo.damda.securities.service.dto.OrderbookLevel;
+import io.groo.damda.securities.service.dto.QuoteBundle;
+import io.groo.damda.securities.service.dto.QuoteDetail;
+import io.groo.damda.securities.service.dto.RealizedPnl;
+import io.groo.damda.securities.service.dto.SecuritiesAccount;
+import io.groo.damda.securities.service.dto.SecuritiesOrder;
+import io.groo.damda.securities.service.dto.SecuritiesTrade;
+import io.groo.damda.securities.service.dto.SecuritiesTransaction;
+import io.groo.damda.securities.service.dto.TransactionQuery;
+import java.util.ArrayList;
+import java.util.Arrays;
 import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.damda.namu.api.NamuGbStockInquiryApi;
 import io.groo.damda.namu.api.NamuGbStockQuoteApi;
@@ -50,7 +80,8 @@ import java.util.Set;
 /**
  * 나무증권 게이트웨이(L2) — 나무 L1 API 를 불러 공통 DTO 로 옮긴다. 캐시는 없다(공통 층 몫).
  *
- * <p>4a 에서 덮어쓴 기능: 시세 · 캔들 · 환율 · 장 상태. 나머지는 기본 구현(409)이다.
+ * <p>덮어쓴 기능: 시세 · 캔들 · 환율 · 장 상태(4a), 상세 · 호가 · 체결 · 투자자 · 종목 정보 · 계좌 · 보유 · 예수금 ·
+ * 거래내역 · 주문 조회 · 기간 실현손익(4b). 금현물은 4c 에서 붙인다.
  *
  * <p><b>국내와 해외가 엔드포인트부터 다르다</b>({@code /krstock} · {@code /gbstock}). 어느 쪽으로 갈지는 파사드가 해석한
  * 종목의 국가가 정한다. 마스터에 없는 종목은 갈래를 정할 수 없어 시세는 건너뛰고 캔들은 400 으로 거절한다.
@@ -128,7 +159,10 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
     private final NamuKrStockQuoteApi krQuoteApi;
     private final NamuGbStockQuoteApi gbQuoteApi;
     private final NamuGbStockInquiryApi gbInquiryApi;
+    private final NamuKrStockInquiryApi krInquiryApi;
+    private final NamuCommonApi commonApi;
     private final NamuQueryService namuQueryService;
+    private final NamuAccountDetailQueryService accountDetailService;
     private final NamuProperties namuProperties;
     private final Clock clock;
 
@@ -420,6 +454,529 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
         } catch (DateTimeException | NumberFormatException e) {
             return LocalTime.MIDNIGHT;
         }
+    }
+
+    // === 상세 · 호가 · 체결 · 투자자 · 종목 정보(4b) ===
+
+    /** 상세는 UNT — VI 발동 칸({@code Output_2.vi_type_code})이 UNT 조회 때만 온다. */
+    private static final String MARKET_UNT = "UNT";
+    private static final int ORDERBOOK_LEVELS = 10;
+    private static final int DEFAULT_TRADE_COUNT = 20;
+    private static final int MAX_TRADE_COUNT = 50;
+    private static final int DEFAULT_INVESTOR_COUNT = 5;
+    private static final int MAX_INVESTOR_COUNT = 100;
+    /** 문서가 억원 단위라 한 시가총액을 원으로 바꿀 때 곱한다. */
+    private static final BigDecimal EOK = BigDecimal.valueOf(100_000_000L);
+    private static final DateTimeFormatter ISO_OFFSET = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX");
+
+    /**
+     * 상세 시세 — 국내는 {@code currentPrice(UNT)}(ETF 면 {@code etfCurrent}), 미국은 {@code current} 한 번. 같은 응답에 호가와
+     * 종목 정보(업종 · 상장일 · 주식 수 · 경고)가 같이 와서 묶음에 싣는다 — 파사드가 호가 · 종목 정보 캐시를 이걸로 채워 같은
+     * API 를 다시 부르지 않는다.
+     *
+     * <p>예전 상세가 부르던 EPS 용 기간별 시세(국내 1콜 더)는 부르지 않는다 — PER · PBR · EPS · 52주 · 외국인 비율 · 시간외 ·
+     * ETF NAV 는 웹 · 앱이 읽는 곳이 0 이라 공통 DTO 에 없다.
+     *
+     * @throws InvalidValueException 마스터에 없는 종목 — 국내 · 해외 갈래를 고를 수 없다
+     */
+    @Override
+    public QuoteBundle getQuote(Long userRowId, ResolvedInstrument instrument) {
+        requireResolved(instrument);
+        if (!instrument.isDomestic()) {
+            return gbQuoteBundle(instrument, gbQuoteApi.current(userRowId,
+                new NamuGbStockQuoteApiDto.CurrentRequest(instrument.symbol())).output0());
+        }
+        return instrument.isEtf() ? krEtfBundle(userRowId, instrument) : krStockBundle(userRowId, instrument);
+    }
+
+    private QuoteBundle krStockBundle(Long userRowId, ResolvedInstrument i) {
+        var res = krQuoteApi.currentPrice(userRowId, new NamuKrStockQuoteApiDto.CurrentPriceRequest(MARKET_UNT, i.symbol()));
+        NamuKrStockQuoteApiDto.CurrentPriceOutput0 m = res.output0();
+        if (m == null) {
+            return new QuoteBundle(emptyQuote(i, KRW), null);
+        }
+        String vi = res.output2() == null ? null : res.output2().vi_type_code();
+        String symbol = orDefault(NamuMarketCodes.blankToNull(m.iem_cd()), i.symbol());
+        String name = NamuMarketCodes.blankToNull(m.iem_nm());
+        String price = NamuMarketCodes.nonZero(m.stck_prpr());
+        QuoteDetail quote = new QuoteDetail(symbol, i.marketCode(), name, KRW, price,
+            previousCloseText(price, m.stck_prdy_clpr(), m.prdy_vrss(), m.prdy_vrss_sign()),
+            NamuMarketCodes.nonZero(m.stck_oprc()), NamuMarketCodes.nonZero(m.stck_hgpr()),
+            NamuMarketCodes.nonZero(m.stck_lwpr()), NamuMarketCodes.text(m.acml_vol()),
+            NamuMarketCodes.nonZero(m.stck_mxpr()), NamuMarketCodes.nonZero(m.stck_llam()),
+            NamuMarketCodes.krState(NamuMarketCodes.blankToNull(m.market_status())), SecuritiesTimes.now(clock), false);
+        Orderbook orderbook = orderbook(
+            Arrays.asList(m.askp1(), m.askp2(), m.askp3(), m.askp4(), m.askp5(),
+                m.askp6(), m.askp7(), m.askp8(), m.askp9(), m.askp10()),
+            Arrays.asList(m.askp_rsqn1(), m.askp_rsqn2(), m.askp_rsqn3(), m.askp_rsqn4(), m.askp_rsqn5(),
+                m.askp_rsqn6(), m.askp_rsqn7(), m.askp_rsqn8(), m.askp_rsqn9(), m.askp_rsqn10()),
+            Arrays.asList(m.bidp1(), m.bidp2(), m.bidp3(), m.bidp4(), m.bidp5(),
+                m.bidp6(), m.bidp7(), m.bidp8(), m.bidp9(), m.bidp10()),
+            Arrays.asList(m.bidp_rsqn1(), m.bidp_rsqn2(), m.bidp_rsqn3(), m.bidp_rsqn4(), m.bidp_rsqn5(),
+                m.bidp_rsqn6(), m.bidp_rsqn7(), m.bidp_rsqn8(), m.bidp_rsqn9(), m.bidp_rsqn10()),
+            KRW, NamuMarketCodes.blankToNull(m.hoga_bsop_hour()), SecuritiesTimes.SEOUL);
+        InstrumentInfo info = new InstrumentInfo(symbol, i.marketCode(), name, i.securityType(), KRW,
+            NamuMarketCodes.blankToNull(m.bstp_kor_isnm()), NamuMarketCodes.blankToNull(m.stck_lstn_date()),
+            NamuMarketCodes.text(m.lstn_stcn_unit0()), marketCapWon(m.hts_avls()), null,
+            NamuMarketCodes.krWarnings(m.invt_epmd_yn(), m.mrkt_alrm_code(), m.short_over_code(), m.sltr_yn(), vi)
+                .stream().map(w -> new InstrumentWarning(w.warningType(), w.exchange(), w.startDate(), w.endDate()))
+                .toList());
+        return new QuoteBundle(quote, orderbook, info);
+    }
+
+    /** ETF 는 {@code etfCurrent} 하나로 현재가 · 시고저 · 상하한가 · 호가를 받는다. 장 상태 · 경고 칸은 없다. */
+    private QuoteBundle krEtfBundle(Long userRowId, ResolvedInstrument i) {
+        NamuKrStockQuoteApiDto.EtfCurrentOutput0 m = krQuoteApi.etfCurrent(userRowId,
+            new NamuKrStockQuoteApiDto.EtfCurrentRequest(i.symbol())).output0();
+        if (m == null) {
+            return new QuoteBundle(emptyQuote(i, KRW), null);
+        }
+        String symbol = orDefault(NamuMarketCodes.blankToNull(m.iem_cd()), i.symbol());
+        String name = NamuMarketCodes.blankToNull(m.iem_nm());
+        String price = NamuMarketCodes.nonZero(m.stck_prpr());
+        QuoteDetail quote = new QuoteDetail(symbol, i.marketCode(), name, KRW, price,
+            previousCloseText(price, m.prdy_clpr(), m.prdy_vrss(), m.prdy_vrss_sign()),
+            NamuMarketCodes.nonZero(m.stck_oprc()), NamuMarketCodes.nonZero(m.stck_hgpr()),
+            NamuMarketCodes.nonZero(m.stck_lwpr()), NamuMarketCodes.text(m.acml_vol()),
+            NamuMarketCodes.nonZero(m.stck_mxpr()), NamuMarketCodes.nonZero(m.stck_llam()),
+            null, SecuritiesTimes.now(clock), false);
+        Orderbook orderbook = orderbook(
+            Arrays.asList(m.askp1(), m.askp2(), m.askp3(), m.askp4(), m.askp5(),
+                m.askp6(), m.askp7(), m.askp8(), m.askp9(), m.askp10()),
+            Arrays.asList(m.askp_rsqn1(), m.askp_rsqn2(), m.askp_rsqn3(), m.askp_rsqn4(), m.askp_rsqn5(),
+                m.askp_rsqn6(), m.askp_rsqn7(), m.askp_rsqn8(), m.askp_rsqn9(), m.askp_rsqn10()),
+            Arrays.asList(m.bidp1(), m.bidp2(), m.bidp3(), m.bidp4(), m.bidp5(),
+                m.bidp6(), m.bidp7(), m.bidp8(), m.bidp9(), m.bidp10()),
+            Arrays.asList(m.bidp_rsqn1(), m.bidp_rsqn2(), m.bidp_rsqn3(), m.bidp_rsqn4(), m.bidp_rsqn5(),
+                m.bidp_rsqn6(), m.bidp_rsqn7(), m.bidp_rsqn8(), m.bidp_rsqn9(), m.bidp_rsqn10()),
+            KRW, NamuMarketCodes.blankToNull(m.bsop_hour()), SecuritiesTimes.SEOUL);
+        InstrumentInfo info = new InstrumentInfo(symbol, i.marketCode(), name, i.securityType(), KRW,
+            NamuMarketCodes.blankToNull(m.bstp_kor_isnm()), NamuMarketCodes.blankToNull(m.lstn_date()),
+            NamuMarketCodes.text(m.lstn_stcn()), marketCapWon(m.hts_avls()), null, List.of());
+        return new QuoteBundle(quote, orderbook, info);
+    }
+
+    private QuoteBundle gbQuoteBundle(ResolvedInstrument i, NamuGbStockQuoteApiDto.CurrentOutput0 m) {
+        if (m == null) {
+            return new QuoteBundle(emptyQuote(i, USD), null);
+        }
+        String currency = orDefault(NamuMarketCodes.blankToNull(m.currency_unit()), USD);
+        String symbol = orDefault(NamuMarketCodes.blankToNull(m.iem_cd()), i.symbol());
+        String name = NamuMarketCodes.blankToNull(m.iem_nm());
+        String price = NamuMarketCodes.nonZero(m.trdprc());
+        QuoteDetail quote = new QuoteDetail(symbol, i.marketCode(), name, currency, price,
+            previousCloseText(price, m.base_prc(), m.netchng(), m.netchng_cls()),
+            NamuMarketCodes.nonZero(m.open_prc()), NamuMarketCodes.nonZero(m.high()), NamuMarketCodes.nonZero(m.low()),
+            NamuMarketCodes.text(m.acvol()), NamuMarketCodes.nonZero(m.uplimit()), NamuMarketCodes.nonZero(m.lolimit()),
+            NamuMarketCodes.gbState(NamuMarketCodes.blankToNull(m.marketperiod_cls())), SecuritiesTimes.now(clock), false);
+        Orderbook orderbook = orderbook(
+            Arrays.asList(m.best_ask1(), m.best_ask2(), m.best_ask3(), m.best_ask4(), m.best_ask5(),
+                m.best_ask6(), m.best_ask7(), m.best_ask8(), m.best_ask9(), m.best_ask10()),
+            Arrays.asList(m.best_asiz1(), m.best_asiz2(), m.best_asiz3(), m.best_asiz4(), m.best_asiz5(),
+                m.best_asiz6(), m.best_asiz7(), m.best_asiz8(), m.best_asiz9(), m.best_asiz10()),
+            Arrays.asList(m.best_bid1(), m.best_bid2(), m.best_bid3(), m.best_bid4(), m.best_bid5(),
+                m.best_bid6(), m.best_bid7(), m.best_bid8(), m.best_bid9(), m.best_bid10()),
+            Arrays.asList(m.best_bsiz1(), m.best_bsiz2(), m.best_bsiz3(), m.best_bsiz4(), m.best_bsiz5(),
+                m.best_bsiz6(), m.best_bsiz7(), m.best_bsiz8(), m.best_bsiz9(), m.best_bsiz10()),
+            currency, NamuMarketCodes.blankToNull(m.quote_time()), SecuritiesTimes.zoneOf(i.countryCode(), currency));
+        InstrumentInfo info = new InstrumentInfo(symbol, i.marketCode(), name, i.securityType(), currency,
+            NamuMarketCodes.blankToNull(m.industry_name()), null, NamuMarketCodes.text(m.list_num()),
+            NamuMarketCodes.text(m.list_amt()), null, List.of());
+        return new QuoteBundle(quote, orderbook, info);
+    }
+
+    /**
+     * 시세 블록({@code Output_0})이 안 온 상세 — 가격 칸이 모두 비고 종목코드 · 통화만 있다. 호가 · 종목 정보는 싣지 않는다
+     * (빈 종목 정보를 6시간 기억하면 업종 · 경고가 그동안 사라진다).
+     */
+    private QuoteDetail emptyQuote(ResolvedInstrument i, String currency) {
+        return new QuoteDetail(i.symbol(), i.marketCode(), null, currency, null, null, null, null, null, null, null,
+            null, null, SecuritiesTimes.now(clock), false);
+    }
+
+    /** 호가 — 같은 응답에 실려 와서 상세를 부른다(파사드는 상세 캐시에 호가가 있으면 여기까지 오지 않는다). */
+    @Override
+    public Orderbook getOrderbook(Long userRowId, ResolvedInstrument instrument) {
+        return getQuote(userRowId, instrument).orderbook();
+    }
+
+    /** 종목 정보 — 나무엔 따로 주는 API 가 없어 종목마다 상세 한 번이다(파사드가 6시간 기억한다). */
+    @Override
+    public List<InstrumentInfo> getInstrumentInfo(Long userRowId, List<ResolvedInstrument> instruments) {
+        List<InstrumentInfo> infos = new ArrayList<>();
+        for (ResolvedInstrument i : instruments) {
+            if (!i.isResolved()) {
+                log.debug("나무 종목 정보 건너뜀 - 마스터에 없는 종목: symbol={}", i.symbol());
+                continue;
+            }
+            InstrumentInfo info = getQuote(userRowId, i).info();
+            if (info != null) {
+                infos.add(info);
+            }
+        }
+        return infos;
+    }
+
+    /** 최근 체결 — 토스와 같은 모양, 최신이 먼저. 0 이하면 20건, 50건까지. */
+    @Override
+    public List<SecuritiesTrade> getTrades(Long userRowId, ResolvedInstrument instrument, int count) {
+        requireResolved(instrument);
+        int n = count <= 0 ? DEFAULT_TRADE_COUNT : Math.min(count, MAX_TRADE_COUNT);
+        List<SecuritiesTrade> trades;
+        if (instrument.isDomestic()) {
+            // view_main_yn(필수) N.전체장 — 기간별시세와 같은 기준({@link #KR_VIEW_MAIN_ALL}).
+            var input = new NamuKrStockQuoteApiDto.CurrentExecutionRequest(MARKET_UNT, instrument.symbol(),
+                String.valueOf(n), KR_VIEW_MAIN_ALL);
+            trades = NamuResponse.rows(krQuoteApi.currentExecution(userRowId, input).output0()).stream()
+                .map(r -> new SecuritiesTrade(NamuMarketCodes.nonZero(r.stck_prpr()), NamuMarketCodes.text(r.cntg_vol()),
+                    isoDateTime(SecuritiesTimes.SEOUL, null, r.bsop_hour()), KRW))
+                .toList();
+        } else {
+            var input = new NamuGbStockQuoteApiDto.ExecutionTrendRequest("1", BigDecimal.valueOf(n), instrument.symbol());
+            // 문서에 시간대가 없다 — 캔들과 같은 가정(거래소 현지 시각).
+            String currency = orDefault(NamuMarketCodes.blankToNull(instrument.currency()), USD);
+            ZoneId zone = SecuritiesTimes.zoneOf(instrument.countryCode(), currency);
+            trades = NamuResponse.rows(gbQuoteApi.executionTrend(userRowId, input).output0()).stream()
+                .map(r -> new SecuritiesTrade(NamuMarketCodes.nonZero(r.trdprc()), NamuMarketCodes.text(r.fill_size()),
+                    isoDateTime(zone, r.trade_date(), r.trade_time()), currency))
+                .toList();
+        }
+        return trades.stream().sorted(NEWEST_FIRST).limit(n).toList();
+    }
+
+    private static final Comparator<SecuritiesTrade> NEWEST_FIRST =
+        Comparator.comparing(SecuritiesTrade::timestamp, Comparator.nullsLast(Comparator.reverseOrder()));
+
+    /** 국내 투자자별 매매동향(순매수 주). 해외 종목이면 상류를 부르지 않고 빈 목록. 마스터에 없으면 국내로 본다. */
+    @Override
+    public List<InvestorTradingDay> getInvestorTrading(Long userRowId, ResolvedInstrument instrument, int count) {
+        if (instrument.isResolved() && !instrument.isDomestic()) {
+            return List.of();
+        }
+        int n = count <= 0 ? DEFAULT_INVESTOR_COUNT : Math.min(count, MAX_INVESTOR_COUNT);
+        var input = new NamuKrStockQuoteApiDto.CurrentInvestorRequest(MARKET_KRX, instrument.symbol(), String.valueOf(n));
+        return NamuResponse.rows(krQuoteApi.currentInvestor(userRowId, input).output0()).stream()
+            .map(r -> new InvestorTradingDay(isoDate(r.bsop_date1()), NamuMarketCodes.text(r.person()),
+                NamuMarketCodes.text(r.frgn_ntby_qty()), NamuMarketCodes.text(r.gigwan())))
+            .filter(d -> d.date() != null)
+            .sorted(Comparator.comparing(InvestorTradingDay::date).reversed())
+            .limit(n)
+            .toList();
+    }
+
+    private static void requireResolved(ResolvedInstrument instrument) {
+        if (!instrument.isResolved()) {
+            log.warn("나무 종목 조회 - 마스터에 없는 종목이라 국내 · 해외를 가를 수 없다: symbol={}", instrument.symbol());
+            throw new InvalidValueException(DeskErrorCode.SECURITIES_SYMBOL_INVALID);
+        }
+    }
+
+    /**
+     * 호가 10단 — 가격이 비었거나 0 인 단계는 건너뛴다. 단계가 하나도 없으면 null(그 구역을 그리지 않는다). 시각을 못 읽으면
+     * 호가가 있어도 {@code timestamp} 는 null 이다.
+     */
+    private Orderbook orderbook(List<BigDecimal> askPrices, List<BigDecimal> askSizes, List<BigDecimal> bidPrices,
+                                List<BigDecimal> bidSizes, String currency, String rawTime, ZoneId zone) {
+        List<OrderbookLevel> asks = levels(askPrices, askSizes);
+        List<OrderbookLevel> bids = levels(bidPrices, bidSizes);
+        if (asks.isEmpty() && bids.isEmpty()) {
+            return null;
+        }
+        return new Orderbook(isoDateTime(zone, null, rawTime), currency, asks, bids);
+    }
+
+    private static List<OrderbookLevel> levels(List<BigDecimal> prices, List<BigDecimal> sizes) {
+        List<OrderbookLevel> out = new ArrayList<>();
+        for (int i = 0; i < ORDERBOOK_LEVELS; i++) {
+            String price = NamuMarketCodes.nonZero(prices.get(i));
+            if (price != null) {
+                out.add(new OrderbookLevel(price, NamuMarketCodes.text(sizes.get(i))));
+            }
+        }
+        return out;
+    }
+
+    /** 문서의 억원 시가총액을 원으로 — 단위가 문서에 없는 칸이라 억으로 읽는다(T: dev 응답으로 확인 대기). */
+    private static String marketCapWon(BigDecimal eok) {
+        return eok == null || eok.signum() <= 0 ? null : eok.multiply(EOK).toBigInteger().toString();
+    }
+
+    private static String previousCloseText(String price, BigDecimal previous, BigDecimal change, String sign) {
+        BigDecimal p = NamuMarketCodes.decimal(price);
+        if (p == null) {
+            return NamuMarketCodes.nonZero(previous);
+        }
+        BigDecimal prev = previousClose(p, previous, change, sign);
+        return prev == null ? null : prev.toPlainString();
+    }
+
+    /** {@code HH:mm:ss} · {@code HHmmss} · {@code HHmm} (+ {@code yyyyMMdd}) → ISO-8601. 날짜가 없으면 그 거래소의 오늘. */
+    private String isoDateTime(ZoneId zone, String rawDate, String rawTime) {
+        if (rawTime == null) {
+            return null;
+        }
+        String digits = rawTime.replaceAll("\\D", "");
+        if (digits.length() < 4) {
+            return null;
+        }
+        String padded = (digits + "000000").substring(0, 6);
+        LocalTime time;
+        try {
+            time = LocalTime.of(Integer.parseInt(padded.substring(0, 2)),
+                Integer.parseInt(padded.substring(2, 4)), Integer.parseInt(padded.substring(4, 6)));
+        } catch (DateTimeException | NumberFormatException e) {
+            return null;
+        }
+        LocalDate date = candleDate(rawDate);
+        if (date == null) {
+            date = LocalDate.now(clock.withZone(zone));
+        }
+        return ISO_OFFSET.format(date.atTime(time).atZone(zone));
+    }
+
+    private static String isoDate(String raw) {
+        LocalDate d = candleDate(raw);
+        return d == null ? null : d.toString();
+    }
+
+    private static String orDefault(String value, String fallback) {
+        return value == null ? fallback : value;
+    }
+
+    // === 계좌 · 보유 · 예수금 · 거래내역 · 주문 · 실현손익(4b) ===
+
+    /** 계좌 목록. {@code accountId} 는 계좌번호다. {@code usable} 은 지금 연동 환경(운영 · 모의투자)에서 쓸 수 있는가. */
+    @Override
+    public List<SecuritiesAccount> getAccounts(Long userRowId) {
+        return namuQueryService.getAccounts(userRowId).stream()
+            .map(a -> new SecuritiesAccount(SecuritiesBroker.NAMU, a.accountNo(), a.accountNo(), a.accountType(),
+                a.usable()))
+            .toList();
+    }
+
+    /**
+     * 보유 전체 — <b>국내 잔고 + 해외(미국) 잔고 두 콜을 서버가 합친다.</b> 예전엔 화면이 통화마다 따로 불러 합쳤다.
+     *
+     * <p>매입금액은 평가 − 평가손익으로 낸다. 국내 잔고의 {@code phs_pr}(매입가격)이 단가인지 총액인지 문서가 말하지 않아
+     * 거기에 수량을 곱하지 않는다 — 평가와 손익은 뜻이 분명하다. 수익률은 나무 {@code pft_rt} · {@code eal_pft_rt} 를
+     * % 로 그대로 쓴다(나무 "수익율" 칸은 % 다 — 실현손익 화면이 예전부터 그대로 % 로 그렸다).
+     */
+    @Override
+    public HoldingsOverview getHoldings(Long userRowId, String accountId) {
+        String account = namuQueryService.resolveAccountNo(userRowId, accountId);
+        String asOf = SecuritiesTimes.now(clock);
+        if (account == null) {
+            return new HoldingsOverview(SecuritiesBroker.NAMU, null, List.of(), List.of(), null, asOf);
+        }
+        var kr = krInquiryApi.balance(userRowId, NamuQueryServiceImpl.krBalanceRequest(account), null).body();
+        var gb = gbInquiryApi.balance(userRowId, NamuQueryServiceImpl.usBalanceRequest(account, USD), null).body();
+
+        List<Holding> krItems = NamuResponse.rows(kr.output1()).stream()
+            .map(h -> new Holding(h.iem_cd(), null, NamuMarketCodes.blankToNull(h.iem_nm()), InstrumentKind.STOCK, KRW,
+                NamuMarketCodes.text(h.itg_bnc_qty()), null, NamuMarketCodes.text(h.phs_pr()),
+                NamuMarketCodes.text(h.now_pr()),
+                SecuritiesNumbers.text(SecuritiesNumbers.minus(h.eal_amt(), h.eal_pls_amt())),
+                NamuMarketCodes.text(h.eal_amt()), NamuMarketCodes.text(h.eal_pls_amt()),
+                NamuMarketCodes.text(h.pft_rt()), null, null, null, null))
+            .toList();
+        List<Holding> usItems = NamuResponse.rows(gb.output1()).stream()
+            .map(h -> new Holding(h.iem_cd(), null, NamuMarketCodes.blankToNull(h.iem_nm()), InstrumentKind.STOCK,
+                orDefault(NamuMarketCodes.blankToNull(h.cur_cd()), USD),
+                NamuMarketCodes.text(h.cns_bse_bnc_qty()), NamuMarketCodes.text(h.sll_pbl_qty1()),
+                NamuMarketCodes.text(h.fc_avg_phs_pr()), NamuMarketCodes.text(h.fc_sec_end_pr()),
+                SecuritiesNumbers.text(SecuritiesNumbers.minus(h.fc_eal_amt(), h.fc_eal_pls_amt())),
+                NamuMarketCodes.text(h.fc_eal_amt()), NamuMarketCodes.text(h.fc_eal_pls_amt()),
+                NamuMarketCodes.text(h.eal_pft_rt()), null, null,
+                NamuMarketCodes.text(h.fc_fee()), NamuMarketCodes.text(h.fc_tax_amt())))
+            .toList();
+
+        List<HoldingSummary> byCurrency = new ArrayList<>();
+        NamuKrStockInquiryApiDto.BalanceOutput0 ks = kr.output0();
+        if (!krItems.isEmpty()) {
+            byCurrency.add(new HoldingSummary(KRW,
+                ks == null ? null : SecuritiesNumbers.text(SecuritiesNumbers.minus(ks.tot_eal_amt(), ks.tot_eal_pls())),
+                ks == null ? null : NamuMarketCodes.text(ks.tot_eal_amt()),
+                ks == null ? null : NamuMarketCodes.text(ks.tot_eal_pls()),
+                ks == null ? null : NamuMarketCodes.text(ks.pft_rt()), null, null, krItems.size()));
+        }
+        NamuGbStockInquiryApiDto.BalanceOutput0 us = gb.output0();
+        if (!usItems.isEmpty()) {
+            byCurrency.add(new HoldingSummary(USD,
+                us == null ? null : SecuritiesNumbers.text(SecuritiesNumbers.minus(us.fc_eal_amt(), us.fc_eal_pls_amt())),
+                us == null ? null : NamuMarketCodes.text(us.fc_eal_amt()),
+                us == null ? null : NamuMarketCodes.text(us.fc_eal_pls_amt()),
+                us == null ? null : NamuMarketCodes.text(us.pft_rt()), null, null, usItems.size()));
+        }
+        List<Holding> items = new ArrayList<>(krItems);
+        items.addAll(usItems);
+        return new HoldingsOverview(SecuritiesBroker.NAMU, account, items, byCurrency, null, asOf);
+    }
+
+    /**
+     * 예수금. 원화는 <b>국내 잔고 요약 한 콜</b>로 예수금 · D+2 · 주문 가능(100%) · 출금 가능을 모두 받는다 — 같은 칸이
+     * 자산현황({@code assetStatus})에도 있지만 잔고 요약에 이미 있어 한 콜을 아낀다(나무는 사용자당 초당 4건). 달러는 해외
+     * 증거금의 USD 행 — <b>주문 가능 칸이 없어</b> {@code orderable} 은 null 이다.
+     */
+    @Override
+    public CashBalance getCash(Long userRowId, String accountId, String currency) {
+        String cur = currency == null ? "" : currency.trim().toUpperCase(Locale.ROOT);
+        if (!KRW.equals(cur) && !USD.equals(cur)) {
+            throw new InvalidValueException(DeskErrorCode.SECURITIES_CURRENCY_UNSUPPORTED);
+        }
+        String account = namuQueryService.resolveAccountNo(userRowId, accountId);
+        String asOf = SecuritiesTimes.now(clock);
+        if (account == null) {
+            return new CashBalance(SecuritiesBroker.NAMU, null, cur, null, null, null, null, asOf);
+        }
+        if (KRW.equals(cur)) {
+            NamuKrStockInquiryApiDto.BalanceOutput0 s = krInquiryApi.balance(userRowId,
+                NamuQueryServiceImpl.krBalanceRequest(account), null).body().output0();
+            return s == null ? new CashBalance(SecuritiesBroker.NAMU, account, cur, null, null, null, null, asOf)
+                : new CashBalance(SecuritiesBroker.NAMU, account, cur, NamuMarketCodes.text(s.dca()),
+                    NamuMarketCodes.text(s.nxt2_dd_dca()), NamuMarketCodes.text(s.orr_pbl_amt4()),
+                    NamuMarketCodes.text(s.drn_pbl_amt()), asOf);
+        }
+        // 통화별 배열이라 한 쪽이면 충분하다(통화 수만큼만 온다) — 예전 증거금 화면과 같이 첫 쪽만 읽는다.
+        return NamuResponse.rows(gbInquiryApi.margin(userRowId, new NamuGbStockInquiryApiDto.MarginRequest(account), null)
+                .body().output0()).stream()
+            .filter(r -> USD.equalsIgnoreCase(r.cur_cd()))
+            .findFirst()
+            .map(r -> new CashBalance(SecuritiesBroker.NAMU, account, cur, NamuMarketCodes.text(r.fc_dca()), null, null,
+                NamuMarketCodes.text(r.fc_drn_pbl_amt()), asOf))
+            .orElseGet(() -> new CashBalance(SecuritiesBroker.NAMU, account, cur, null, null, null, null, asOf));
+    }
+
+    /**
+     * 거래내역 한 페이지 — 종합거래내역(거래일 역순). 나무 연속조회 표({@code cts} · {@code cts_flag})를 <b>불투명 커서</b>로
+     * 싸서 낸다({@link NamuCursors}). 한 페이지 크기는 나무가 정한다({@code size} 는 응답 메타에만 싣는다). 종류는
+     * 적요명으로 가른다({@link NamuTransactionKinds}).
+     */
+    @Override
+    public CursorResponse<SecuritiesTransaction> getTransactions(Long userRowId, TransactionQuery query) {
+        int size = Math.max(1, query.size());
+        String account = namuQueryService.resolveAccountNo(userRowId, query.accountId());
+        if (account == null) {
+            return CursorResponse.of(List.of(), size, false, (String) null);
+        }
+        var input = new NamuCommonApiDto.TotalTransactionRequest(
+            "2",                        // iqr_tp_cd 거래일자 역순 — 최신이 먼저(토스와 같은 순서)
+            "1",                        // iqr_rge_cd AMB/CMA 발행어음 미포함
+            account,
+            YMD.format(query.from()),
+            YMD.format(query.to()),
+            "00",                       // iem_llf_cd 전체
+            "00");                      // act_trd_dtl_cd 전체(입출금 · 입출고 · 매매)
+        NamuHttpClient.NamuPage<NamuCommonApiDto.TotalTransactionResponse> page =
+            commonApi.totalTransaction(userRowId, input, NamuCursors.decodeContinuation(query.cursor()));
+        List<SecuritiesTransaction> items = NamuResponse.rows(page.body().output0()).stream()
+            .map(r -> new SecuritiesTransaction(isoDate(r.trd_dt()), null,
+                NamuTransactionKinds.of(r.sps_cd_krl_anm()), NamuMarketCodes.blankToNull(r.sps_cd_krl_anm()),
+                NamuMarketCodes.blankToNull(r.iem_cd()), NamuMarketCodes.blankToNull(r.iem_nm()),
+                NamuMarketCodes.blankToNull(r.cur_cd()), NamuMarketCodes.text(r.trd_qty()),
+                NamuMarketCodes.text(r.trd_uit_pr()), NamuMarketCodes.text(r.trd_amt()),
+                NamuMarketCodes.text(r.trd_orn_fee()), NamuMarketCodes.text(r.tax_sum()), null, null, null))
+            .toList();
+        String next = NamuCursors.encodeContinuation(page.next());
+        return CursorResponse.of(items, size, next != null, next);
+    }
+
+    /**
+     * 주문 목록 한 페이지 = <b>주문일 하루</b>. 나무 주문 조회는 날짜 하나({@code orr_dt})만 받는다 — 기간을 한 번에 물을 수
+     * 없어 {@code to}(없으면 오늘)부터 하루씩 거슬러 간다. 한 페이지에 국내({@code dailyOrderExecution}) · 해외
+     * ({@code unexecuted}) 두 콜이고, 커서는 다음에 볼 날짜다. {@code from} 이 없으면 그 하루로 끝난다.
+     */
+    @Override
+    public CursorResponse<SecuritiesOrder> getOrders(Long userRowId, String accountId, OrderQuery query) {
+        int size = Math.max(1, query.size());
+        String account = namuQueryService.resolveAccountNo(userRowId, accountId);
+        if (account == null) {
+            return CursorResponse.of(List.of(), size, false, (String) null);
+        }
+        LocalDate day = NamuCursors.decodeDay(query.cursor());
+        if (day == null) {
+            day = query.to() != null ? query.to() : LocalDate.now(clock.withZone(SecuritiesTimes.SEOUL));
+        }
+        List<SecuritiesOrder> items = new ArrayList<>();
+        items.addAll(krOrders(userRowId, account, day, null));
+        items.addAll(usOrders(userRowId, account, day, null));
+        List<SecuritiesOrder> filtered = query.status() == null ? items
+            : items.stream().filter(o -> query.status().contains(o.status())).toList();
+        LocalDate previous = day.minusDays(1);
+        String next = query.from() != null && !previous.isBefore(query.from()) ? NamuCursors.encodeDay(previous) : null;
+        return CursorResponse.of(filtered, size, next != null, next);
+    }
+
+    /** 주문 하나 — 서버가 만든 ID({@code KR-yyyyMMdd-번호} · {@code US-yyyyMMdd-번호})로 그날 그 주문만 묻는다. */
+    @Override
+    public SecuritiesOrder getOrder(Long userRowId, String accountId, String orderId) {
+        NamuOrderId id = NamuOrderId.parse(orderId);
+        String account = namuQueryService.resolveAccountNo(userRowId, accountId);
+        if (id == null || account == null) {
+            throw new EntityNotFoundException(DeskErrorCode.SECURITIES_ORDER_NOT_FOUND);
+        }
+        List<SecuritiesOrder> found = id.domestic()
+            ? krOrders(userRowId, account, id.day(), id.number())
+            : usOrders(userRowId, account, id.day(), id.number());
+        return found.stream().filter(o -> orderId.trim().equals(o.orderId())).findFirst()
+            .orElseThrow(() -> new EntityNotFoundException(DeskErrorCode.SECURITIES_ORDER_NOT_FOUND));
+    }
+
+    private List<SecuritiesOrder> krOrders(Long userRowId, String account, LocalDate day, BigDecimal number) {
+        var input = new NamuKrStockInquiryApiDto.DailyOrderExecutionRequest(YMD.format(day), account, number,
+            "00",   // orr_mkt_cd 전체
+            "0");   // ost_cns_dit 전체(체결 · 미체결)
+        List<NamuKrStockInquiryApiDto.DailyOrderExecutionOutput0> rows = ContinuationPager.collect(
+            (NamuHttpClient.Continuation c) -> {
+                var page = krInquiryApi.dailyOrderExecution(userRowId, input, c);
+                return page.toPage(NamuResponse.rows(page.body().output0()));
+            }, namuProperties.getMaxContinuationPages()).items();
+        String date = day.toString();
+        return rows.stream().map(r -> NamuOrders.domestic(r, day, date)).toList();
+    }
+
+    private List<SecuritiesOrder> usOrders(Long userRowId, String account, LocalDate day, BigDecimal number) {
+        var input = new NamuGbStockInquiryApiDto.UnexecutedRequest(YMD.format(day), account, null,
+            "0",    // oss_sby_dit_cd 전체(매도 · 매수)
+            "1",    // sot_dit 주문번호 역순 — 최신이 먼저
+            number,
+            "0",    // ost_cns_dit 전체(체결 · 미체결)
+            null);
+        List<NamuGbStockInquiryApiDto.UnexecutedOutput0> rows = ContinuationPager.collect(
+            (NamuHttpClient.Continuation c) -> {
+                var page = gbInquiryApi.unexecuted(userRowId, input, c);
+                return page.toPage(NamuResponse.rows(page.body().output0()));
+            }, namuProperties.getMaxContinuationPages()).items();
+        return rows.stream().map(r -> NamuOrders.overseas(r, day)).toList();
+    }
+
+    /**
+     * 기간 실현손익 — <b>옛 API 를 그대로 쓴다</b>(국내 {@code krstock tradingPnl} · 미국 {@code gbstock periodPnl}). 통합 손익
+     * API 는 합계의 뜻 · 줄 순서 · 숫자 자릿수가 달라(#469 가 dev 실계좌로 확인) 쓰지 않는다. 계좌 자세히 화면과 같은
+     * 서비스를 거쳐 한쪽 실패는 그쪽만 비운다.
+     *
+     * <p>국내 줄은 기간 합산이라 날짜가 없고, 미국 줄은 날짜별이라 종목이 없다(나무 문서). 미국 금액 칸은 외화({@code fc_*})라
+     * 통화를 USD 로 적는다.
+     */
+    @Override
+    public RealizedPnl getRealizedPnl(Long userRowId, String accountId, LocalDate from, LocalDate to) {
+        NamuAccountDetailDto.RealizedPnl r = accountDetailService.getRealizedPnl(userRowId, accountId, from, to);
+        List<RealizedPnl.Total> totals = new ArrayList<>();
+        List<RealizedPnl.Item> items = new ArrayList<>();
+        if (r.krTotal() != null || r.krItems() != null) {
+            totals.add(new RealizedPnl.Total(KRW, r.krTotal(), null));
+        }
+        if (r.krItems() != null) {
+            r.krItems().forEach(i -> items.add(new RealizedPnl.Item(null, i.symbol(), i.name(), KRW, i.sellQuantity(),
+                i.profit(), i.rate())));
+        }
+        if (r.usTotal() != null || r.usRows() != null) {
+            totals.add(new RealizedPnl.Total(USD, r.usTotal(), null));
+        }
+        if (r.usRows() != null) {
+            r.usRows().forEach(u -> items.add(new RealizedPnl.Item(u.date(), null, null, USD, u.sellQuantity(),
+                u.profit(), u.rate())));
+        }
+        return new RealizedPnl(from.toString(), to.toString(), totals, items, r.truncated());
     }
 
     // === 환율 ===

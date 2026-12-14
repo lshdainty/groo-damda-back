@@ -63,6 +63,7 @@ class SecuritiesApiControllerTest {
 
     @Autowired private MockMvc mockMvc;
     @MockitoBean private SecuritiesMarketService marketService;
+    @MockitoBean private io.groo.damda.securities.service.SecuritiesAccountService accountService;
     // groo-core GlobalExceptionHandler(@ControllerAdvice) 의존 — 슬라이스 로드용 mock.
     @MockitoBean private MessageResolver messageResolver;
 

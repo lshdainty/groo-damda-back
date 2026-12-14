@@ -12,12 +12,14 @@ import io.groo.damda.securities.service.dto.HoldingsOverview;
 import io.groo.damda.securities.service.dto.InstrumentInfo;
 import io.groo.damda.securities.service.dto.InvestorTradingDay;
 import io.groo.damda.securities.service.dto.MarketStatus;
+import io.groo.damda.securities.service.dto.OrderQuery;
 import io.groo.damda.securities.service.dto.Orderbook;
 import io.groo.damda.securities.service.dto.PriceBatch;
 import io.groo.damda.securities.service.dto.QuoteBundle;
 import io.groo.damda.securities.service.dto.RealizedPnl;
 import io.groo.damda.securities.service.dto.ResolvedInstrument;
 import io.groo.damda.securities.service.dto.SecuritiesAccount;
+import io.groo.damda.securities.service.dto.SecuritiesOrder;
 import io.groo.damda.securities.service.dto.SecuritiesTrade;
 import io.groo.damda.securities.service.dto.SecuritiesTransaction;
 import io.groo.damda.securities.service.dto.TransactionQuery;
@@ -155,6 +157,16 @@ public abstract class AbstractSecuritiesGateway implements SecuritiesGateway {
 
     @Override
     public CursorResponse<SecuritiesTransaction> getTransactions(Long userRowId, TransactionQuery query) {
+        throw unsupported();
+    }
+
+    @Override
+    public CursorResponse<SecuritiesOrder> getOrders(Long userRowId, String accountId, OrderQuery query) {
+        throw unsupported();
+    }
+
+    @Override
+    public SecuritiesOrder getOrder(Long userRowId, String accountId, String orderId) {
         throw unsupported();
     }
 

@@ -52,24 +52,6 @@ final class NamuMarketCodes {
         };
     }
 
-    /** {@link #krState} 의 이름 — 종목 상세({@code NamuQuoteDto.Detail.marketState})는 문자열 칸이다. */
-    static String krMarketState(String raw) {
-        SecuritiesMarketState state = krState(raw);
-        return state == null ? null : state.name();
-    }
-
-    /** {@link #gbState} 의 이름. */
-    static String gbMarketState(String raw) {
-        SecuritiesMarketState state = gbState(raw);
-        return state == null ? null : state.name();
-    }
-
-    /** 미국 시간외 구간 이름 — 프리 · 애프터 · 주간거래일 때만(정규장이면 null). */
-    static String gbExtendedSession(String marketPeriod) {
-        String state = gbMarketState(marketPeriod);
-        return "PRE".equals(state) || "AFTER".equals(state) || "DAYTIME".equals(state) ? state : null;
-    }
-
     /**
      * 국내 현재가(UNT) 응답의 경고 이름표. 같은 종류가 겹쳐도 한 번만 싣는다. 인자는 현재가 {@code Output_0} 의
      * {@code invt_epmd_yn} · {@code mrkt_alrm_code} · {@code short_over_code} · {@code sltr_yn} 과 {@code Output_2.vi_type_code}.

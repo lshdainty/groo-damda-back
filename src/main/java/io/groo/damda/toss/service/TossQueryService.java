@@ -1,7 +1,6 @@
 package io.groo.damda.toss.service;
 
 import io.groo.core.controller.dto.CursorResponse;
-import io.groo.damda.securities.service.dto.InvestorTradingDay;
 import io.groo.damda.toss.dto.TossAccountDto;
 import io.groo.damda.toss.dto.TossIndicatorDto;
 import io.groo.damda.toss.dto.TossMarketDto;
@@ -18,16 +17,14 @@ import java.util.List;
  * <p>토스 API는 시세·종목·시장정보도 발급된 access token 으로만 호출하며 권한 scope 구분이 없으므로
  * (OpenAPI security: oauth2ClientCredentials, scopes 비어있음), 모든 조회는 사용자 본인이 등록한
  * 개인 키로 대리 수행한다. 따라서 모든 메서드가 {@code userRowId} 를 받는다.</p>
+ *
+ * <p>호가 · 체결 · 투자자별 · 계좌 목록 · 매수 가능 금액은 4b 에서 증권사 공통 게이트웨이({@link TossSecuritiesGateway})로
+ * 옮겼다 — 화면은 공통 파사드로 부른다. 종목 정보 · 유의사항 · 보유는 옛 응답 모양(토스 원문 칸)을 공통 DTO 로 다시
+ * 만들 수 없어 여기 남는다.
  */
 public interface TossQueryService {
 
     // === Market Data (시세) ===
-
-    /** 호가 조회 */
-    TossMarketDto.OrderbookResponse getOrderbook(Long userRowId, String symbol);
-
-    /** 최근 체결 내역 조회 */
-    List<TossMarketDto.Trade> getTrades(Long userRowId, String symbol, Integer count);
 
     /** 상/하한가 조회 */
     TossMarketDto.PriceLimitResponse getPriceLimits(Long userRowId, String symbol);
@@ -81,24 +78,10 @@ public interface TossQueryService {
 
     // === Account / Asset (계좌·보유자산) ===
 
-    /** 계좌 목록 조회 */
-    List<TossAccountDto.Account> getAccounts(Long userRowId);
-
     /** 보유 주식 조회 (accountSeq = 토스증권 계좌 식별 키) */
     TossAccountDto.HoldingsOverview getHoldings(Long userRowId, Long accountSeq, String symbol);
 
-    // === 13b-0 · 투자자별 · 주문 가능 · 수수료 ===
-
-    /**
-     * 국내 종목 투자자별 매매동향(최신순, 순매수 주). 나무와 같은 {@link InvestorTradingDay} 모양.
-     * 토스는 국내 종목만 지원한다(다른 시장은 상류가 400).
-     *
-     * @param count 조회 수(최대 100). null 이면 상류 기본값
-     */
-    List<InvestorTradingDay> getInvestorTrading(Long userRowId, String symbol, Integer count);
-
-    /** 매수 가능 금액(현금 기반). {@code currency} KRW | USD. 계좌 고르기는 보유 조회와 같다. */
-    TossAccountDto.BuyingPower getBuyingPower(Long userRowId, Long accountSeq, String currency);
+    // === 13b-0 · 수수료 ===
 
     /** 이 계좌의 시장별 매매 수수료율. */
     List<TossAccountDto.Commission> getCommissions(Long userRowId, Long accountSeq);
