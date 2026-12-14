@@ -255,7 +255,7 @@ class HoldingSymbolAliasTest {
         }
 
         @Test
-        @DisplayName("코드는 STOCK 만 — GOLD · CRYPTO 에 종목코드 · 시장코드가 오면 400, 해제(\"\")는 받는다")
+        @DisplayName("수동 줄 코드는 STOCK 만 — 수동 GOLD · CRYPTO 에 종목코드 · 시장코드가 오면 400, 해제(\"\")는 받는다")
         void codeOnlyOnStock() {
             assertThatThrownBy(() -> create(List.of(
                 manual(null, HoldingType.GOLD, "금괴", 1_000L, "1", null, "AAPL", null))))

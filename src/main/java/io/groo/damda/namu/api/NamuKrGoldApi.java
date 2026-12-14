@@ -5,6 +5,7 @@ import io.groo.damda.namu.client.NamuHttpClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 
 /**
  * 나무증권 L1 — 국내금현물 조회 · 시세 — 주문가능수량 · 주문체결 · 잔고 · 현재가 · 일별 투자자 · 일별추이 · 변동거래.
@@ -79,6 +80,20 @@ public class NamuKrGoldApi {
     public NamuKrGoldApiDto.GoldCurrentResponse goldCurrent(Long userRowId, NamuKrGoldApiDto.GoldCurrentRequest input) {
         return client.call(userRowId, "/krgold/quote/v1/goldCurrent", input,
             NamuKrGoldApiDto.GoldCurrentResponse.class);
+    }
+
+    /**
+     * {@link #goldCurrent} 인데 유량 자리를 기다릴 시간을 호출부가 정한다 — 시세 묶음처럼 <b>전체 시간 예산</b>이
+     * 있는 자리가 남은 예산만큼만 기다리게. 같은 API 한 건이다(문서와 1:1 은 그대로).
+     *
+     * @param userRowId 담다 사용자(본인 키로 부른다)
+     * @param input     {@code Input_0}(문서 필드 이름 그대로)
+     * @param maxWait   유량 자리 대기 상한. 설정값({@code app.namu.rate-limit-max-wait-ms})보다 길게 줘도 그 값을 넘지 않는다
+     */
+    public NamuKrGoldApiDto.GoldCurrentResponse goldCurrent(Long userRowId, NamuKrGoldApiDto.GoldCurrentRequest input,
+                                                            Duration maxWait) {
+        return client.call(userRowId, "/krgold/quote/v1/goldCurrent", input,
+            NamuKrGoldApiDto.GoldCurrentResponse.class, maxWait);
     }
 
     /**

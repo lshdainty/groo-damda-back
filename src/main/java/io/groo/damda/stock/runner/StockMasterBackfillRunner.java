@@ -30,7 +30,7 @@ public class StockMasterBackfillRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        long count = stockMasterRepository.countAll();
+        long count = stockMasterRepository.countFileSourced();
         if (count > 0) {
             log.debug("종목 마스터 백필 생략 - 이미 적재됨: {}건", count);
             return;

@@ -155,6 +155,84 @@ class SecuritiesMarketServiceImplTest {
     }
 
     @Nested
+    @DisplayName("금현물(4c)")
+    class Gold {
+
+        private static final String GOLD_1KG = "M04020000";
+        private final ResolvedInstrument goldInstrument =
+            new ResolvedInstrument("KRX_GOLD", GOLD_1KG, "KR", "KRW", InstrumentKind.GOLD, "COMMODITY");
+
+        @BeforeEach
+        void goldMaster() {
+            masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(StockMarket.KRX_GOLD, GOLD_1KG,
+                null, null, "금 99.99_1Kg", "Gold 99.99 1kg", StockSecurityType.COMMODITY, "KRW")));
+            givenMaster("005930", StockMarket.KOSPI, "KRW");
+            given(namu.instrumentKinds()).willReturn(EnumSet.of(InstrumentKind.STOCK, InstrumentKind.GOLD));
+            given(toss.instrumentKinds()).willReturn(EnumSet.of(InstrumentKind.STOCK));
+            given(namu.getPrices(eq(USER), anyList(), any())).willReturn(PriceBatch.of(List.of(new PriceQuote(
+                GOLD_1KG, new BigDecimal("152340"), "KRW", new BigDecimal("151000"), "KRX_GOLD", null, "t", false))));
+        }
+
+        @Test
+        @DisplayName("KRX_GOLD 시장은 GOLD 로 풀려 금을 주는 증권사(나무)로 간다 — 주식은 기본 증권사(토스) 그대로")
+        @SuppressWarnings("unchecked")
+        void splitsByKind() {
+            List<PriceQuote> quotes = sut.getPrices(USER,
+                List.of(InstrumentRef.of("005930"), InstrumentRef.of(GOLD_1KG)), null);
+
+            ArgumentCaptor<List<ResolvedInstrument>> toToss = ArgumentCaptor.forClass(List.class);
+            ArgumentCaptor<List<ResolvedInstrument>> toNamu = ArgumentCaptor.forClass(List.class);
+            verify(toss).getPrices(eq(USER), toToss.capture(), any());
+            verify(namu).getPrices(eq(USER), toNamu.capture(), any());
+            assertThat(toToss.getValue()).extracting(ResolvedInstrument::symbol).containsExactly("005930");
+            assertThat(toNamu.getValue()).containsExactly(goldInstrument);
+            assertThat(quotes).extracting(PriceQuote::symbol).contains(GOLD_1KG);
+            // 한 사용자의 마스터 해석은 여전히 1회다.
+            verify(repository, times(1)).findAllActiveBySymbolIn(anyCollection());
+        }
+
+        @Test
+        @DisplayName("금을 주는 연결이 없으면 — 주식과 섞였으면 금만 빼고, 금만 물었으면 409")
+        void noGoldBroker() {
+            build(SecuritiesBroker.TOSS);
+
+            assertThat(sut.getPrices(USER, List.of(InstrumentRef.of("005930"), InstrumentRef.of(GOLD_1KG)), null))
+                .isEmpty(); // 토스 mock 은 빈 묶음 — 예외 없이 주식 경로는 끝까지 간다
+            verify(toss).getPrices(eq(USER), anyList(), any());
+            assertThatThrownBy(() -> sut.getPrices(USER, List.of(InstrumentRef.of(GOLD_1KG)), null))
+                .isInstanceOf(InvalidValueException.class)
+                .extracting("errorCode").isEqualTo(DeskErrorCode.SECURITIES_FEATURE_UNSUPPORTED);
+            verify(namu, never()).getPrices(anyLong(), anyList(), any());
+        }
+
+        @Test
+        @DisplayName("증권사를 지정하면 그 증권사만 — 토스를 지정해 금을 물으면 409, 연결이 하나도 없으면 403")
+        void designatedBroker() {
+            assertThatThrownBy(() -> sut.getPrices(USER, List.of(InstrumentRef.of(GOLD_1KG)), SecuritiesBroker.TOSS))
+                .isInstanceOf(InvalidValueException.class);
+            assertThat(sut.getFreshPrices(USER, List.of(InstrumentRef.of(GOLD_1KG)), SecuritiesBroker.NAMU))
+                .singleElement().satisfies(q -> {
+                    assertThat(q.price()).isEqualByComparingTo("152340");
+                    assertThat(q.marketCode()).isEqualTo("KRX_GOLD");
+                });
+
+            build(null);
+            assertThatThrownBy(() -> sut.getPrices(USER, List.of(InstrumentRef.of(GOLD_1KG)), null))
+                .isInstanceOf(ExternalServiceException.class);
+        }
+
+        @Test
+        @DisplayName("한 종목 조회(캔들 등)는 금을 아직 받지 않는다 — 409 로 끊고 증권사를 부르지 않는다")
+        void singleInstrumentRejectsGold() {
+            assertThatThrownBy(() -> sut.getCandles(USER,
+                new CandleQuery(GOLD_1KG, CandleInterval.DAY_1, 10, null, null), null))
+                .isInstanceOf(InvalidValueException.class)
+                .extracting("errorCode").isEqualTo(DeskErrorCode.SECURITIES_FEATURE_UNSUPPORTED);
+            verify(toss, never()).getCandles(anyLong(), any(), any());
+        }
+    }
+
+    @Nested
     @DisplayName("환율 캐시")
     class Fx {
 

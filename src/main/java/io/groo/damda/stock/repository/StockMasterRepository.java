@@ -20,7 +20,13 @@ public interface StockMasterRepository {
      */
     List<StockMaster> findAllByMarketIncludingInactive(StockMarket market);
 
-    long countAll();
+    /**
+     * 마스터파일이 만드는 행의 수 — 마이그레이션이 넣는 KRX 금시장 행은 세지 않는다.
+     *
+     * <p>기동 백필이 "비었나" 를 이걸로 본다. 전체를 세면 새 DB 에 금 두 행만 먼저 들어간 경우 백필이 건너뛰어
+     * 다음 날 아침 동기화까지 종목 검색이 빈다.
+     */
+    long countFileSourced();
 
     /** (시장, 심볼) 정확 일치 유효 종목 1건 */
     Optional<StockMaster> findActiveByMarketAndSymbol(StockMarket market, String symbol);

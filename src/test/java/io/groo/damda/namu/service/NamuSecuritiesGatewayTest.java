@@ -72,14 +72,63 @@ class NamuSecuritiesGatewayTest {
     }
 
     @Test
-    @DisplayName("시세 — 마스터에 없는 종목 · 금현물(4c)은 상류를 부르지 않고 건너뛴다(실패로 세지 않는다)")
+    @DisplayName("시세 — 마스터에 없는 종목은 상류를 부르지 않고 건너뛴다(실패로 세지 않는다)")
     void skipsUnaskable() {
-        PriceBatch batch = sut.getPrices(USER, List.of(ResolvedInstrument.unresolved("NOPE"),
-            new ResolvedInstrument("KRX", "M04020000", "KR", "KRW", InstrumentKind.GOLD)),
+        PriceBatch batch = sut.getPrices(USER, List.of(ResolvedInstrument.unresolved("NOPE")),
             new Deadline(clock.millis() + 4_000));
 
         assertThat(batch.quotes()).isEmpty();
         assertThat(batch.failed()).isZero();
+        up.server.verify();
+    }
+
+    @Test
+    @DisplayName("금현물(4c) — 금현물 현재가(goldCurrent)를 iem_cd 그대로 묻고 g 당 원화 시세로 옮긴다 · 장 상태는 없다")
+    void goldPrice() {
+        NamuUpstreamFixture.respond(up.expect("/krgold/quote/v1/goldCurrent")
+                .andExpect(jsonPath("$.Input_0.iem_cd").value("M04020000")),
+            """
+            {"rsp_cd":"00000","rsp_msg":"ok","Output_0":{"iem_cd":"M04020000","iem_nm":"금 99.99_1Kg",
+             "stck_prpr":"152340","stck_prdy_clpr":"151000","prdy_vrss":"1340","prdy_vrss_sign":"2"}}
+            """);
+
+        PriceBatch batch = sut.getPrices(USER,
+            List.of(new ResolvedInstrument("KRX_GOLD", "M04020000", "KR", "KRW", InstrumentKind.GOLD, "COMMODITY")),
+            new Deadline(clock.millis() + 4_000));
+
+        assertThat(batch.quotes()).singleElement().satisfies(q -> {
+            assertThat(q.symbol()).isEqualTo("M04020000");
+            assertThat(q.marketCode()).isEqualTo("KRX_GOLD");
+            assertThat(q.price()).isEqualByComparingTo("152340");
+            assertThat(q.previousClose()).isEqualByComparingTo("151000");
+            assertThat(q.currency()).isEqualTo("KRW");
+            assertThat(q.marketState()).isNull();
+            assertThat(q.stale()).isFalse();
+        });
+        assertThat(sut.instrumentKinds()).containsExactlyInAnyOrder(InstrumentKind.STOCK, InstrumentKind.GOLD);
+        up.server.verify();
+    }
+
+    @Test
+    @DisplayName("금현물 — 전일 종가가 비면 등락폭 · 부호로 되짚는다(하락 5 → 현재가 + 폭) · 시세 블록이 없으면 실패로 센다")
+    void goldPreviousCloseFallbackAndEmpty() {
+        NamuUpstreamFixture.respond(up.expect("/krgold/quote/v1/goldCurrent"),
+            """
+            {"rsp_cd":"00000","rsp_msg":"ok","Output_0":{"stck_prpr":"150000","prdy_vrss":"2000","prdy_vrss_sign":"5"}}
+            """);
+        NamuUpstreamFixture.respond(up.expect("/krgold/quote/v1/goldCurrent"),
+            """
+            {"rsp_cd":"00000","rsp_msg":"ok"}
+            """);
+
+        PriceBatch batch = sut.getPrices(USER, List.of(
+                new ResolvedInstrument("KRX_GOLD", "M04020000", "KR", "KRW", InstrumentKind.GOLD),
+                new ResolvedInstrument("KRX_GOLD", "M04020100", "KR", "KRW", InstrumentKind.GOLD)),
+            new Deadline(clock.millis() + 4_000));
+
+        assertThat(batch.quotes()).singleElement()
+            .satisfies(q -> assertThat(q.previousClose()).isEqualByComparingTo("152000"));
+        assertThat(batch.failed()).isEqualTo(1);
         up.server.verify();
     }
 

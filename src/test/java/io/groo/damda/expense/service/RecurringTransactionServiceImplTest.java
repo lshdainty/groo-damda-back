@@ -297,6 +297,15 @@ class RecurringTransactionServiceImplTest {
     @DisplayName("이체 반복")
     class Transfer {
 
+        /**
+         * 오늘을 첫 회차(2026-09-15) 앞으로 박는다 — 실제 시계를 쓰면 매달 15일(회차 날)엔 생성이 밀린 회차를 바로
+         * 기록하려다 목 이체 서비스의 null 을 밟는다. 여기는 저장 규칙만 본다(회차 실행은 다른 묶음이 본다).
+         */
+        @BeforeEach
+        void pinToday() {
+            lenient().doReturn(LocalDate.of(2026, 9, 1)).when(serviceClock).today();
+        }
+
         private Asset asset(long rowId, AssetType type, User owner) {
             Asset a = Asset.createAsset(owner, "자산" + rowId, type, 0L, "KRW", null,
                 null, null, null, null, YNType.Y, null, null, null, null);

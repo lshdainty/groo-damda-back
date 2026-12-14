@@ -107,5 +107,27 @@ class StockApiControllerTest {
         assertThat(captor.getValue().keyword()).isNull();
         assertThat(captor.getValue().countryCode()).isNull();
         assertThat(captor.getValue().securityType()).isNull();
+        assertThat(captor.getValue().marketCode()).isNull();
+    }
+
+    @Test
+    @DisplayName("GET /stocks?marketCode=KRX_GOLD — 금 추가 화면이 금현물 두 상품을 받는 길(시장 필터가 조건으로 간다)")
+    void searchKrxGold() throws Exception {
+        StockServiceDto.StockInfo gold = new StockServiceDto.StockInfo(
+                900L, "KR", StockMarket.KRX_GOLD, "M04020000", null,
+                "금 99.99_1Kg", "Gold 99.99 1kg", StockSecurityType.COMMODITY, "KRW");
+        given(stockMasterService.search(any(StockMasterSearchCondition.class), any(Pageable.class)))
+                .willReturn(new PageImpl<>(List.of(gold), Pageable.ofSize(20), 1));
+
+        mockMvc.perform(get("/api/v1/stocks").param("marketCode", "KRX_GOLD"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].marketCode").value("KRX_GOLD"))
+                .andExpect(jsonPath("$.data.content[0].symbol").value("M04020000"))
+                .andExpect(jsonPath("$.data.content[0].securityType").value("COMMODITY"));
+
+        ArgumentCaptor<StockMasterSearchCondition> captor =
+                ArgumentCaptor.forClass(StockMasterSearchCondition.class);
+        verify(stockMasterService).search(captor.capture(), any(Pageable.class));
+        assertThat(captor.getValue().marketCode()).isEqualTo(StockMarket.KRX_GOLD);
     }
 }

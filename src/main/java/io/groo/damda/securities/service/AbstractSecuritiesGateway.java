@@ -24,6 +24,7 @@ import io.groo.damda.securities.service.dto.SecuritiesTrade;
 import io.groo.damda.securities.service.dto.SecuritiesTransaction;
 import io.groo.damda.securities.service.dto.TransactionQuery;
 import io.groo.damda.securities.type.CandleInterval;
+import io.groo.damda.securities.type.InstrumentKind;
 import io.groo.damda.securities.type.MarketRegion;
 import io.groo.damda.securities.type.SecuritiesCapability;
 import org.springframework.aop.support.AopUtils;
@@ -88,6 +89,12 @@ public abstract class AbstractSecuritiesGateway implements SecuritiesGateway {
     @Override
     public Set<CandleInterval> candleIntervals() {
         return Set.of();
+    }
+
+    /** 기본은 주식 시세만. 금현물을 주는 증권사(나무)가 덮어쓴다. */
+    @Override
+    public Set<InstrumentKind> instrumentKinds() {
+        return Set.of(InstrumentKind.STOCK);
     }
 
     /** 미지원 — 연결은 돼 있으니 "연결하세요"(403)가 아니라 409 다. */

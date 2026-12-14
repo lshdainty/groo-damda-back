@@ -1,5 +1,7 @@
 package io.groo.damda.securities.service;
 
+import io.groo.core.exception.ExternalServiceException;
+import io.groo.core.exception.InvalidValueException;
 import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.damda.securities.config.SecuritiesCacheProperties;
 import io.groo.damda.securities.service.cache.ExpiringCache;
@@ -24,6 +26,7 @@ import io.groo.damda.securities.type.SecuritiesCapability;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.service.StockMasterResolver;
 import io.groo.damda.stock.service.StockMasterResolver.MarketSymbol;
+import io.groo.damda.stock.type.StockMarket;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -42,6 +45,13 @@ import java.util.Map;
  *
  * <p>상세 묶음 캐시는 옛 나무 서비스 안의 상세 캐시 맵을 옮긴 것이다 — 옛 {@code /namu/kr|gb/quote} 도 여기를 지나 한
  * 벌만 남는다.
+ *
+ * <h2>금현물(4c)</h2>
+ * 종목 마스터 시장이 {@code KRX_GOLD} 면 {@link InstrumentKind#GOLD} 로 푼다. 시세 묶음은 종류로 나눠 <b>금은 금을 주는
+ * 증권사</b>({@code SecuritiesGateway#instrumentKinds()})로 보낸다 — 고르는 규칙은 주식과 같고(지정하면 그 증권사만,
+ * 아니면 기본 → 다른 연결), 조건만 하나 더 붙는다. 캐시 · 유량 조절기도 주식과 같은 길이다. 상세 · 호가 · 캔들 ·
+ * 체결 · 투자자 같은 한 종목 조회는 금을 아직 받지 않아 409({@code SECURITIES_FEATURE_UNSUPPORTED})로 끊는다 —
+ * 그대로 두면 금 종목코드가 주식 API 로 나간다.
  */
 @Slf4j
 @Service
@@ -101,13 +111,43 @@ public class SecuritiesMarketServiceImpl implements SecuritiesMarketService {
         return prices(userRowId, refs, broker, false);
     }
 
+    /**
+     * 종류별로 나눠 묻는다. 주식은 예전 그대로(고르기 실패는 그대로 던진다). 금은 금을 주는 증권사로 — 못 고르면
+     * (연결 없음 403 · 금을 주는 연결이 없음 409) <b>주식이 같이 있으면 금만 빼고</b> 낸다. 금 하나 때문에 같은
+     * 묶음의 주식 시세까지 잃으면 안 된다. 금만 물었으면 주식과 같은 오류를 그대로 올린다 — 화면이 "증권사를
+     * 연결하세요" · "연결한 증권사에서는 볼 수 없어요" 를 가를 수 있게.
+     */
     private List<PriceQuote> prices(Long userRowId, List<InstrumentRef> refs, SecuritiesBroker broker,
                                     boolean allowStale) {
         if (refs == null || refs.isEmpty()) {
             return List.of();
         }
-        SecuritiesGateway gateway = gateways.select(userRowId, SecuritiesCapability.PRICES, broker);
-        return quoteCache.load(gateway, userRowId, resolve(refs), allowStale).quotes();
+        List<ResolvedInstrument> stocks = new ArrayList<>();
+        List<ResolvedInstrument> golds = new ArrayList<>();
+        for (ResolvedInstrument i : resolve(refs)) {
+            (i.kind() == InstrumentKind.GOLD ? golds : stocks).add(i);
+        }
+        List<PriceQuote> quotes = new ArrayList<>();
+        if (!stocks.isEmpty()) {
+            SecuritiesGateway gateway = gateways.select(userRowId, SecuritiesCapability.PRICES, broker);
+            quotes.addAll(quoteCache.load(gateway, userRowId, stocks, allowStale).quotes());
+        }
+        if (!golds.isEmpty()) {
+            SecuritiesGateway gateway;
+            try {
+                gateway = gateways.select(userRowId, SecuritiesCapability.PRICES, broker,
+                    g -> g.instrumentKinds().contains(InstrumentKind.GOLD), DeskErrorCode.SECURITIES_FEATURE_UNSUPPORTED);
+            } catch (InvalidValueException | ExternalServiceException e) {
+                if (stocks.isEmpty()) {
+                    throw e;
+                }
+                log.debug("금현물 시세 - 금을 주는 증권사가 없어 금만 뺀다: userRowId={}, broker={}, 금 {}종목",
+                    userRowId, broker, golds.size());
+                return quotes;
+            }
+            quotes.addAll(quoteCache.load(gateway, userRowId, golds, allowStale).quotes());
+        }
+        return quotes;
     }
 
     @Override
@@ -141,7 +181,7 @@ public class SecuritiesMarketServiceImpl implements SecuritiesMarketService {
     public CandlePage getCandles(Long userRowId, CandleQuery query, SecuritiesBroker broker) {
         SecuritiesGateway gateway = gateways.select(userRowId, SecuritiesCapability.CANDLES, broker,
             g -> g.candleIntervals().contains(query.interval()), DeskErrorCode.SECURITIES_INTERVAL_UNSUPPORTED);
-        ResolvedInstrument instrument = resolve(List.of(InstrumentRef.of(query.symbol()))).get(0);
+        ResolvedInstrument instrument = resolveOne(InstrumentRef.of(query.symbol()));
 
         String key = gateway.broker() + ":" + userRowId + ":" + instrument.marketCode() + ":" + instrument.symbol()
             + ":" + query.interval().getCode() + ":" + query.size() + ":" + (query.cursor() == null ? "" : query.cursor())
@@ -240,7 +280,8 @@ public class SecuritiesMarketServiceImpl implements SecuritiesMarketService {
         SecuritiesGateway gateway = gateways.select(userRowId, SecuritiesCapability.INSTRUMENT_INFO, broker);
         Map<String, ResolvedInstrument> byKey = new LinkedHashMap<>();
         for (ResolvedInstrument i : resolve(refs)) {
-            if (i.symbol() != null && !i.symbol().isBlank()) {
+            // 금현물은 종목 정보가 없다(시세만 붙였다) — 묶음에서 빠진다(못 받은 종목과 같다).
+            if (i.symbol() != null && !i.symbol().isBlank() && i.kind() != InstrumentKind.GOLD) {
                 byKey.putIfAbsent(instrumentKey(gateway.broker(), userRowId, i.marketCode(), i.symbol()), i);
             }
         }
@@ -271,8 +312,18 @@ public class SecuritiesMarketServiceImpl implements SecuritiesMarketService {
         return broker + ":" + userRowId + ":" + (marketCode == null ? "" : marketCode) + ":" + upper(symbol);
     }
 
+    /**
+     * 한 종목 조회용 해석. 금현물이면 409 — 상세 · 호가 · 캔들 · 체결 · 투자자는 금을 아직 받지 않는다(시세만 붙였다).
+     */
     private ResolvedInstrument resolveOne(InstrumentRef ref) {
-        return resolve(List.of(ref)).get(0);
+        return requireStock(resolve(List.of(ref)).get(0));
+    }
+
+    private static ResolvedInstrument requireStock(ResolvedInstrument instrument) {
+        if (instrument.kind() == InstrumentKind.GOLD) {
+            throw new InvalidValueException(DeskErrorCode.SECURITIES_FEATURE_UNSUPPORTED);
+        }
+        return instrument;
     }
 
     /**
@@ -291,10 +342,15 @@ public class SecuritiesMarketServiceImpl implements SecuritiesMarketService {
             instruments.add(stock == null
                 ? ResolvedInstrument.unresolved(key.symbol())
                 : new ResolvedInstrument(stock.getMarketCode().name(), stock.getSymbol(), stock.getCountryCode(),
-                    stock.getCurrency(), InstrumentKind.STOCK,
+                    stock.getCurrency(), kindOf(stock.getMarketCode()),
                     stock.getSecurityType() == null ? null : stock.getSecurityType().name()));
         }
         return instruments;
+    }
+
+    /** 종목 종류는 시장이 정한다 — KRX 금시장이면 금현물, 나머지는 주식. */
+    static InstrumentKind kindOf(StockMarket market) {
+        return market == StockMarket.KRX_GOLD ? InstrumentKind.GOLD : InstrumentKind.STOCK;
     }
 
     private static String upper(String value) {

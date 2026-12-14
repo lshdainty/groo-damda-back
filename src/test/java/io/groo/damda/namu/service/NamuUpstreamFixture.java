@@ -103,7 +103,7 @@ final class NamuUpstreamFixture {
     static NamuSecuritiesGateway gateway(NamuHttpClient client, NamuProperties properties, Clock clock) {
         NamuL1Apis a = NamuL1Apis.of(client);
         NamuQueryServiceImpl q = queryService(client, properties);
-        return new NamuSecuritiesGateway(a.krQuote(), a.gbQuote(), a.gbInquiry(), a.krInquiry(), a.common(), q,
+        return new NamuSecuritiesGateway(a.krQuote(), a.gbQuote(), a.gbInquiry(), a.krInquiry(), a.common(), a.gold(), q,
             new NamuAccountDetailQueryServiceImpl(a.krInquiry(), a.gbInquiry(), q, properties, clock), properties, clock);
     }
 

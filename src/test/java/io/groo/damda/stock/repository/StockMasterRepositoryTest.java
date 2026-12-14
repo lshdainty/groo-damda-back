@@ -133,19 +133,43 @@ class StockMasterRepositoryTest {
     }
 
     @Test
-    @DisplayName("동기화 대조 조회는 비활성 행까지 포함하고, countAll 은 전체 건수를 센다")
+    @DisplayName("동기화 대조 조회는 비활성 행까지 포함하고, countFileSourced 는 마스터파일 시장 행만 센다(금 행 제외)")
     void findAllByMarketIncludesInactive() {
         StockMaster delisted = persist(StockMarket.NAS, "GONE", "상장폐지종목", "GONE INC", StockSecurityType.STOCK, "USD");
         delisted.deactivate();
         persist(StockMarket.NAS, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
         persist(StockMarket.KOSPI, "005930", "삼성전자", null, StockSecurityType.STOCK, "KRW");
+        persist(StockMarket.KRX_GOLD, "M04020000", "금 99.99_1Kg", "Gold 99.99 1kg", StockSecurityType.COMMODITY, "KRW");
         em.flush();
         em.clear();
 
         assertThat(repository.findAllByMarketIncludingInactive(StockMarket.NAS))
             .extracting(StockMaster::getSymbol)
             .containsExactlyInAnyOrder("GONE", "AAPL");
-        assertThat(repository.countAll()).isEqualTo(3);
+        // 금 두 행만 먼저 들어간 새 DB 에서도 기동 백필이 "비었다" 고 판단해야 한다.
+        assertThat(repository.countFileSourced()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("금현물 — 시장을 안 주면 검색에서 빠지고(주식 검색 오염 방지), marketCode=KRX_GOLD 면 두 상품만 나온다")
+    void krxGoldOnlyWhenAsked() {
+        persist(StockMarket.KRX_GOLD, "M04020000", "금 99.99_1Kg", "Gold 99.99 1kg", StockSecurityType.COMMODITY, "KRW");
+        persist(StockMarket.KRX_GOLD, "M04020100", "미니금 99.99_100g", "Mini Gold 99.99 100g",
+            StockSecurityType.COMMODITY, "KRW");
+        persist(StockMarket.KOSPI, "001510", "금호석유", null, StockSecurityType.STOCK, "KRW");
+        em.flush();
+        em.clear();
+
+        assertThat(repository.search(keyword("금"), PageRequest.of(0, 10)).getContent())
+            .extracting(StockMaster::getSymbol).containsExactly("001510");
+        assertThat(repository.search(new StockMasterSearchCondition(null, "KR", null), PageRequest.of(0, 10))
+            .getContent()).extracting(StockMaster::getSymbol).containsExactly("001510");
+
+        Page<StockMaster> gold = repository.search(
+            new StockMasterSearchCondition(null, null, null, StockMarket.KRX_GOLD), PageRequest.of(0, 10));
+        assertThat(gold.getContent()).extracting(StockMaster::getSymbol)
+            .containsExactlyInAnyOrder("M04020000", "M04020100");
+        assertThat(gold.getTotalElements()).isEqualTo(2);
     }
 
     @Test
