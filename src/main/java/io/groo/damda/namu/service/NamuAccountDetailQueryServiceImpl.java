@@ -2,9 +2,9 @@ package io.groo.damda.namu.service;
 
 import io.groo.core.exception.InvalidValueException;
 import io.groo.damda.common.exception.DeskErrorCode;
-import io.groo.damda.namu.api.NamuCommonApi;
+import io.groo.damda.namu.api.NamuGbStockInquiryApi;
 import io.groo.damda.namu.api.NamuKrStockInquiryApi;
-import io.groo.damda.namu.api.dto.NamuCommonApiDto;
+import io.groo.damda.namu.api.dto.NamuGbStockInquiryApiDto;
 import io.groo.damda.namu.api.dto.NamuKrStockInquiryApiDto;
 import io.groo.damda.namu.client.NamuHttpClient;
 import io.groo.damda.namu.client.dto.NamuResponse;
@@ -27,9 +27,16 @@ import java.util.function.Function;
 /**
  * {@link NamuAccountDetailQueryService} 구현. 응답 칸은 모두 null 허용이고 숫자는 문자열이다.
  *
- * <p>실현손익은 나무가 권장하는 <b>국내 · 해외 통합 API</b>({@code /common/inquiry/v1/tradingPnl} · {@code periodPnl})로
- * 부른다. 예전 국내 {@code /krstock/inquiry/v1/tradingPnl} · 해외 {@code /gbstock/inquiry/v1/periodPnl} 와 <b>블록 순서가
- * 반대</b>다 — 통합 API 는 {@code Output_0}=목록(배열) · {@code Output_1}=합계(객체)다(common llms-full).
+ * <p><b>실현손익은 국내 {@code /krstock/inquiry/v1/tradingPnl} · 미국 {@code /gbstock/inquiry/v1/periodPnl} 로 부른다.</b>
+ * 나무가 권장하는 통합 API({@code /common/inquiry/v1/tradingPnl} · {@code periodPnl})로 옮겼다가(#468) dev 실계좌에서
+ * 값이 바뀌어 되돌렸다 — 문서는 같은 뜻처럼 적었지만 실제 응답은 이랬다.
+ * <ul>
+ *   <li>미국 합계: 통합 API {@code fc_rzt_pls_sum} 이 예전 {@code fc_rzt_pls_sum} 과 다른 값이다(2,074,821 → 565,636).
+ *       줄 합계(약 2,499,188)와도 맞지 않아 어느 쪽이 무엇을 더한 것인지 문서로는 가릴 수 없다.</li>
+ *   <li>미국 줄 순서: 예전은 주문일 오름차순, 통합 API 는 내림차순.</li>
+ *   <li>숫자 형식: 통합 API 는 소수 자리를 채워 보낸다({@code 143080} → {@code 143080.000}, {@code 19} → {@code 19.000000}).</li>
+ * </ul>
+ * 통합 API 는 L1({@code NamuCommonApi})에 그대로 있다 — 다른 자리에서 쓸 수 있다.
  */
 @Slf4j
 @Service
@@ -42,8 +49,8 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
     private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
-    private final NamuCommonApi commonApi;
     private final NamuKrStockInquiryApi krInquiryApi;
+    private final NamuGbStockInquiryApi gbInquiryApi;
     private final NamuQueryService namuQueryService;
     private final NamuProperties namuProperties;
     private final Clock clock;
@@ -107,27 +114,24 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
             return new NamuAccountDetailDto.RealizedPnl(null, null, null, null, false);
         }
 
+        // 숫자는 상류 문자열을 그대로 내보낸다(앞뒤 공백만 걷는다) — 예전 응답과 형식까지 같아야 한다. 그래서 두 API 의
+        // L1 응답은 숫자 칸도 문자열로 받는다(NamuKrStockInquiryApiDto.TradingPnlOutput* · NamuGbStockInquiryApiDto.PeriodPnlOutput*).
+        // 줄 순서도 상류 그대로다 — 다시 정렬하지 않는다(미국은 주문일 오름차순으로 온다).
         boolean truncated = false;
         String krTotal = null;
         List<NamuAccountDetailDto.KrPnlItem> krItems = null;
         try {
-            // 국내만: dmt_ose_dit_cd=1 · fc_sec_trd_nat_cd=000(문서). 거래통화(원화) 기준.
-            var input = new NamuCommonApiDto.TradingPnlRequest(account, "", YMD.format(from), YMD.format(to),
-                "0",    // bnc_tp_cd 전체(온주 + 소수점)
-                "1",    // dmt_ose_dit_cd 국내
-                "1",    // iqr_dit 거래통화기준
-                "000",  // fc_sec_trd_nat_cd 국내
-                null);  // cur_cd
-            var res = collect(c -> commonApi.tradingPnl(userRowId, input, c),
-                NamuCommonApiDto.TradingPnlResponse::output1, NamuCommonApiDto.TradingPnlResponse::output0);
+            var input = new NamuKrStockInquiryApiDto.TradingPnlRequest(account, YMD.format(from), YMD.format(to));
+            var res = collect(c -> krInquiryApi.tradingPnl(userRowId, input, c),
+                NamuKrStockInquiryApiDto.TradingPnlResponse::output0, NamuKrStockInquiryApiDto.TradingPnlResponse::output1);
             truncated |= res.truncated();
-            krTotal = res.summary() == null ? null : NamuMarketCodes.text(res.summary().fc_rzt_pls_sum());
+            // 합계는 머리(Output_0)의 손익금액 — 줄을 다시 더하지 않는다.
+            krTotal = res.summary() == null ? null : blank(res.summary().pls_amt());
             // 판 것만 — 매도 수량 0 인 줄(산 것만 있는 종목)은 버린다. 국내 줄에는 매도 날짜가 없다(기간 합산).
             krItems = res.items().stream()
-                .filter(r -> sold(r.sll_dcp_cns_qty()))
+                .filter(r -> sold(r.sll_qty()))
                 .map(r -> new NamuAccountDetailDto.KrPnlItem(blank(r.iem_cd()), blank(r.iem_nm()),
-                    NamuMarketCodes.text(r.sll_dcp_cns_qty()), NamuMarketCodes.text(r.rzt_pls_amt()),
-                    NamuMarketCodes.text(r.rzt_pls_pft_rt())))
+                    blank(r.sll_qty()), blank(r.pls_amt()), blank(r.pft_rt())))
                 .toList();
         } catch (RuntimeException e) {
             log.warn("나무 실현손익(국내) 조회 실패 - 그쪽만 비운다: userRowId={}: {}", userRowId, e.getMessage());
@@ -136,22 +140,23 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
         String usTotal = null;
         List<NamuAccountDetailDto.UsPnlRow> usRows = null;
         try {
-            // 해외(미국)만: dmt_ose_dit_cd=2. 원화 기준 — 예전 해외 기간손익과 같은 기준이다.
-            var input = new NamuCommonApiDto.PeriodPnlRequest(account, "", YMD.format(from), YMD.format(to),
-                "0",    // bnc_tp_cd 전체(온주 + 소수점)
-                "2",    // dmt_ose_dit_cd 해외
-                "2",    // iqr_dit 원화기준
-                "200",  // fc_sec_trd_nat_cd 미국
-                "USD"); // cur_cd
-            var res = collect(c -> commonApi.periodPnl(userRowId, input, c),
-                NamuCommonApiDto.PeriodPnlResponse::output1, NamuCommonApiDto.PeriodPnlResponse::output0);
+            var input = new NamuGbStockInquiryApiDto.PeriodPnlRequest(account,
+                "2",                    // iqr_dit 원화기준
+                YMD.format(from),       // sta_orr_dt
+                YMD.format(to),         // end_orr_dt
+                "",                     // iem_cd 전체
+                "USD",                  // trd_cur_cd
+                "200");                 // fc_sec_trd_nat_cd 미국
+            var res = collect(c -> gbInquiryApi.periodPnl(userRowId, input, c),
+                NamuGbStockInquiryApiDto.PeriodPnlResponse::output0, NamuGbStockInquiryApiDto.PeriodPnlResponse::output1);
             truncated |= res.truncated();
-            usTotal = res.summary() == null ? null : NamuMarketCodes.text(res.summary().fc_rzt_pls_sum());
+            // 합계는 머리(Output_0)의 외화실현손익합계 — 예전 화면이 보여 주던 값이다.
+            usTotal = res.summary() == null ? null : blank(res.summary().fc_rzt_pls_sum());
             // 기간손익은 날짜(주문일자)별 줄이다 — 종목 이름 칸이 없다(Q3 결정).
             usRows = res.items().stream()
-                .filter(r -> sold(r.sll_dcp_cns_qty()))
-                .map(r -> new NamuAccountDetailDto.UsPnlRow(isoDate(r.orr_dt()), NamuMarketCodes.text(r.sll_dcp_cns_qty()),
-                    NamuMarketCodes.text(r.rzt_pls_amt()), NamuMarketCodes.text(r.rzt_pls_pft_rt())))
+                .filter(r -> sold(r.sll_qty()))
+                .map(r -> new NamuAccountDetailDto.UsPnlRow(isoDate(r.orr_dt()), blank(r.sll_qty()),
+                    blank(r.fc_rzt_pls()), blank(r.fc_rzt_pft_rt())))
                 .toList();
         } catch (RuntimeException e) {
             log.warn("나무 실현손익(미국) 조회 실패 - 그쪽만 비운다: userRowId={}: {}", userRowId, e.getMessage());
@@ -195,8 +200,9 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
             .toList(), res.truncated());
     }
 
-    private static boolean sold(BigDecimal qty) {
-        return qty != null && qty.signum() != 0;
+    private static boolean sold(String qty) {
+        BigDecimal v = NamuQueryServiceImpl.decimal(qty);
+        return v != null && v.signum() != 0;
     }
 
     private static String blank(String raw) {

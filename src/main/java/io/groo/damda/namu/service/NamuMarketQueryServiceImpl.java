@@ -312,7 +312,7 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
                 null,                                                        // xtick
                 "0",                                                         // today_cls_code 전체조회
                 null, null, null, null, null, null,
-                "Y");                                                        // view_main_yn(필수) 정규장 — 캔들과 같다
+                NamuQueryServiceImpl.KR_VIEW_MAIN_ALL);                      // view_main_yn(필수) N — 캔들과 같은 기준(#468 전엔 비워 보냈다)
             NamuKrStockQuoteApiDto.PeriodOutput0 head = krQuoteApi.period(userRowId, input).output0();
             eps = head == null ? null : NamuMarketCodes.blankToNull(head.eps());
             ttl = eps == null ? EPS_FAILURE_TTL_MILLIS : namuProperties.getEpsCacheTtlSeconds() * 1000L;
@@ -354,7 +354,9 @@ public class NamuMarketQueryServiceImpl implements NamuMarketQueryService {
     public List<TossMarketDto.Trade> getKrExecutions(Long userRowId, String rawSymbol, Integer count) {
         String symbol = requireSymbol(rawSymbol);
         int n = clamp(count, DEFAULT_EXECUTION_COUNT, MAX_EXECUTION_COUNT);
-        var input = new NamuKrStockQuoteApiDto.CurrentExecutionRequest(MARKET_UNT, symbol, String.valueOf(n), "N");
+        // view_main_yn(필수) N.전체장 — #468 전에도 N 을 보냈다. 기간별시세와 같은 기준(NamuQueryServiceImpl.KR_VIEW_MAIN_ALL).
+        var input = new NamuKrStockQuoteApiDto.CurrentExecutionRequest(MARKET_UNT, symbol, String.valueOf(n),
+            NamuQueryServiceImpl.KR_VIEW_MAIN_ALL);
         List<NamuKrStockQuoteApiDto.CurrentExecutionOutput0> rows =
             NamuResponse.rows(krQuoteApi.currentExecution(userRowId, input).output0());
         ZoneId zone = zoneOf("KR");

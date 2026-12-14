@@ -199,6 +199,35 @@ class NamuCandleQueryTest {
             server.verify();
         }
 
+        /**
+         * #468 회귀 — {@code view_main_yn=Y}(정규장)를 보내자 dev 실계좌에서 지난 종가가 KRX 공식 종가(= 토스 일봉)와
+         * 어긋났다(12-11 공식 179,500 → 175,900). 예전처럼 공식 종가를 받으려고 {@code N} 을 보낸다. 가짜 상류는 보낸 값과
+         * 무관하게 같은 봉을 주므로 여기서 지킬 수 있는 것은 <b>요청 본문</b>뿐이다 — 봉 값은 상류 그대로 옮기는지만 본다.
+         */
+        @Test
+        @DisplayName("view_main_yn 은 N(전체장) — 정규장(Y)으로 받으면 종가가 KRX 공식 종가와 어긋난다(#468 회귀)")
+        void sendsViewMainN() {
+            givenMaster("005930", StockMarket.KOSPI, "KRW");
+            respond(expect(KR_PERIOD)
+                    .andExpect(jsonPath("$.Input_0.view_main_yn").value("N")),
+                """
+                {"rsp_cd":"00000","rsp_msg":"조회가 완료되었습니다.",
+                 "Output_0":{"iem_cd":"005930","iem_nm":"삼성전자","stck_prpr":"181200","eps":"4950"},
+                 "Output_1":[
+                   {"bsop_date":"20261211","bsop_time":"","stck_oprc":"183000","stck_hgpr":"184100",
+                    "stck_lwpr":"175500","stck_prpr":"179500","vol":"28411235","tr_pbmn":"5091234"},
+                   {"bsop_date":"20261210","bsop_time":"","stck_oprc":"187500","stck_hgpr":"188900",
+                    "stck_lwpr":"185200","stck_prpr":"186700","vol":"15322871","tr_pbmn":"2861002"},
+                   {"bsop_date":"20261209","bsop_time":"","stck_oprc":"186000","stck_hgpr":"188000",
+                    "stck_lwpr":"184900","stck_prpr":"187400","vol":"13002114","tr_pbmn":"2428770"}]}
+                """);
+
+            List<SecuritiesCandle> candles = sut.getCandles(USER, daily("005930", 3, null)).candles();
+
+            assertThat(candles).extracting(SecuritiesCandle::closePrice).containsExactly("187400", "186700", "179500");
+            server.verify();
+        }
+
         @Test
         @DisplayName("커서는 가장 오래된 봉의 하루 전 — 나무엔 불투명 커서가 없다")
         void cursorIsDayBeforeOldest() {
@@ -254,7 +283,8 @@ class NamuCandleQueryTest {
             givenMaster("005930", StockMarket.KOSPI, "KRW");
             respond(expect(KR_PERIOD)
                     .andExpect(jsonPath("$.Input_0.gubun").value("5"))
-                    .andExpect(jsonPath("$.Input_0.xtick").value("001")), """
+                    .andExpect(jsonPath("$.Input_0.xtick").value("001"))
+                    .andExpect(jsonPath("$.Input_0.view_main_yn").value("N")), """
                 {"rsp_cd":"00000","rsp_msg":"조회가 완료되었습니다.","Output_0":{},
                  "Output_1":[
                    {"bsop_date":"20260826","bsop_time":"090100","stck_oprc":"69000","stck_hgpr":"69100",

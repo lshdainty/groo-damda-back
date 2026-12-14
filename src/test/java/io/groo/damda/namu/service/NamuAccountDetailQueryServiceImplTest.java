@@ -78,35 +78,28 @@ class NamuAccountDetailQueryServiceImplTest {
     }
 
     @Test
-    @DisplayName("실현손익 — 통합 API(국내 종목별 tradingPnl + 미국 날짜별 periodPnl), 판 것만, 두 조회를 이 차례로 직렬")
+    @DisplayName("실현손익 — 국내 종목별 + 미국 날짜별, 판 것만, 두 조회를 이 차례로 직렬")
     void realizedPnl() {
-        // 통합 API 는 예전 API 와 블록 순서가 반대다 — Output_0 = 목록(배열) · Output_1 = 합계(객체).
-        respond(up.expect("/common/inquiry/v1/tradingPnl")
-            .andExpect(jsonPath("$.Input_0.act_no").value(ACCT))
+        respond(up.expect("/krstock/inquiry/v1/tradingPnl")
             .andExpect(jsonPath("$.Input_0.iqr_sta_dt").value("20260801"))
-            .andExpect(jsonPath("$.Input_0.iqr_end_dt").value("20261023"))
-            .andExpect(jsonPath("$.Input_0.bnc_tp_cd").value("0"))
-            .andExpect(jsonPath("$.Input_0.dmt_ose_dit_cd").value("1"))
-            .andExpect(jsonPath("$.Input_0.iqr_dit").value("1"))
-            .andExpect(jsonPath("$.Input_0.fc_sec_trd_nat_cd").value("000")), """
+            .andExpect(jsonPath("$.Input_0.iqr_end_dt").value("20261023")), """
             {"rsp_cd":"00166","rsp_msg":"ok",
-             "Output_0":[{"iem_cd":"005930","iem_nm":"가람전자 아주 긴 종목 이름 우선주 테스트","sll_dcp_cns_qty":"10","rzt_pls_amt":"150000","rzt_pls_pft_rt":"12.5"},
-                         {"iem_cd":"000660","iem_nm":"별빛반도체","sll_dcp_cns_qty":"0","rzt_pls_amt":"0","rzt_pls_pft_rt":"0"},
-                         {"iem_cd":"035420","iem_nm":"숲길소재","sll_dcp_cns_qty":"5","rzt_pls_amt":"-25000","rzt_pls_pft_rt":"-3.1"}],
-             "Output_1":{"fc_rzt_pls_sum":"125000"}}
+             "Output_0":{"pls_amt":"125000"},
+             "Output_1":[{"iem_cd":"005930","iem_nm":"가람전자 아주 긴 종목 이름 우선주 테스트","sll_qty":"10","pls_amt":"150000","pft_rt":"12.5"},
+                         {"iem_cd":"000660","iem_nm":"별빛반도체","sll_qty":"0","pls_amt":"0","pft_rt":"0"},
+                         {"iem_cd":"035420","iem_nm":"숲길소재","sll_qty":"5","pls_amt":"-25000","pft_rt":"-3.1"}]}
             """);
-        respond(up.expect("/common/inquiry/v1/periodPnl")
+        respond(up.expect("/gbstock/inquiry/v1/periodPnl")
             .andExpect(jsonPath("$.Input_0.iqr_dit").value("2"))
-            .andExpect(jsonPath("$.Input_0.iqr_sta_dt").value("20260801"))
-            .andExpect(jsonPath("$.Input_0.iqr_end_dt").value("20261023"))
+            .andExpect(jsonPath("$.Input_0.sta_orr_dt").value("20260801"))
+            .andExpect(jsonPath("$.Input_0.end_orr_dt").value("20261023"))
             .andExpect(jsonPath("$.Input_0.iem_cd").value(""))
-            .andExpect(jsonPath("$.Input_0.dmt_ose_dit_cd").value("2"))
-            .andExpect(jsonPath("$.Input_0.cur_cd").value("USD"))
+            .andExpect(jsonPath("$.Input_0.trd_cur_cd").value("USD"))
             .andExpect(jsonPath("$.Input_0.fc_sec_trd_nat_cd").value("200")), """
             {"rsp_cd":"00000","rsp_msg":"ok",
-             "Output_0":[{"orr_dt":"20261002","sll_dcp_cns_qty":"15","rzt_pls_amt":"1412370","rzt_pls_pft_rt":"8.2"},
-                         {"orr_dt":"20261001","sll_dcp_cns_qty":"0","rzt_pls_amt":"0"}],
-             "Output_1":{"fc_rzt_pls_sum":"1412370"}}
+             "Output_0":{"fc_rzt_pls_sum":"1412370"},
+             "Output_1":[{"orr_dt":"20261002","sll_qty":"15","fc_rzt_pls":"1412370","fc_rzt_pft_rt":"8.2"},
+                         {"orr_dt":"20261001","sll_qty":"0","fc_rzt_pls":"0"}]}
             """);
 
         NamuAccountDetailDto.RealizedPnl r = sut.getRealizedPnl(USER, LocalDate.of(2026, 8, 1), LocalDate.of(2026, 10, 23));
@@ -120,13 +113,111 @@ class NamuAccountDetailQueryServiceImplTest {
         up.server.verify();
     }
 
+    /**
+     * #468 회귀 — 실현손익을 통합 API({@code /common/inquiry/v1/tradingPnl} · {@code periodPnl})로 옮기자 dev 실계좌에서
+     * 미국 합계가 2,074,821 → 565,636 으로 바뀌고, 미국 줄이 내림차순이 되고, 숫자에 소수 자리가 붙었다(143080 → 143080.000).
+     * 예전 API 로 되돌린 뒤 응답이 <b>#468 전과 값 · 형식 · 순서까지</b> 같은지를 실계좌 모양의 고정 응답으로 본다.
+     *
+     * <ul>
+     *   <li>합계는 머리({@code Output_0})에서 온다 — 줄을 다시 더하지 않는다(미국 줄 합 2,499,188 ≠ 합계 2,074,821).</li>
+     *   <li>줄 순서는 상류 그대로다(미국은 주문일 오름차순으로 온다).</li>
+     *   <li>숫자는 상류 문자열 그대로다 — 소수 자리를 붙이거나 떼지 않는다.</li>
+     *   <li>통합 API 는 부르지 않는다 — 가짜 상류가 기대하지 않은 경로를 받으면 시험이 깨진다.</li>
+     * </ul>
+     */
+    @Test
+    @DisplayName("#468 회귀 — 실계좌 모양: 합계는 Output_0 · 줄 순서는 상류 그대로 · 숫자는 상류 문자열 그대로 · 예전 API 만 부른다")
+    void realizedPnlSameAsBefore468() {
+        respond(up.expect("/krstock/inquiry/v1/tradingPnl")
+            .andExpect(jsonPath("$.Input_0.act_no").value(ACCT))
+            .andExpect(jsonPath("$.Input_0.iqr_sta_dt").value("20260101"))
+            .andExpect(jsonPath("$.Input_0.iqr_end_dt").value("20261214")), """
+            {"rsp_cd":"00000","rsp_msg":"정상적으로 조회가 완료되었습니다.",
+             "Output_0":{"byn_qty":"60","byn_fee":"312","byn_cnt":"4","byn_amt":"4182000","sll_qty":"35",
+                         "sll_tax_sum":"9840","sll_cnt":"3","sll_amt":"4920000","sll_abk_amt":"4766920",
+                         "pls_amt":"143080","pft_rt":"3.0015"},
+             "Output_1":[
+               {"iem_cd":"005930","iem_nm":"삼성전자","byn_qty":"20","byn_uit_pr":"80100","byn_fee":"240","byn_cnt":"2",
+                "byn_amt":"1602000","sll_qty":"10","sll_uit_pr":"68500","sll_tax_sum":"1370","sll_cnt":"1",
+                "sll_amt":"685000","sll_abk_amt":"801020","pls_amt":"-116020","pft_rt":"-14.4839"},
+               {"iem_cd":"000660","iem_nm":"SK하이닉스","byn_qty":"0","byn_uit_pr":"0","byn_fee":"0","byn_cnt":"0",
+                "byn_amt":"0","sll_qty":"25","sll_uit_pr":"169400","sll_tax_sum":"8470","sll_cnt":"2",
+                "sll_amt":"4235000","sll_abk_amt":"3975900","pls_amt":"259100","pft_rt":"6.5168"},
+               {"iem_cd":"035420","iem_nm":"NAVER","byn_qty":"40","byn_uit_pr":"64500","byn_fee":"72","byn_cnt":"1",
+                "byn_amt":"2580000","sll_qty":"0","sll_uit_pr":"0","sll_tax_sum":"0","sll_cnt":"0",
+                "sll_amt":"0","sll_abk_amt":"0","pls_amt":"0","pft_rt":"0"}]}
+            """);
+        respond(up.expect("/gbstock/inquiry/v1/periodPnl")
+            .andExpect(jsonPath("$.Input_0.iqr_dit").value("2"))
+            .andExpect(jsonPath("$.Input_0.sta_orr_dt").value("20260101"))
+            .andExpect(jsonPath("$.Input_0.end_orr_dt").value("20261214"))
+            .andExpect(jsonPath("$.Input_0.trd_cur_cd").value("USD"))
+            .andExpect(jsonPath("$.Input_0.fc_sec_trd_nat_cd").value("200")), """
+            {"rsp_cd":"00000","rsp_msg":"정상적으로 조회가 완료되었습니다.",
+             "Output_0":{"byn_qty_sum":"120","fc_byn_amt_sum":"21350400.000","sll_qty_sum":"84",
+                         "fc_sll_amt_sum":"17890221.000","fc_sby_pls_sum":"2101633.000","fc_sby_pft_rt":"13.3125",
+                         "fc_sdr_xps_sum":"26812.000","fc_rzt_pls_sum":"2074821.000","fc_rzt_pft_rt":"13.1426"},
+             "Output_1":[
+               {"orr_dt":"20260512","fc_sec_trd_nat_cd":"200","fc_sec_trd_nat_nm":"미국","trd_cur_cd":"USD",
+                "byn_qty":"0","sll_qty":"19","fc_rzt_pls":"412300.000","fc_rzt_pft_rt":"11.2041"},
+               {"orr_dt":"20260611","fc_sec_trd_nat_cd":"200","fc_sec_trd_nat_nm":"미국","trd_cur_cd":"USD",
+                "byn_qty":"0","sll_qty":"20","fc_rzt_pls":"655120.000","fc_rzt_pft_rt":"16.0337"},
+               {"orr_dt":"20260618","fc_sec_trd_nat_cd":"200","fc_sec_trd_nat_nm":"미국","trd_cur_cd":"USD",
+                "byn_qty":"0","sll_qty":"10","fc_rzt_pls":"-88431.000","fc_rzt_pft_rt":"-4.0192"},
+               {"orr_dt":"20260626","fc_sec_trd_nat_cd":"200","fc_sec_trd_nat_nm":"미국","trd_cur_cd":"USD",
+                "byn_qty":"0","sll_qty":"25","fc_rzt_pls":"1120005.000","fc_rzt_pft_rt":"21.7710"},
+               {"orr_dt":"20260710","fc_sec_trd_nat_cd":"200","fc_sec_trd_nat_nm":"미국","trd_cur_cd":"USD",
+                "byn_qty":"0","sll_qty":"10","fc_rzt_pls":"400194.000","fc_rzt_pft_rt":"9.8813"}]}
+            """);
+
+        NamuAccountDetailDto.RealizedPnl r = sut.getRealizedPnl(USER, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 14));
+
+        // 국내 — 합계는 Output_0.pls_amt, 판 것만, 숫자는 상류 문자열("143080" 이지 "143080.000" 이 아니다).
+        assertThat(r.krTotal()).isEqualTo("143080");
+        assertThat(r.krItems()).containsExactly(
+            new NamuAccountDetailDto.KrPnlItem("005930", "삼성전자", "10", "-116020", "-14.4839"),
+            new NamuAccountDetailDto.KrPnlItem("000660", "SK하이닉스", "25", "259100", "6.5168"));
+        // 미국 — 합계는 Output_0.fc_rzt_pls_sum(줄 합 2,499,188 이 아니다), 줄은 주문일 오름차순 그대로.
+        assertThat(r.usTotal()).isEqualTo("2074821.000");
+        assertThat(r.usRows()).extracting(NamuAccountDetailDto.UsPnlRow::date)
+            .containsExactly("2026-05-12", "2026-06-11", "2026-06-18", "2026-06-26", "2026-07-10");
+        assertThat(r.usRows().get(0)).isEqualTo(
+            new NamuAccountDetailDto.UsPnlRow("2026-05-12", "19", "412300.000", "11.2041"));
+        assertThat(r.usRows().get(2).profit()).isEqualTo("-88431.000");
+        assertThat(r.truncated()).isFalse();
+        up.server.verify();
+    }
+
+    @Test
+    @DisplayName("#468 회귀 — 숫자를 BigDecimal 로 다시 쓰지 않는다: 부호 · 앞자리 0 · 숫자 토큰도 상류 글자 그대로(앞뒤 공백만 걷는다)")
+    void realizedPnlKeepsUpstreamText() {
+        respond(up.expect("/krstock/inquiry/v1/tradingPnl"), """
+            {"rsp_cd":"00000","rsp_msg":"ok",
+             "Output_0":{"pls_amt":" +000143080 "},
+             "Output_1":[{"iem_cd":"005930","iem_nm":"삼성전자","sll_qty":"010","pls_amt":"+1.50","pft_rt":1.0E+1}]}
+            """);
+        respond(up.expect("/gbstock/inquiry/v1/periodPnl"), """
+            {"rsp_cd":"00000","rsp_msg":"ok",
+             "Output_0":{"fc_rzt_pls_sum":2074821.000},
+             "Output_1":[{"orr_dt":"20260512","sll_qty":19,"fc_rzt_pls":"412300.000","fc_rzt_pft_rt":"11.20"}]}
+            """);
+
+        NamuAccountDetailDto.RealizedPnl r = sut.getRealizedPnl(USER, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 14));
+
+        assertThat(r.krTotal()).isEqualTo("+000143080");
+        assertThat(r.krItems()).containsExactly(
+            new NamuAccountDetailDto.KrPnlItem("005930", "삼성전자", "010", "+1.50", "1.0E+1"));
+        assertThat(r.usTotal()).isEqualTo("2074821.000");
+        assertThat(r.usRows()).containsExactly(new NamuAccountDetailDto.UsPnlRow("2026-05-12", "19", "412300.000", "11.20"));
+        up.server.verify();
+    }
+
     @Test
     @DisplayName("한쪽 조회가 실패하면 그쪽만 null — 다른 쪽은 남는다 (미국 실패)")
     void oneSideFails() {
-        respond(up.expect("/common/inquiry/v1/tradingPnl"),
-            "{\"Output_0\":[{\"iem_cd\":\"005930\",\"sll_dcp_cns_qty\":\"1\",\"rzt_pls_amt\":\"1\"}],"
-                + "\"Output_1\":{\"fc_rzt_pls_sum\":\"1\"}}");
-        up.expect("/common/inquiry/v1/periodPnl").andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+        respond(up.expect("/krstock/inquiry/v1/tradingPnl"),
+            "{\"Output_0\":{\"pls_amt\":\"1\"},\"Output_1\":[{\"iem_cd\":\"005930\",\"sll_qty\":\"1\",\"pls_amt\":\"1\"}]}");
+        up.expect("/gbstock/inquiry/v1/periodPnl").andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
 
         NamuAccountDetailDto.RealizedPnl r = sut.getRealizedPnl(USER, LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 23));
 
@@ -139,8 +230,8 @@ class NamuAccountDetailQueryServiceImplTest {
     @Test
     @DisplayName("한쪽 조회가 실패하면 그쪽만 null (국내 429 · 미국은 0건)")
     void krRateLimited() {
-        up.expect("/common/inquiry/v1/tradingPnl").andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
-        respond(up.expect("/common/inquiry/v1/periodPnl"),
+        up.expect("/krstock/inquiry/v1/tradingPnl").andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        respond(up.expect("/gbstock/inquiry/v1/periodPnl"),
             "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"조회할 내역이 없습니다.\"}");
 
         NamuAccountDetailDto.RealizedPnl r = sut.getRealizedPnl(USER, LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 23));
@@ -226,25 +317,23 @@ class NamuAccountDetailQueryServiceImplTest {
         return c;
     }
 
-    /** 통합 종목별 손익 한 쪽 — 목록(Output_0) 한 줄 + 합계(Output_1). */
     private static String krPnl(String symbol, String profit) {
-        return "{\"rsp_cd\":\"00166\",\"rsp_msg\":\"ok\","
-            + "\"Output_0\":[{\"iem_cd\":\"" + symbol + "\",\"iem_nm\":\"" + symbol
-            + "\",\"sll_dcp_cns_qty\":\"1\",\"rzt_pls_amt\":\"" + profit + "\",\"rzt_pls_pft_rt\":\"1\"}],"
-            + "\"Output_1\":{\"fc_rzt_pls_sum\":\"999\"}}";
+        return "{\"rsp_cd\":\"00166\",\"rsp_msg\":\"ok\",\"Output_0\":{\"pls_amt\":\"999\"},"
+            + "\"Output_1\":[{\"iem_cd\":\"" + symbol + "\",\"iem_nm\":\"" + symbol
+            + "\",\"sll_qty\":\"1\",\"pls_amt\":\"" + profit + "\",\"pft_rt\":\"1\"}]}";
     }
 
     @Test
     @DisplayName("연속조회 — cts_flag Y 면 직전 cts · cts_flag 를 요청 헤더에 실어 다음 쪽을 모은다")
     void followsContinuation() {
-        up.expect("/common/inquiry/v1/tradingPnl")
+        up.expect("/krstock/inquiry/v1/tradingPnl")
             .andExpect(request -> assertThat(request.getHeaders().containsHeader("cts")).isFalse()) // 첫 쪽엔 cts 없음
             .andRespond(page(krPnl("A", "10"), "KEY-1", "Y"));
-        up.expect("/common/inquiry/v1/tradingPnl")
+        up.expect("/krstock/inquiry/v1/tradingPnl")
             .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.header("cts", "KEY-1"))
             .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.header("cts_flag", "Y"))
             .andRespond(page(krPnl("B", "20"), "KEY-1-END", "N"));
-        respond(up.expect("/common/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"조회할 내역이 없습니다.\"}");
+        respond(up.expect("/gbstock/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"조회할 내역이 없습니다.\"}");
 
         NamuAccountDetailDto.RealizedPnl r = sut.getRealizedPnl(USER, LocalDate.of(2025, 1, 1), LocalDate.of(2026, 10, 23));
 
@@ -258,9 +347,9 @@ class NamuAccountDetailQueryServiceImplTest {
     @DisplayName("연속조회 — 최대 쪽 수에서 멈추고 truncated 로 알린다 (조용히 덜 세지 않는다)")
     void stopsAtMaxPages() {
         up.properties.setMaxContinuationPages(2);
-        up.expect("/common/inquiry/v1/tradingPnl").andRespond(page(krPnl("A", "10"), "K1", "Y"));
-        up.expect("/common/inquiry/v1/tradingPnl").andRespond(page(krPnl("B", "20"), "K2", "Y"));
-        respond(up.expect("/common/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"x\"}");
+        up.expect("/krstock/inquiry/v1/tradingPnl").andRespond(page(krPnl("A", "10"), "K1", "Y"));
+        up.expect("/krstock/inquiry/v1/tradingPnl").andRespond(page(krPnl("B", "20"), "K2", "Y"));
+        respond(up.expect("/gbstock/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"x\"}");
 
         NamuAccountDetailDto.RealizedPnl r = sut.getRealizedPnl(USER, LocalDate.of(2025, 1, 1), LocalDate.of(2026, 10, 23));
 
@@ -272,9 +361,9 @@ class NamuAccountDetailQueryServiceImplTest {
     @Test
     @DisplayName("연속조회 — cts 가 직전과 같으면 중단한다 (무한 루프 방지)")
     void stopsWhenCtsRepeats() {
-        up.expect("/common/inquiry/v1/tradingPnl").andRespond(page(krPnl("A", "10"), "SAME", "Y"));
-        up.expect("/common/inquiry/v1/tradingPnl").andRespond(page(krPnl("B", "20"), "SAME", "Y"));
-        respond(up.expect("/common/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"x\"}");
+        up.expect("/krstock/inquiry/v1/tradingPnl").andRespond(page(krPnl("A", "10"), "SAME", "Y"));
+        up.expect("/krstock/inquiry/v1/tradingPnl").andRespond(page(krPnl("B", "20"), "SAME", "Y"));
+        respond(up.expect("/gbstock/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"x\"}");
 
         NamuAccountDetailDto.RealizedPnl r = sut.getRealizedPnl(USER, LocalDate.of(2025, 1, 1), LocalDate.of(2026, 10, 23));
 
@@ -302,8 +391,8 @@ class NamuAccountDetailQueryServiceImplTest {
     void emptyIsNotError() {
         String none = "{\"rsp_cd\":\"00000\",\"rsp_msg\":\"\"}";
         respond(up.expect("/krstock/inquiry/v1/rightsScheduled"), none);
-        respond(up.expect("/common/inquiry/v1/tradingPnl"), none);
-        respond(up.expect("/common/inquiry/v1/periodPnl"), none);
+        respond(up.expect("/krstock/inquiry/v1/tradingPnl"), none);
+        respond(up.expect("/gbstock/inquiry/v1/periodPnl"), none);
         respond(up.expect("/krstock/inquiry/v1/assetStatus"), none);
 
         assertThat(sut.getRights(USER, "scheduled", null).items()).isEmpty();
@@ -340,9 +429,9 @@ class NamuAccountDetailQueryServiceImplTest {
     @Test
     @DisplayName("재검수 — 2쪽째가 429 면 모은 데까지 내고 truncated (1쪽째 429 는 그쪽 null)")
     void rateLimitOnLaterPageTruncates() {
-        up.expect("/common/inquiry/v1/tradingPnl").andRespond(page(krPnl("A", "10"), "K1", "Y"));
-        up.expect("/common/inquiry/v1/tradingPnl").andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
-        respond(up.expect("/common/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"x\"}");
+        up.expect("/krstock/inquiry/v1/tradingPnl").andRespond(page(krPnl("A", "10"), "K1", "Y"));
+        up.expect("/krstock/inquiry/v1/tradingPnl").andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        respond(up.expect("/gbstock/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"x\"}");
 
         NamuAccountDetailDto.RealizedPnl r = sut.getRealizedPnl(USER, LocalDate.of(2025, 1, 1), LocalDate.of(2026, 10, 23));
 
@@ -354,9 +443,9 @@ class NamuAccountDetailQueryServiceImplTest {
     @Test
     @DisplayName("재검수 — 코드(00165 · 00218 · XA109)로만 알리는 연속조회는 잘렸다고 표시한다")
     void codeOnlyContinuationIsTruncated() {
-        respond(up.expect("/common/inquiry/v1/tradingPnl"),
+        respond(up.expect("/krstock/inquiry/v1/tradingPnl"),
             krPnl("A", "10").replace("\"00166\"", "\"00165\""));
-        respond(up.expect("/common/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"x\"}");
+        respond(up.expect("/gbstock/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"x\"}");
         respond(up.expect("/krstock/inquiry/v1/rightsScheduled"),
             "{\"rsp_cd\":\"00218\",\"rsp_msg\":\"계속 조회\",\"Output_0\":[{\"iem_cd\":\"A\"}]}");
 
@@ -372,9 +461,9 @@ class NamuAccountDetailQueryServiceImplTest {
     @Test
     @DisplayName("재검수 — 중간 쪽이 실패하면 앞 쪽을 붙여 성공으로 내지 않는다 (실현손익 그쪽 null · 권리 502)")
     void middlePageFailure() {
-        up.expect("/common/inquiry/v1/tradingPnl").andRespond(page(krPnl("A", "10"), "K1", "Y"));
-        up.expect("/common/inquiry/v1/tradingPnl").andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
-        respond(up.expect("/common/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"x\"}");
+        up.expect("/krstock/inquiry/v1/tradingPnl").andRespond(page(krPnl("A", "10"), "K1", "Y"));
+        up.expect("/krstock/inquiry/v1/tradingPnl").andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+        respond(up.expect("/gbstock/inquiry/v1/periodPnl"), "{\"rsp_cd\":\"13578\",\"rsp_msg\":\"x\"}");
         up.expect("/krstock/inquiry/v1/rightsScheduled").andRespond(page("{\"Output_0\":[{\"iem_cd\":\"A\"}]}", "R1", "Y"));
         up.expect("/krstock/inquiry/v1/rightsScheduled").andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
 

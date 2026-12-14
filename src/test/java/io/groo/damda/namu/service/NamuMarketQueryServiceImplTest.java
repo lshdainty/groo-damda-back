@@ -228,6 +228,20 @@ class NamuMarketQueryServiceImplTest {
         }
 
         @Test
+        @DisplayName("EPS 용 기간별시세도 view_main_yn N — 캔들과 같은 기준, #468 전엔 비워 보냈다")
+        void epsSendsViewMainN() {
+            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
+            respond(up.expect(KR_PRICE), KR_QUOTE_JSON);
+            respond(up.expect(KR_PERIOD)
+                .andExpect(jsonPath("$.Input_0.gubun").value("1"))
+                .andExpect(jsonPath("$.Input_0.array_cnt").value("1"))
+                .andExpect(jsonPath("$.Input_0.view_main_yn").value("N")), KR_PERIOD_JSON);
+
+            assertThat(sut.getKrQuote(USER, "005930").eps()).isEqualTo("5600");
+            up.server.verify();
+        }
+
+        @Test
         @DisplayName("EPS 호출이 429 여도 상세는 EPS 없이 내려간다")
         void epsRateLimited() {
             up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");

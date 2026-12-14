@@ -13,8 +13,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -44,10 +42,16 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
  * 붙여 부른 값이다. 지금 서비스를 같은 응답으로 불러 <b>null 칸까지 그대로</b> 같아야 한다. 상류 호출 순서도 같아야 한다
  * (경로까지 본다).
  *
- * <p>하나만 다르다 — 실현손익은 나무가 권장하는 <b>통합 API</b>({@code /common/inquiry/v1/tradingPnl} · {@code periodPnl})로
- * 옮겼다. 예전 응답({@code krstock tradingPnl} · {@code gbstock periodPnl})의 값을 문서가 같은 뜻으로 적은 통합 API 칸에
- * 옮겨 실은 응답({@link #toIntegratedPnl})을 돌려주고, 결과 JSON 이 예전과 같음을 본다. 통합 API 는 블록 순서가 반대다
- * (목록 {@code Output_0} · 합계 {@code Output_1}).
+ * <p><b>이 시험이 못 잡는 것</b> — 가짜 상류는 요청 본문과 무관하게 녹음한 응답을 돌려준다. 그래서 두 가지는 여기서 보이지 않는다
+ * (#468 이 dev 실계좌에서 낸 회귀 두 건이 정확히 이 자리였다).
+ * <ul>
+ *   <li><b>요청 값에 따라 상류가 다른 값을 주는 경우</b> — 국내 기간별시세에 {@code view_main_yn=Y} 를 실어도 같은 봉이 돌아와
+ *       종가가 KRX 공식 종가에서 벗어나는 것을 못 본다. 요청 본문은 {@code NamuCandleQueryTest} 가 본다.</li>
+ *   <li><b>다른 API 로 옮긴 경우</b> — 한때 실현손익을 통합 API 로 옮기면서 예전 응답 값을 "문서가 같은 뜻으로 적은" 통합 API 칸에
+ *       옮겨 실어 돌려줬다. 그 대응이 가정이었다 — 실제 통합 API 는 합계 칸의 뜻 · 줄 순서 · 숫자 소수 자리가 달랐는데, 가정을
+ *       고정 응답에 넣었으니 결과가 같을 수밖에 없었다. 실현손익은 예전 API 로 되돌렸고, 실계좌 모양의 고정 응답으로
+ *       {@code NamuAccountDetailQueryServiceImplTest} 가 따로 본다.</li>
+ * </ul>
  *
  * <p>컨트롤러는 이 값을 {@code ApiResponse.success(...)} 로 감싸기만 하므로 컨트롤러 테스트({@code NamuApiControllerTest})와
  * 합치면 응답 본문이 예전과 같다.
@@ -131,12 +135,6 @@ class NamuQueryResponseShapeTest {
             for (JsonNode recorded : golden.get("responses")) {
                 String operationId = recorded.get("operationId").asString();
                 JsonNode body = recorded.get("body");
-                if ("krstockInquiryTradingPnl".equals(operationId) || "gbstockInquiryPeriodPnl".equals(operationId)) {
-                    // 실현손익은 통합 API 로 옮겼다 — 같은 값을 통합 API 칸에 실어 돌려준다.
-                    operationId = "krstockInquiryTradingPnl".equals(operationId)
-                        ? "commonInquiryTradingPnl" : "commonInquiryPeriodPnl";
-                    body = toIntegratedPnl(recorded.get("operationId").asString(), body);
-                }
                 HttpHeaders headers = new HttpHeaders();
                 recorded.get("headers").properties().forEach(h -> headers.set(h.getKey(), h.getValue().asString()));
                 up.server.expect(requestTo(NamuUpstreamFixture.BASE + path(operationId)))
@@ -151,52 +149,6 @@ class NamuQueryResponseShapeTest {
             assertThat(MAPPER.readTree(MAPPER.writeValueAsString(now))).as(e.getKey())
                 .isEqualTo(golden.get("result"));
         }));
-    }
-
-    /**
-     * 예전 실현손익 응답 → 통합 API 응답. 문서(common · krstock · gbstock llms-full)가 같은 뜻으로 적은 칸끼리 옮긴다.
-     *
-     * <pre>
-     *   국내 krstock tradingPnl              → common tradingPnl
-     *     Output_1[] iem_cd · iem_nm          → Output_0[] iem_cd · iem_nm
-     *     Output_1[] sll_qty   매도수량       → Output_0[] sll_dcp_cns_qty 매도(소수점)체결수량
-     *     Output_1[] pls_amt   손익금액       → Output_0[] rzt_pls_amt     실현손익금액
-     *     Output_1[] pft_rt    수익율         → Output_0[] rzt_pls_pft_rt  실현손익수익율
-     *     Output_0   pls_amt   손익금액(합)   → Output_1   fc_rzt_pls_sum  실현손익합계
-     *   미국 gbstock periodPnl               → common periodPnl
-     *     Output_1[] orr_dt                   → Output_0[] orr_dt
-     *     Output_1[] sll_qty                  → Output_0[] sll_dcp_cns_qty
-     *     Output_1[] fc_rzt_pls    실현손익   → Output_0[] rzt_pls_amt
-     *     Output_1[] fc_rzt_pft_rt 실현수익율 → Output_0[] rzt_pls_pft_rt
-     *     Output_0   fc_rzt_pls_sum           → Output_1   fc_rzt_pls_sum
-     * </pre>
-     */
-    private static JsonNode toIntegratedPnl(String oldOperationId, JsonNode old) {
-        boolean kr = "krstockInquiryTradingPnl".equals(oldOperationId);
-        ObjectNode out = MAPPER.createObjectNode();
-        out.set("rsp_cd", old.get("rsp_cd"));
-        out.set("rsp_msg", old.get("rsp_msg"));
-        ArrayNode rows = MAPPER.createArrayNode();
-        for (JsonNode r : old.get("Output_1")) {
-            ObjectNode n = MAPPER.createObjectNode();
-            if (kr) {
-                n.set("iem_cd", r.get("iem_cd"));
-                n.set("iem_nm", r.get("iem_nm"));
-                n.set("sll_dcp_cns_qty", r.get("sll_qty"));
-                n.set("rzt_pls_amt", r.get("pls_amt"));
-                n.set("rzt_pls_pft_rt", r.get("pft_rt"));
-            } else {
-                n.set("orr_dt", r.get("orr_dt"));
-                n.set("sll_dcp_cns_qty", r.get("sll_qty"));
-                n.set("rzt_pls_amt", r.get("fc_rzt_pls"));
-                n.set("rzt_pls_pft_rt", r.get("fc_rzt_pft_rt"));
-            }
-            rows.add(n);
-        }
-        out.set("Output_0", rows);
-        out.set("Output_1", MAPPER.createObjectNode().set("fc_rzt_pls_sum",
-            old.get("Output_0").get(kr ? "pls_amt" : "fc_rzt_pls_sum")));
-        return out;
     }
 
     /** 고정 응답 이름 → 경로. {@code <자산군><Inquiry|Quote><API>} — 계좌목록만 {@code /n2/acctinfo}. */

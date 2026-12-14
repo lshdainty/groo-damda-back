@@ -99,7 +99,7 @@ final class NamuUpstreamFixture {
 
     NamuAccountDetailQueryServiceImpl accountDetailService(NamuQueryService namuQueryService, Clock clock) {
         NamuL1Apis a = apis();
-        return new NamuAccountDetailQueryServiceImpl(a.common(), a.krInquiry(), namuQueryService, properties, clock);
+        return new NamuAccountDetailQueryServiceImpl(a.krInquiry(), a.gbInquiry(), namuQueryService, properties, clock);
     }
 
     ResponseActions expect(String path) {
