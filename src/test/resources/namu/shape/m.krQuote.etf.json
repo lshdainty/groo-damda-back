@@ -1,0 +1,324 @@
+{
+  "scenario" : "m.krQuote.etf",
+  "responses" : [ {
+    "operationId" : "krstockQuoteEtfCurrent",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "Output_0" : {
+        "iem_cd" : "005930",
+        "iem_nm" : "종목명",
+        "stck_prpr" : 1014,
+        "prdy_vrss_sign" : "2",
+        "prdy_vrss" : 1028,
+        "prdy_ctrt" : 17.5,
+        "askp" : 1042,
+        "bidp" : 1049,
+        "acml_vol" : 1056,
+        "acml_rate" : 21.5,
+        "yu_rate" : 22.5,
+        "acml_tr_pbmn" : 1077,
+        "stck_mxpr" : 1084,
+        "stck_hgpr" : 1091,
+        "stck_oprc" : 1098,
+        "oprc_sign" : "2",
+        "oprc_vrss" : 1112,
+        "stck_lwpr" : 1119,
+        "stck_llam" : 1126,
+        "bsop_hour" : "093015",
+        "askp1" : 1140,
+        "askp2" : 1147,
+        "askp3" : 1154,
+        "askp4" : 1161,
+        "askp5" : 1168,
+        "askp6" : 1175,
+        "askp7" : 1182,
+        "askp8" : 1189,
+        "askp9" : 1196,
+        "askp10" : 1203,
+        "bidp1" : 1210,
+        "bidp2" : 1217,
+        "bidp3" : 1224,
+        "bidp4" : 1231,
+        "bidp5" : 1238,
+        "bidp6" : 1245,
+        "bidp7" : 1252,
+        "bidp8" : 1259,
+        "bidp9" : 1266,
+        "bidp10" : 1273,
+        "askp_rsqn1" : 1280,
+        "askp_rsqn2" : 1287,
+        "askp_rsqn3" : 1294,
+        "askp_rsqn4" : 1301,
+        "askp_rsqn5" : 1308,
+        "askp_rsqn6" : 1315,
+        "askp_rsqn7" : 1322,
+        "askp_rsqn8" : 1329,
+        "askp_rsqn9" : 1336,
+        "askp_rsqn10" : 1343,
+        "bidp_rsqn1" : 1350,
+        "bidp_rsqn2" : 1357,
+        "bidp_rsqn3" : 1364,
+        "bidp_rsqn4" : 1371,
+        "bidp_rsqn5" : 1378,
+        "bidp_rsqn6" : 1385,
+        "bidp_rsqn7" : 1392,
+        "bidp_rsqn8" : 1399,
+        "bidp_rsqn9" : 1406,
+        "bidp_rsqn10" : 1413,
+        "total_askp_rsqn" : 1420,
+        "total_bidp_rsqn" : 1427,
+        "ovtm_askp_rsqn" : 1434,
+        "ovtm_bidp_rsqn" : 1441,
+        "pvt_scnd_dmrs" : 1448,
+        "pvt_frst_dmrs" : 1455,
+        "pvt_pont_val" : 1462,
+        "pvt_frst_dmsp" : 1469,
+        "pvt_scnd_dmsp" : 1476,
+        "mrkt_div_code" : "2",
+        "bstp_cls_code" : "2",
+        "bstp_kor_isnm" : "업종명",
+        "cap_size" : "자본금규모",
+        "stac_month" : "결산월",
+        "market1" : "시장조치1",
+        "market2" : "시장조치2",
+        "market3" : "시장조치3",
+        "market4" : "시장조치4",
+        "market5" : "시장조치5",
+        "market6" : "시장조치6",
+        "cb_text" : "CB구분",
+        "stck_fcam" : 1567,
+        "prdy_clpr_title" : "전일종가타이틀",
+        "prdy_clpr" : 1581,
+        "stck_sspr" : 1588,
+        "gongprice" : 1595,
+        "d5_hgpr" : 1602,
+        "d5_lwpr" : 1609,
+        "d20_hgpr" : 1616,
+        "d20_lwpr" : 1623,
+        "w52_hgpr" : 1630,
+        "w52_lwpr" : 1637,
+        "move_stcn" : 1644,
+        "lstn_stcn1" : 1651,
+        "hts_avls" : 1658,
+        "cntg_hour" : "093015",
+        "seln_mbcr_no1" : "매도거래원1",
+        "shnu_mbcr_no1" : "매수거래원1",
+        "seln_acml_vol1" : 1686,
+        "shnu_acml_vol1" : 1693,
+        "seln_mbcr_no2" : "매도거래원2",
+        "shnu_mbcr_no2" : "매수거래원2",
+        "seln_acml_vol2" : 1714,
+        "shnu_acml_vol2" : 1721,
+        "seln_mbcr_no3" : "매도거래원3",
+        "shnu_mbcr_no3" : "매수거래원3",
+        "seln_acml_vol3" : 1742,
+        "shnu_acml_vol3" : 1749,
+        "seln_mbcr_no4" : "매도거래원4",
+        "shnu_mbcr_no4" : "매수거래원4",
+        "seln_acml_vol4" : 1770,
+        "shnu_acml_vol4" : 1777,
+        "seln_mbcr_no5" : "매도거래원5",
+        "shnu_mbcr_no5" : "매수거래원5",
+        "seln_acml_vol5" : 1798,
+        "shnu_acml_vol5" : 1805,
+        "seln_frgn_vol" : 1812,
+        "shnu_frgn_vol" : 1819,
+        "frgn_hour" : "093015",
+        "for_rate" : 131.5,
+        "settdate" : "20261201",
+        "crate" : 133.5,
+        "yudate" : "20261201",
+        "mudate" : "20261201",
+        "yurate" : 136.5,
+        "murate" : 137.5,
+        "lstn_date" : "20261201",
+        "lstn_stcn" : 1889,
+        "total_seln_qty" : 1896,
+        "total_shnu_qty" : 1903,
+        "new_volume" : 1910
+      },
+      "Output_1" : [ {
+        "bsop_hour" : "093015",
+        "stck_prpr" : 1007,
+        "prdy_vrss_sign" : "2",
+        "prdy_vrss" : 1021,
+        "askp" : 1028,
+        "bidp" : 1035,
+        "cntg_vol" : 1042,
+        "acml_vol" : 1049
+      }, {
+        "bsop_hour" : "093014",
+        "stck_prpr" : 1008,
+        "prdy_vrss_sign" : "5",
+        "prdy_vrss" : 1022,
+        "askp" : 1029,
+        "bidp" : 1036,
+        "cntg_vol" : 1043,
+        "acml_vol" : 1050
+      } ],
+      "Output_2" : {
+        "aspr_cls_code" : "2",
+        "antc_cnpr" : 1007,
+        "antc_sign" : "2",
+        "antc_vrss" : 1021,
+        "antc_ctrt" : 16.5,
+        "antc_vol" : 1035
+      },
+      "Output_3" : {
+        "bu12" : "ETF구분",
+        "itmt_last_nav" : 13.5,
+        "nav_sign" : "2",
+        "nav_vrss" : 15.5,
+        "prdy_last_nav" : 16.5,
+        "dprt" : 17.5,
+        "dprt_sign" : "2",
+        "cnfg_cnt" : 1049,
+        "totvalue" : 1056,
+        "trc_errt" : 21.5,
+        "lp_askp_rsqn1" : 1070,
+        "lp_askp_rsqn2" : 1077,
+        "lp_askp_rsqn3" : 1084,
+        "lp_askp_rsqn4" : 1091,
+        "lp_askp_rsqn5" : 1098,
+        "lp_askp_rsqn6" : 1105,
+        "lp_askp_rsqn7" : 1112,
+        "lp_askp_rsqn8" : 1119,
+        "lp_askp_rsqn9" : 1126,
+        "lp_askp_rsqn10" : 1133,
+        "lp_bidp_rsqn1" : 1140,
+        "lp_bidp_rsqn2" : 1147,
+        "lp_bidp_rsqn3" : 1154,
+        "lp_bidp_rsqn4" : 1161,
+        "lp_bidp_rsqn5" : 1168,
+        "lp_bidp_rsqn6" : 1175,
+        "lp_bidp_rsqn7" : 1182,
+        "lp_bidp_rsqn8" : 1189,
+        "lp_bidp_rsqn9" : 1196,
+        "lp_bidp_rsqn10" : 1203,
+        "clon_cls_code" : "2",
+        "txtn_type_code" : "2"
+      },
+      "Output_4" : {
+        "bstp_cls_code" : "2",
+        "bstp_kor_isnm" : "업종명",
+        "prpr_nmix" : 14.5,
+        "prdy_vrss_sign" : "2",
+        "prdy_vrss" : 16.5,
+        "ubjiid" : "채권지수코드",
+        "ubjiid2" : "채권지수세부코드",
+        "ubjisu" : 19.5,
+        "ubsign" : "2",
+        "ubchange" : 21.5,
+        "symbol" : "해외지수심볼",
+        "ovrs_nmix" : 23.5,
+        "ovrs_sign" : "2",
+        "ovrs_vrss" : 25.5,
+        "jisukpgubun" : "지수거래소구분"
+      }
+    }
+  } ],
+  "result" : {
+    "symbol" : "005930",
+    "name" : "종목명",
+    "currency" : "KRW",
+    "price" : "1014",
+    "previousClose" : "1581",
+    "open" : "1098",
+    "high" : "1091",
+    "low" : "1119",
+    "volume" : "1056",
+    "upperLimit" : "1084",
+    "lowerLimit" : "1126",
+    "orderbook" : {
+      "timestamp" : "2026-10-23T09:30:15+09:00",
+      "currency" : "KRW",
+      "asks" : [ {
+        "price" : "1140",
+        "volume" : "1280"
+      }, {
+        "price" : "1147",
+        "volume" : "1287"
+      }, {
+        "price" : "1154",
+        "volume" : "1294"
+      }, {
+        "price" : "1161",
+        "volume" : "1301"
+      }, {
+        "price" : "1168",
+        "volume" : "1308"
+      }, {
+        "price" : "1175",
+        "volume" : "1315"
+      }, {
+        "price" : "1182",
+        "volume" : "1322"
+      }, {
+        "price" : "1189",
+        "volume" : "1329"
+      }, {
+        "price" : "1196",
+        "volume" : "1336"
+      }, {
+        "price" : "1203",
+        "volume" : "1343"
+      } ],
+      "bids" : [ {
+        "price" : "1210",
+        "volume" : "1350"
+      }, {
+        "price" : "1217",
+        "volume" : "1357"
+      }, {
+        "price" : "1224",
+        "volume" : "1364"
+      }, {
+        "price" : "1231",
+        "volume" : "1371"
+      }, {
+        "price" : "1238",
+        "volume" : "1378"
+      }, {
+        "price" : "1245",
+        "volume" : "1385"
+      }, {
+        "price" : "1252",
+        "volume" : "1392"
+      }, {
+        "price" : "1259",
+        "volume" : "1399"
+      }, {
+        "price" : "1266",
+        "volume" : "1406"
+      }, {
+        "price" : "1273",
+        "volume" : "1413"
+      } ]
+    },
+    "warnings" : [ ],
+    "marketState" : null,
+    "sector" : "업종명",
+    "marketCap" : "165800000000",
+    "listingDate" : "20261201",
+    "listedShares" : "1889",
+    "per" : null,
+    "pbr" : null,
+    "eps" : null,
+    "high52w" : null,
+    "low52w" : null,
+    "foreignRate" : "131.5",
+    "extendedSession" : null,
+    "etf" : {
+      "nav" : "13.5",
+      "navChange" : "15.5",
+      "navChangeSign" : "2",
+      "discountRate" : "17.5",
+      "discountSign" : "2",
+      "trackingError" : "21.5",
+      "netAssets" : "1056",
+      "componentCount" : "1049"
+    }
+  }
+}

@@ -1,7 +1,5 @@
 package io.groo.damda.namu.dto;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.List;
@@ -15,8 +13,6 @@ public final class NamuAccountDetailDto {
 
     private NamuAccountDetailDto() {
     }
-
-    // === 응답 (우리 API) ===
 
     /** 계좌 자산(원화) — {@code assetStatus}. */
     @Schema(name = "NamuAssetStatus")
@@ -55,71 +51,5 @@ public final class NamuAccountDetailDto {
      */
     @Schema(name = "NamuRights")
     public record Rights(List<Right> items, boolean truncated) {
-    }
-
-    // === 나무 응답 (상류) ===
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record AssetStatusRaw(
-        @JsonProperty("tot_aet_amt") String totalAssets,
-        @JsonProperty("nas_amt") String netAssets,
-        @JsonProperty("dca") String deposit,
-        @JsonProperty("nxt2_dd_dca") String depositD2,
-        @JsonProperty("drn_pbl_amt") String withdrawable
-    ) {
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record KrPnlSummary(@JsonProperty("pls_amt") String profit) {
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record KrPnlRaw(
-        @JsonProperty("iem_cd") String symbol,
-        @JsonProperty("iem_nm") String name,
-        @JsonProperty("sll_qty") String sellQuantity,
-        @JsonProperty("pls_amt") String profit,
-        @JsonProperty("pft_rt") String rate
-    ) {
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record UsPnlSummary(@JsonProperty("fc_rzt_pls_sum") String profit) {
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record UsPnlRaw(
-        @JsonProperty("orr_dt") String date,
-        @JsonProperty("sll_qty") String sellQuantity,
-        @JsonProperty("fc_rzt_pls") String profit,
-        @JsonProperty("fc_rzt_pft_rt") String rate
-    ) {
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record RightScheduledRaw(
-        @JsonProperty("iem_cd") String symbol,
-        @JsonProperty("iem_nm") String name,
-        @JsonProperty("rit_tp_cd") String typeCode,
-        @JsonProperty("rit_tp_nm") String typeName,
-        @JsonProperty("bse_dt") String baseDate,
-        @JsonProperty("aloc_qty") String quantity
-    ) {
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record RightHeldRaw(
-        @JsonProperty("iem_cd") String symbol,
-        @JsonProperty("iem_nm") String name,
-        @JsonProperty("rit_tp_cd") String typeCode,
-        @JsonProperty("bse_dt") String baseDate,
-        @JsonProperty("hld_qty") String quantity,
-        @JsonProperty("rit_aloc_amt") String amount,
-        @JsonProperty("aloc_amt_pym_dt") String payDate
-    ) {
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record RightHeldSummary(@JsonProperty("sta_dt") String startDate) {
     }
 }

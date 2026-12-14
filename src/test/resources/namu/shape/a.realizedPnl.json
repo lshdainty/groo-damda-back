@@ -1,0 +1,152 @@
+{
+  "scenario" : "a.realizedPnl",
+  "responses" : [ {
+    "operationId" : "commonAcctInfo",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "cust_no" : "000123456",
+      "Output_0" : [ {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      }, {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      } ]
+    }
+  }, {
+    "operationId" : "krstockInquiryTradingPnl",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "Output_0" : {
+        "byn_qty" : 12.5,
+        "byn_fee" : 1007,
+        "byn_cnt" : 1014,
+        "byn_amt" : 1021,
+        "sll_qty" : 16.5,
+        "sll_tax_sum" : 1035,
+        "sll_cnt" : 1042,
+        "sll_amt" : 1049,
+        "sll_abk_amt" : 1056,
+        "pls_amt" : 1063,
+        "pft_rt" : 22.5
+      },
+      "Output_1" : [ {
+        "iem_cd" : "005930",
+        "iem_nm" : "종목명",
+        "byn_qty" : 14.5,
+        "byn_uit_pr" : 15.5,
+        "byn_fee" : 1028,
+        "byn_cnt" : 1035,
+        "byn_amt" : 1042,
+        "sll_qty" : 19.5,
+        "sll_uit_pr" : 20.5,
+        "sll_tax_sum" : 1063,
+        "sll_cnt" : 1070,
+        "sll_amt" : 1077,
+        "sll_abk_amt" : 1084,
+        "pls_amt" : 1091,
+        "pft_rt" : 26.5
+      }, {
+        "iem_cd" : "000660",
+        "iem_nm" : "종목명 2",
+        "byn_qty" : 14.75,
+        "byn_uit_pr" : 15.75,
+        "byn_fee" : 1029,
+        "byn_cnt" : 1036,
+        "byn_amt" : 1043,
+        "sll_qty" : 19.75,
+        "sll_uit_pr" : 20.75,
+        "sll_tax_sum" : 1064,
+        "sll_cnt" : 1071,
+        "sll_amt" : 1078,
+        "sll_abk_amt" : 1085,
+        "pls_amt" : 1092,
+        "pft_rt" : 26.75
+      } ]
+    }
+  }, {
+    "operationId" : "gbstockInquiryPeriodPnl",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "Output_0" : {
+        "byn_qty_sum" : 1000,
+        "fc_byn_amt_sum" : 13.5,
+        "sll_qty_sum" : 1014,
+        "fc_sll_amt_sum" : 15.5,
+        "fc_sby_pls_sum" : 16.5,
+        "fc_sby_pft_rt" : 17.5,
+        "fc_sdr_xps_sum" : 18.5,
+        "fc_rzt_pls_sum" : 19.5,
+        "fc_rzt_pft_rt" : 20.5
+      },
+      "Output_1" : [ {
+        "orr_dt" : "20261201",
+        "fc_sec_trd_nat_cd" : "2",
+        "fc_sec_trd_nat_nm" : "외화증권거래국가명",
+        "trd_cur_cd" : "USD",
+        "byn_qty" : 1028,
+        "byn_uit_pr" : 17.5,
+        "fc_byn_amt1" : 18.5,
+        "sll_qty" : 1049,
+        "sll_uit_pr" : 20.5,
+        "fc_sll_amt" : 21.5,
+        "fc_sby_pls" : 22.5,
+        "fc_sby_pft_rt" : 23.5,
+        "fc_sdr_xps" : 24.5,
+        "fc_rzt_pls" : 25.5,
+        "fc_rzt_pft_rt" : 26.5
+      }, {
+        "orr_dt" : "20261130",
+        "fc_sec_trd_nat_cd" : "5",
+        "fc_sec_trd_nat_nm" : "외화증권거래국가명 2",
+        "trd_cur_cd" : "USD",
+        "byn_qty" : 1029,
+        "byn_uit_pr" : 17.75,
+        "fc_byn_amt1" : 18.75,
+        "sll_qty" : 1050,
+        "sll_uit_pr" : 20.75,
+        "fc_sll_amt" : 21.75,
+        "fc_sby_pls" : 22.75,
+        "fc_sby_pft_rt" : 23.75,
+        "fc_sdr_xps" : 24.75,
+        "fc_rzt_pls" : 25.75,
+        "fc_rzt_pft_rt" : 26.75
+      } ]
+    }
+  } ],
+  "result" : {
+    "krTotal" : "1063",
+    "krItems" : [ {
+      "symbol" : "005930",
+      "name" : "종목명",
+      "sellQuantity" : "19.5",
+      "profit" : "1091",
+      "rate" : "26.5"
+    }, {
+      "symbol" : "000660",
+      "name" : "종목명 2",
+      "sellQuantity" : "19.75",
+      "profit" : "1092",
+      "rate" : "26.75"
+    } ],
+    "usTotal" : "19.5",
+    "usRows" : [ {
+      "date" : "2026-12-01",
+      "sellQuantity" : "1049",
+      "profit" : "25.5",
+      "rate" : "26.5"
+    }, {
+      "date" : "2026-11-30",
+      "sellQuantity" : "1050",
+      "profit" : "25.75",
+      "rate" : "26.75"
+    } ],
+    "truncated" : false
+  }
+}

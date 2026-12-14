@@ -1,0 +1,38 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": [
+    {
+      "iem_cd": "005930",
+      "bsop_hour": "093015",
+      "open": 1014,
+      "high": 1021,
+      "low": 1028,
+      "stck_prpr": 1035,
+      "prdy_vrss_sign": "2",
+      "prdy_vrss": 1049,
+      "prdy_ctrt": 20.5,
+      "acml_vol": 21.5,
+      "cntg_vol": 22.5,
+      "cntg_tr_pbmn": 23.5,
+      "askp1": 1084,
+      "bidp1": 1091
+    },
+    {
+      "iem_cd": "000660",
+      "bsop_hour": "093014",
+      "open": 1015,
+      "high": 1022,
+      "low": 1029,
+      "stck_prpr": 1036,
+      "prdy_vrss_sign": "5",
+      "prdy_vrss": 1050,
+      "prdy_ctrt": 20.75,
+      "acml_vol": 21.75,
+      "cntg_vol": 22.75,
+      "cntg_tr_pbmn": 23.75,
+      "askp1": 1085,
+      "bidp1": 1092
+    }
+  ]
+}

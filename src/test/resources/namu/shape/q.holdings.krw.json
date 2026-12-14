@@ -1,0 +1,119 @@
+{
+  "scenario" : "q.holdings.krw",
+  "responses" : [ {
+    "operationId" : "commonAcctInfo",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "cust_no" : "000123456",
+      "Output_0" : [ {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      }, {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      } ]
+    }
+  }, {
+    "operationId" : "krstockInquiryBalance",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "Output_0" : {
+        "dca" : 1000,
+        "nxt_dd_dca" : 1007,
+        "nxt2_dd_dca" : 1014,
+        "drn_pbl_amt" : 1021,
+        "mgg_rt" : 16.5,
+        "nas_amt" : 1035,
+        "tot_aet_amt" : 1042,
+        "tot_byn_amt" : 1049,
+        "tot_eal_amt" : 1056,
+        "tot_eal_pls" : 1063,
+        "pft_rt" : 22.5,
+        "rba" : 1077,
+        "int_ny_pmt_amt" : 1084,
+        "ny_rdp_amt" : 1091,
+        "ect_lga" : 1098,
+        "lon_amt" : 1105,
+        "sba_amt" : 1112,
+        "orr_pbl_amt2" : 1119,
+        "orr_pbl_amt3" : 1126,
+        "orr_pbl_amt4" : 1133,
+        "slo_mgg_amt" : 1140,
+        "csh_wtm" : 1147,
+        "sba_wtm" : 1154,
+        "sll_edn_amt" : 1161,
+        "cfd_pdt_tp_nm" : "신용상품유형명",
+        "act_atv_tp_dtl_cd" : "2"
+      },
+      "Output_1" : [ {
+        "iem_nm" : "종목명",
+        "iem_cd" : "005930",
+        "tp_cd_nm" : "유형코드명",
+        "itg_bnc_qty" : 15.5,
+        "ny_stl_qty" : 16.5,
+        "rsdl_qty" : 17.5,
+        "phs_pr" : 1042,
+        "now_pr" : 1049,
+        "eal_amt" : 1056,
+        "eal_pls_amt" : 1063,
+        "sll_amt" : 1070,
+        "sll_pls_amt" : 1077,
+        "pft_rt" : 24.5,
+        "lon_byn_dt" : "20261201",
+        "xrn_dt" : "20261201",
+        "wtm_rt" : "증거금율",
+        "lon_bnc_amt" : 1112
+      }, {
+        "iem_nm" : "종목명 2",
+        "iem_cd" : "000660",
+        "tp_cd_nm" : "유형코드명 2",
+        "itg_bnc_qty" : 15.75,
+        "ny_stl_qty" : 16.75,
+        "rsdl_qty" : 17.75,
+        "phs_pr" : 1043,
+        "now_pr" : 1050,
+        "eal_amt" : 1057,
+        "eal_pls_amt" : 1064,
+        "sll_amt" : 1071,
+        "sll_pls_amt" : 1078,
+        "pft_rt" : 24.75,
+        "lon_byn_dt" : "20261130",
+        "xrn_dt" : "20261130",
+        "wtm_rt" : "증거금율 2",
+        "lon_bnc_amt" : 1113
+      } ]
+    }
+  } ],
+  "result" : {
+    "accountNo" : "20212345678",
+    "currency" : "KRW",
+    "totalEvalAmount" : "1056",
+    "totalProfitLoss" : "1063",
+    "profitRate" : "22.5",
+    "items" : [ {
+      "symbol" : "005930",
+      "name" : "종목명",
+      "quantity" : "15.5",
+      "avgPrice" : "1042",
+      "currentPrice" : "1049",
+      "evalAmount" : "1056",
+      "profitLoss" : "1063",
+      "sellableQuantity" : null
+    }, {
+      "symbol" : "000660",
+      "name" : "종목명 2",
+      "quantity" : "15.75",
+      "avgPrice" : "1043",
+      "currentPrice" : "1050",
+      "evalAmount" : "1057",
+      "profitLoss" : "1064",
+      "sellableQuantity" : null
+    } ],
+    "deposit" : "1000",
+    "orderableAmount" : "1133"
+  }
+}

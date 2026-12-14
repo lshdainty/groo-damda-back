@@ -1,0 +1,46 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": {
+    "fc_orr_pbl_amt3": 12.5,
+    "cro_sby_stl_amt": 1007,
+    "cro_sby_act_yn": "Y",
+    "lmt_amt": 1021,
+    "lmt_use_amt": 1028,
+    "rmn_lmt_amt": 1035
+  },
+  "Output_1": [
+    {
+      "cur_cd": "USD",
+      "fc_dca": 13.5,
+      "fc_mgg_amt": 14.5,
+      "ose_trd_tax": 15.5,
+      "fc_ato_re_sby_obj_amt": 16.5,
+      "fc_orr_pbl_amt": 17.5,
+      "aly_xcg_rt": 18.5,
+      "orr_pbl_amt_csh": 1049,
+      "cnv_rt": 20.5,
+      "krw_tsl_cro_pbl_amt": 1063,
+      "trd_cur_cro_pbl_amt": 22.5,
+      "fc_orr_pbl_amt1": 23.5,
+      "fc_orr_pbl_amt2": 24.5,
+      "trd_cur_cro_use_amt": 25.5
+    },
+    {
+      "cur_cd": "USD",
+      "fc_dca": 13.75,
+      "fc_mgg_amt": 14.75,
+      "ose_trd_tax": 15.75,
+      "fc_ato_re_sby_obj_amt": 16.75,
+      "fc_orr_pbl_amt": 17.75,
+      "aly_xcg_rt": 18.75,
+      "orr_pbl_amt_csh": 1050,
+      "cnv_rt": 20.75,
+      "krw_tsl_cro_pbl_amt": 1064,
+      "trd_cur_cro_pbl_amt": 22.75,
+      "fc_orr_pbl_amt1": 23.75,
+      "fc_orr_pbl_amt2": 24.75,
+      "trd_cur_cro_use_amt": 25.75
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": [
+    {
+      "iem_cd": "AAPL",
+      "iem_nm": "종목명",
+      "byn_qty": 1014,
+      "byn_uit_pr": 15.5,
+      "fc_byn_amt1": 16.5,
+      "sll_qty": 1035,
+      "sll_uit_pr": 18.5,
+      "fc_sll_amt": 19.5,
+      "fc_sby_pls": 20.5,
+      "fc_sby_pft_rt": 21.5,
+      "fc_sdr_xps": 22.5,
+      "fc_rzt_pls": 23.5,
+      "fc_rzt_pft_rt": 24.5
+    },
+    {
+      "iem_cd": "MSFT",
+      "iem_nm": "종목명 2",
+      "byn_qty": 1015,
+      "byn_uit_pr": 15.75,
+      "fc_byn_amt1": 16.75,
+      "sll_qty": 1036,
+      "sll_uit_pr": 18.75,
+      "fc_sll_amt": 19.75,
+      "fc_sby_pls": 20.75,
+      "fc_sby_pft_rt": 21.75,
+      "fc_sdr_xps": 22.75,
+      "fc_rzt_pls": 23.75,
+      "fc_rzt_pft_rt": 24.75
+    }
+  ]
+}

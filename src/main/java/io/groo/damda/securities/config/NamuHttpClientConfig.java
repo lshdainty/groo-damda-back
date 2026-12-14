@@ -1,14 +1,17 @@
 package io.groo.damda.securities.config;
 
 import io.groo.damda.common.time.Sleeper;
+import io.groo.damda.namu.client.NamuJson;
 import io.groo.damda.securities.client.ratelimit.SlidingWindowRateLimiter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.DefaultUriBuilderFactory;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -67,6 +70,10 @@ public class NamuHttpClientConfig {
         factory.setReadTimeout(namuProperties.getReadTimeout());
 
         RestTemplate restTemplate = new RestTemplate(factory);
+        // JSON 변환기만 나무용 설정으로 바꾼다(객체/배열 혼동 · 문자열 숫자를 너그럽게) — 이유는 NamuJson 주석.
+        restTemplate.getMessageConverters().replaceAll(c -> c instanceof JacksonJsonHttpMessageConverter
+            ? new JacksonJsonHttpMessageConverter(NamuJson.configure(JsonMapper.builder()))
+            : c);
         // baseUrl 이 비어 있어도 빈 생성 자체는 막지 않는다(미설정 시 호출 시점에 가드).
         if (baseUrl != null && !baseUrl.isBlank()) {
             restTemplate.setUriTemplateHandler(new DefaultUriBuilderFactory(baseUrl));

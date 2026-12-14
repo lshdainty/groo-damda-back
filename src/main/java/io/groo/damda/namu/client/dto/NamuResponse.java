@@ -1,5 +1,8 @@
 package io.groo.damda.namu.client.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -9,8 +12,8 @@ import java.util.Set;
  * 성공 여부는 응답 본문으로만 알 수 있다. 상태코드만 보고 성공으로 넘기면 실패 응답이
  * "조회 결과 없음" 으로 둔갑해 화면이 조용히 빈다.
  *
- * <p>봉투가 셋인 이유는 페이로드 개수다 — 조회에 따라 {@code Output_0} 하나만 오기도 하고
- * (시세), 요약({@code Output_0}) + 목록({@code Output_1})으로 나뉘어 오기도 한다(잔고).
+ * <p>구현은 L1 원본 봉투({@code namu.api.dto.Namu*ApiDto.*Response})다 — API 마다 블록 구성(객체/배열 · 개수)이
+ * 달라 봉투도 API 마다 하나씩이다.
  *
  * <h2>성공 코드가 {@code 00000} 하나가 아니다</h2>
  *
@@ -35,8 +38,8 @@ import java.util.Set;
  *
  * <p><b>{@code 00165}·{@code 00218} 과 헷갈리면 안 된다.</b> 그 둘은 연속조회({@code cts})
  * 계속 신호이지 성공 코드가 아니다 — 숫자만 가깝다. 블록이 함께 오면 {@link #hasPayload()} 로 성공이지만
- * "다음 쪽이 있다" 는 뜻이므로, 실현손익 · 권리 조회({@code NamuAccountDetailQueryServiceImpl})는 이 코드를
- * 보면 <b>잘렸다고 표시</b>한다({@link #CONTINUATION_CODES}). 헤더({@code cts})로 알리는 쪽은 따라간다.
+ * "다음 쪽이 있다" 는 뜻이므로, 연속조회 반복기({@code ContinuationPager#NAMU_CONTINUATION_CODES})가 이 코드를
+ * 보면 <b>잘렸다고 표시</b>한다. 헤더({@code cts})로 알리는 쪽은 따라간다.
  *
  * <h2>문서 개정(2026-10-15) — 블록 유무가 먼저다</h2>
  *
@@ -61,9 +64,6 @@ public interface NamuResponse {
      * {@code DEFAULT_SUCCESS_CODES} 와 같다.
      */
     Set<String> SUCCESS_CODES = Set.of(SUCCESS, "00166", "00221", "13578");
-
-    /** 헤더 없이 응답코드로만 "연속조회가 있다" 고 알리는 코드(문서: 00165 · 00218). */
-    Set<String> CONTINUATION_CODES = Set.of("00165", "00218");
 
     /** 코드 목록에 없는 미지의 정상코드를 건지는 2차 방어. */
     String SUCCESS_MESSAGE = "완료";
@@ -104,6 +104,7 @@ public interface NamuResponse {
      * <p>코드가 아예 없는(null) 응답에 블록도 없으면 실패로 본다. 공식 SDK 는 "판정 대상 아님"
      * 으로 성공 처리하지만, 우리 봉투에서 그건 나무 응답이 아닌 무언가를 읽었다는 뜻에 가깝다.
      */
+    @JsonIgnore // 판정이지 응답 칸이 아니다 — 원본 봉투를 다시 JSON 으로 쓸 때 "success" 가 끼지 않게
     default boolean isSuccess() {
         if (hasPayload()) {
             return true;
@@ -114,5 +115,10 @@ public interface NamuResponse {
         }
         String message = effectiveMessage();
         return code != null && message != null && message.contains(SUCCESS_MESSAGE);
+    }
+
+    /** 배열 블록 — 데이터가 없어 블록이 안 왔으면(null) 빈 목록. */
+    static <T> List<T> rows(List<T> block) {
+        return block == null ? List.of() : block;
     }
 }

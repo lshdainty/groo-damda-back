@@ -1,0 +1,26 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": {
+    "fc_dca": 12.5,
+    "mgg_fc_amt": 13.5,
+    "csh_wtm": 14.5,
+    "re_use_obj_amt": 15.5,
+    "re_use_rtr_use_amt": 16.5,
+    "ect_use_amt": 17.5,
+    "orr_pbl_amt": 18.5,
+    "wtm_cur_cd": "2",
+    "hld_qty": 1056,
+    "orr_pbl_qty": 1063,
+    "sll_pbl_qty": 1070,
+    "sll_pbl_qty1": 1077,
+    "byn_cns_qty": 1084,
+    "sll_cns_qty": 1091,
+    "sll_orr_qty": 1098,
+    "dps_rsc_qty": 1105,
+    "byn_pbl_qty": 1112,
+    "max_pbl_amt": 29.5,
+    "max_pbl_qty": 1126,
+    "csh_wtm_rt": 31.5
+  }
+}

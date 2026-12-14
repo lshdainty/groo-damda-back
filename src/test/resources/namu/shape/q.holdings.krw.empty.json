@@ -1,0 +1,36 @@
+{
+  "scenario" : "q.holdings.krw.empty",
+  "responses" : [ {
+    "operationId" : "commonAcctInfo",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "cust_no" : "000123456",
+      "Output_0" : [ {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      }, {
+        "acct_no" : "20212345678",
+        "acct_type" : "01"
+      } ]
+    }
+  }, {
+    "operationId" : "krstockInquiryBalance",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "13578",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다."
+    }
+  } ],
+  "result" : {
+    "accountNo" : "20212345678",
+    "currency" : "KRW",
+    "totalEvalAmount" : "0",
+    "totalProfitLoss" : "0",
+    "profitRate" : "0",
+    "items" : [ ],
+    "deposit" : null,
+    "orderableAmount" : null
+  }
+}

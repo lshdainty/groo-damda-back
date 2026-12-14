@@ -1,5 +1,6 @@
 package io.groo.damda.namu.service;
 
+import io.groo.damda.namu.api.NamuL1Apis;
 import io.groo.damda.namu.client.NamuHttpClient;
 import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
@@ -22,6 +23,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.client.ResponseActions;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.Clock;
 import java.util.List;
 
 import static org.mockito.BDDMockito.given;
@@ -69,6 +71,35 @@ final class NamuUpstreamFixture {
         RestTemplate restTemplate = new NamuHttpClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
         client = new NamuHttpClient(restTemplate, tokenManagers, properties, limiter);
+    }
+
+    /** 진짜 L1 API 여섯 개 — {@link #client} 위에 선다. */
+    NamuL1Apis apis() {
+        return NamuL1Apis.of(client);
+    }
+
+    /** 이 가짜 상류에 붙은 시세 · 계좌 서비스. */
+    NamuQueryServiceImpl queryService(Clock clock) {
+        return queryService(client, resolver, properties, clock);
+    }
+
+    /** 다른 클라이언트(유량 · 토큰을 따로 꾸민 것) 위에 시세 · 계좌 서비스를 세운다. */
+    static NamuQueryServiceImpl queryService(NamuHttpClient client, StockMasterResolver resolver,
+                                             NamuProperties properties, Clock clock) {
+        NamuL1Apis a = NamuL1Apis.of(client);
+        return new NamuQueryServiceImpl(a.common(), a.krQuote(), a.krInquiry(), a.gbQuote(), a.gbInquiry(),
+            resolver, properties, clock);
+    }
+
+    NamuMarketQueryServiceImpl marketService(NamuQueryService namuQueryService, Clock clock) {
+        NamuL1Apis a = apis();
+        return new NamuMarketQueryServiceImpl(a.krQuote(), a.gbQuote(), a.gbInquiry(), resolver, properties,
+            namuQueryService, clock);
+    }
+
+    NamuAccountDetailQueryServiceImpl accountDetailService(NamuQueryService namuQueryService, Clock clock) {
+        NamuL1Apis a = apis();
+        return new NamuAccountDetailQueryServiceImpl(a.common(), a.krInquiry(), namuQueryService, properties, clock);
     }
 
     ResponseActions expect(String path) {

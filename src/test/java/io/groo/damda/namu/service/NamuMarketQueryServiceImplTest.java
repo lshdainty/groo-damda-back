@@ -52,7 +52,7 @@ class NamuMarketQueryServiceImplTest {
         up = new NamuUpstreamFixture(USER, OTHER);
         namuQueryService = org.mockito.Mockito.mock(NamuQueryService.class);
         org.mockito.BDDMockito.given(namuQueryService.resolveAccountNo(USER, null)).willReturn("33333333301");
-        sut = new NamuMarketQueryServiceImpl(up.client, up.resolver, up.properties, namuQueryService, CLOCK);
+        sut = up.marketService(namuQueryService, CLOCK);
     }
 
     /** 국내 현재가 응답 — 문서 칸 이름 그대로. 호가는 1 · 2단만, VI 칸은 Output_2. */
@@ -343,8 +343,7 @@ class NamuMarketQueryServiceImplTest {
 
             // 시간외 가격이 0 이면 3(주간거래)이어도 줄을 안 그린다 — 다른 사용자 키로 캐시를 피한다.
             NamuUpstreamFixture other = new NamuUpstreamFixture(USER);
-            NamuMarketQueryServiceImpl impl = new NamuMarketQueryServiceImpl(other.client, other.resolver,
-                other.properties, namuQueryService, CLOCK);
+            NamuMarketQueryServiceImpl impl = other.marketService(namuQueryService, CLOCK);
             other.expect(GB_CURRENT).andRespond(withSuccess(GB_JSON.formatted("3", "0"),
                 org.springframework.http.MediaType.APPLICATION_JSON));
             assertThat(impl.getGbQuote(USER, "MOA").extendedSession()).isNull();
@@ -416,8 +415,13 @@ class NamuMarketQueryServiceImplTest {
             assertThat(types(null, null)).isEmpty();
         }
 
+        /** 현재가 Output_0 · Output_2 의 칸(문서 이름 → 값)으로 경고 이름표를 만든다. 없는 칸은 null. */
         private List<String> types(Map<String, String> quote, Map<String, String> vi) {
-            return NamuMarketCodes.krWarnings(quote, vi).stream().map(TossStockDto.StockWarning::warningType).toList();
+            Map<String, String> q = quote == null ? Map.of() : quote;
+            String viType = vi == null ? null : vi.get("vi_type_code");
+            return NamuMarketCodes.krWarnings(q.get("invt_epmd_yn"), q.get("mrkt_alrm_code"), q.get("short_over_code"),
+                    q.get("sltr_yn"), viType)
+                .stream().map(TossStockDto.StockWarning::warningType).toList();
         }
     }
 

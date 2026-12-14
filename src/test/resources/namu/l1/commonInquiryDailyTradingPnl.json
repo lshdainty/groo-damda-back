@@ -1,0 +1,42 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": [
+    {
+      "orr_dt": "20261201",
+      "sby_dit_cd": "2",
+      "sby_dit_cd_nm": "매매구분코드명",
+      "dcp_cns_qty": 15.5,
+      "sby_uit_pr": 16.5,
+      "fc_sby_cns_amt": 17.5,
+      "fc_sby_fee": 18.5,
+      "fc_sby_trd_tax": 19.5,
+      "lon_int_fc_tsl_amt": 20.5,
+      "sdr_xps": 21.5,
+      "sby_pls_amt": 22.5,
+      "sby_pls_rt": 23.5,
+      "rzt_pls_amt": 24.5,
+      "rzt_pls_pft_rt": 25.5,
+      "fc_phs_amt": 26.5,
+      "fc_phs_fee": 27.5
+    },
+    {
+      "orr_dt": "20261130",
+      "sby_dit_cd": "5",
+      "sby_dit_cd_nm": "매매구분코드명 2",
+      "dcp_cns_qty": 15.75,
+      "sby_uit_pr": 16.75,
+      "fc_sby_cns_amt": 17.75,
+      "fc_sby_fee": 18.75,
+      "fc_sby_trd_tax": 19.75,
+      "lon_int_fc_tsl_amt": 20.75,
+      "sdr_xps": 21.75,
+      "sby_pls_amt": 22.75,
+      "sby_pls_rt": 23.75,
+      "rzt_pls_amt": 24.75,
+      "rzt_pls_pft_rt": 25.75,
+      "fc_phs_amt": 26.75,
+      "fc_phs_fee": 27.75
+    }
+  ]
+}

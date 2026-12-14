@@ -1,0 +1,32 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": [
+    {
+      "iem_cd": "005930",
+      "bsop_hour": "093015",
+      "stck_prpr": 1014,
+      "prdy_vrss_sign": "2",
+      "prdy_vrss": 1028,
+      "prdy_ctrt": 17.5,
+      "cntg_vol": 18.5,
+      "askp1": 1049,
+      "bidp1": 1056,
+      "askp_rsqn1": 21.5,
+      "bidp_rsqn1": 22.5
+    },
+    {
+      "iem_cd": "000660",
+      "bsop_hour": "093014",
+      "stck_prpr": 1015,
+      "prdy_vrss_sign": "5",
+      "prdy_vrss": 1029,
+      "prdy_ctrt": 17.75,
+      "cntg_vol": 18.75,
+      "askp1": 1050,
+      "bidp1": 1057,
+      "askp_rsqn1": 21.75,
+      "bidp_rsqn1": 22.75
+    }
+  ]
+}

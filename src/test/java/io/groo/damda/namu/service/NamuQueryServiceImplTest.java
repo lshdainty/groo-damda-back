@@ -6,10 +6,14 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.groo.core.exception.InvalidValueException;
 import io.groo.damda.common.exception.DeskErrorCode;
+import io.groo.damda.namu.api.dto.NamuCommonApiDto;
+import io.groo.damda.namu.api.dto.NamuGbStockInquiryApiDto;
+import io.groo.damda.namu.api.dto.NamuGbStockQuoteApiDto;
+import io.groo.damda.namu.api.dto.NamuKrStockInquiryApiDto;
+import io.groo.damda.namu.api.dto.NamuKrStockQuoteApiDto;
 import io.groo.damda.namu.client.NamuHttpClient;
-import io.groo.damda.namu.client.dto.NamuPagedEnvelope;
+import io.groo.damda.namu.client.NamuJson;
 import io.groo.damda.namu.dto.NamuAccountDto;
-import io.groo.damda.namu.dto.NamuMarketDto;
 import io.groo.damda.namu.dto.NamuQuoteDto;
 import io.groo.damda.securities.service.dto.PriceQuote;
 import io.groo.damda.securities.service.dto.InstrumentRef;
@@ -34,9 +38,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.ParameterizedTypeReference;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -82,25 +88,94 @@ class NamuQueryServiceImplTest {
     private NamuQueryServiceImpl serviceFor(NamuEnvironment environment) {
         NamuProperties properties = new NamuProperties();
         properties.setEnvironment(environment);
-        return new NamuQueryServiceImpl(namuHttpClient,
+        return NamuUpstreamFixture.queryService(namuHttpClient,
             new StockMasterResolver(stockMasterRepository), properties, clock);
     }
 
+    // === 가짜 L1 응답 — 운영과 같은 나무 매퍼로 문서 필드 이름의 맵에서 만든다(레코드 칸이 수십 개라 손으로 못 만든다) ===
+
+    private static final JsonMapper NAMU = NamuJson.configure(JsonMapper.builder()).build();
+
+    /** 칸 이름 · 값 쌍 → 맵. null 값도 싣는다(그 칸이 비어 온 응답). */
+    private static Map<String, Object> row(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) {
+            m.put((String) kv[i], kv[i + 1]);
+        }
+        return m;
+    }
+
+    private static <R> R namu(Class<R> type, Object... blocks) {
+        Map<String, Object> body = row(blocks);
+        body.put("rsp_cd", "00000");
+        body.put("rsp_msg", "ok");
+        return NAMU.convertValue(body, type);
+    }
+
+    /** 국내 현재가 — 예전 시험의 칸 순서(현재가 · 전일종가 · 부호 · 전일대비 · 등락률 · 장 상태) 그대로. */
+    private static NamuKrStockQuoteApiDto.CurrentPriceResponse krPrice(String price, String previousClose,
+                                                                    String sign, String change, String rate,
+                                                                    String marketStatus) {
+        return namu(NamuKrStockQuoteApiDto.CurrentPriceResponse.class, "Output_0", row("stck_prpr", price,
+            "stck_prdy_clpr", previousClose, "prdy_vrss_sign", sign, "prdy_vrss", change, "prdy_ctrt", rate,
+            "market_status", marketStatus));
+    }
+
+    /** 해외 현재가 — 현재가 · 기준가 · 부호 · 대비 · 등락률 · 통화 · 원화환산환율 · 시장 구분. */
+    private static NamuGbStockQuoteApiDto.CurrentResponse gbPrice(String price, String previousClose, String sign,
+                                                               String change, String rate, String currency,
+                                                               String fxRate, String marketPeriod) {
+        return namu(NamuGbStockQuoteApiDto.CurrentResponse.class, "Output_0", row("trdprc", price,
+            "base_prc", previousClose, "netchng_cls", sign, "netchng", change, "pctchng", rate,
+            "currency_unit", currency, "currency_prc", fxRate, "marketperiod_cls", marketPeriod));
+    }
+
+    private static Map<String, Object> krSummary(String totalAsset, String totalBuy, String totalEval,
+                                                 String totalPl, String rate, String deposit, String orderable) {
+        return row("tot_aet_amt", totalAsset, "tot_byn_amt", totalBuy, "tot_eal_amt", totalEval,
+            "tot_eal_pls", totalPl, "pft_rt", rate, "dca", deposit, "orr_pbl_amt4", orderable);
+    }
+
+    private static Map<String, Object> krHolding(String symbol, String name, String qty, String avg, String now,
+                                                 String eval, String pl) {
+        return row("iem_cd", symbol, "iem_nm", name, "itg_bnc_qty", qty, "phs_pr", avg, "now_pr", now,
+            "eal_amt", eval, "eal_pls_amt", pl);
+    }
+
+    private static Map<String, Object> gbSummary(String totalAsset, String eval, String pl, String rate) {
+        return row("tot_aet_amt", totalAsset, "fc_eal_amt", eval, "fc_eal_pls_amt", pl, "pft_rt", rate);
+    }
+
+    private static Map<String, Object> gbHolding(String symbol, String name, String qty, String avg, String now,
+                                                 String eval, String pl, String evalKrw, String currency,
+                                                 String fxRate, String sellable) {
+        return row("iem_cd", symbol, "iem_nm", name, "cns_bse_bnc_qty", qty, "fc_avg_phs_pr", avg,
+            "fc_sec_end_pr", now, "fc_eal_amt", eval, "fc_eal_pls_amt", pl, "krw_eal_amt", evalKrw,
+            "cur_cd", currency, "tdt_sby_bse_xcg_rt", fxRate, "sll_pbl_qty1", sellable);
+    }
+
+    /** L1 요청 레코드 → 문서 이름의 맵(본문 {@code Input_0} 과 같은 모양). */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asInput(Object request) {
+        return NAMU.convertValue(request, Map.class);
+    }
+
     private void givenAccounts(NamuAccountDto.Account... accounts) {
-        given(namuHttpClient.<NamuAccountDto.Account>postList(eq(USER), eq("/n2/acctinfo"), any(), any()))
-            .willReturn(List.of(accounts));
+        given(namuHttpClient.call(eq(USER), eq("/n2/acctinfo"), any(), any()))
+            .willReturn(namu(NamuCommonApiDto.AcctInfoResponse.class, "Output_0", Arrays.stream(accounts)
+                .map(a -> row("acct_no", a.accountNo(), "acct_type", a.accountType())).toList()));
     }
 
-    private void givenKrBalance(NamuAccountDto.KrBalanceSummary summary, NamuAccountDto.KrHolding... items) {
-        given(namuHttpClient.<NamuPagedEnvelope<NamuAccountDto.KrBalanceSummary, NamuAccountDto.KrHolding>>exchange(
-                eq(USER), eq("/krstock/inquiry/v1/balance"), any(), any(ParameterizedTypeReference.class)))
-            .willReturn(new NamuPagedEnvelope<>("00000", "ok", summary, List.of(items), null));
+    private void givenKrBalance(Map<String, Object> summary, Map<?, ?>... items) {
+        given(namuHttpClient.callPage(eq(USER), eq("/krstock/inquiry/v1/balance"), any(), any(), any()))
+            .willReturn(new NamuHttpClient.NamuPage<>(namu(NamuKrStockInquiryApiDto.BalanceResponse.class,
+                "Output_0", summary, "Output_1", List.of(items)), null, null));
     }
 
-    private void givenGbBalance(NamuAccountDto.GbBalanceSummary summary, NamuAccountDto.GbHolding... items) {
-        given(namuHttpClient.<NamuPagedEnvelope<NamuAccountDto.GbBalanceSummary, NamuAccountDto.GbHolding>>exchange(
-                eq(USER), eq("/gbstock/inquiry/v1/balance"), any(), any(ParameterizedTypeReference.class)))
-            .willReturn(new NamuPagedEnvelope<>("00000", "ok", summary, List.of(items), null));
+    private void givenGbBalance(Map<String, Object> summary, Map<?, ?>... items) {
+        given(namuHttpClient.callPage(eq(USER), eq("/gbstock/inquiry/v1/balance"), any(), any(), any()))
+            .willReturn(new NamuHttpClient.NamuPage<>(namu(NamuGbStockInquiryApiDto.BalanceResponse.class,
+                "Output_0", summary, "Output_1", List.of(items)), null, null));
     }
 
     @Nested
@@ -119,16 +194,16 @@ class NamuQueryServiceImplTest {
         @DisplayName("같은 종목을 다시 물으면 캐시로 답한다 — 자산 화면이 10초마다 폴링한다")
         void secondCallHitsCache() {
             givenMaster("005930", "KR");
-            given(namuHttpClient.<NamuMarketDto.KrPrice>postObject(
+            given(namuHttpClient.call(
                     eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
-                .willReturn(new NamuMarketDto.KrPrice("70000", "69500", "2", "500", "0.72", null));
+                .willReturn(krPrice("70000", "69500", "2", "500", "0.72", null));
 
             List<InstrumentRef> refs = List.of(InstrumentRef.of("005930"));
             assertThat(sut.getPrices(USER, refs)).hasSize(1);
             assertThat(sut.getPrices(USER, refs)).hasSize(1);
 
             // 업스트림은 한 번만 갔다 — 나무엔 다건 시세 API 가 없어 이게 중요하다.
-            verify(namuHttpClient, times(1)).postObject(
+            verify(namuHttpClient, times(1)).call(
                 eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any());
         }
 
@@ -136,15 +211,15 @@ class NamuQueryServiceImplTest {
         @DisplayName("사용자가 다르면 캐시를 공유하지 않는다 — 남의 키로 받은 시세다")
         void cacheIsPerUser() {
             givenMaster("005930", "KR");
-            given(namuHttpClient.<NamuMarketDto.KrPrice>postObject(
+            given(namuHttpClient.call(
                     any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
-                .willReturn(new NamuMarketDto.KrPrice("70000", "69500", "2", "500", "0.72", null));
+                .willReturn(krPrice("70000", "69500", "2", "500", "0.72", null));
 
             List<InstrumentRef> refs = List.of(InstrumentRef.of("005930"));
             sut.getPrices(USER, refs);
             sut.getPrices(USER + 1, refs);
 
-            verify(namuHttpClient, times(2)).postObject(
+            verify(namuHttpClient, times(2)).call(
                 any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any(), any());
         }
 
@@ -153,10 +228,10 @@ class NamuQueryServiceImplTest {
         void oneFailureDoesNotSinkTheBatch() {
             givenMaster("005930", "KR");
             givenMaster("000660", "KR");
-            given(namuHttpClient.<NamuMarketDto.KrPrice>postObject(
+            given(namuHttpClient.call(
                     eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
                 .willThrow(new IllegalStateException("boom"))
-                .willReturn(new NamuMarketDto.KrPrice("120000", "119000", "2", "1000", "0.84", null));
+                .willReturn(krPrice("120000", "119000", "2", "1000", "0.84", null));
 
             assertThat(sut.getPrices(USER,
                 List.of(InstrumentRef.of("005930"), InstrumentRef.of("000660")))).hasSize(1);
@@ -168,7 +243,7 @@ class NamuQueryServiceImplTest {
             given(stockMasterRepository.findAllActiveBySymbol("NOPE")).willReturn(List.of());
 
             assertThat(sut.getPrices(USER, List.of(InstrumentRef.of("NOPE")))).isEmpty();
-            verify(namuHttpClient, never()).postObject(any(Long.class), any(), any(), any(), any());
+            verify(namuHttpClient, never()).call(any(Long.class), any(), any(), any(), any());
         }
     }
 
@@ -190,16 +265,16 @@ class NamuQueryServiceImplTest {
                     StockMarket.KOSPI, sym, null, null, sym, sym, StockSecurityType.STOCK, "KRW"));
                 given(stockMasterRepository.findAllActiveBySymbol(sym)).willReturn(List.of(stock));
             }
-            given(namuHttpClient.<NamuMarketDto.KrPrice>postObject(eq(USER), eq(KR_PATH), any(), any(), any()))
+            given(namuHttpClient.call(eq(USER), eq(KR_PATH), any(), any(), any()))
                 .willAnswer(inv -> {
-                    Map<String, ?> input = inv.getArgument(2);
-                    String sym = (String) input.get("iem_cd");
+                    NamuKrStockQuoteApiDto.CurrentPriceRequest input = inv.getArgument(2);
+                    String sym = input.iem_cd();
                     called.add(sym);
                     Object r = script.get(sym);
                     if (r instanceof RuntimeException e) {
                         throw e;
                     }
-                    return new NamuMarketDto.KrPrice((String) r, "100", "2", "1", "1.0", "2");
+                    return krPrice((String) r, "100", "2", "1", "1.0", "2");
                 });
             appender = new ListAppender<>();
             appender.start();
@@ -324,7 +399,7 @@ class NamuQueryServiceImplTest {
             sut.getListQuotes(USER, refs("A"));
 
             ArgumentCaptor<java.time.Duration> wait = ArgumentCaptor.forClass(java.time.Duration.class);
-            verify(namuHttpClient).postObject(eq(USER), eq(KR_PATH), any(), any(), wait.capture());
+            verify(namuHttpClient).call(eq(USER), eq(KR_PATH), any(), any(), wait.capture());
             assertThat(wait.getValue()).isPositive().isLessThanOrEqualTo(java.time.Duration.ofMillis(4_000));
         }
 
@@ -354,12 +429,12 @@ class NamuQueryServiceImplTest {
         void carriesMarketState() {
             givenMaster("005930", StockMarket.KOSPI, "KRW");
             givenMaster("AAPL", StockMarket.NAS, "USD");
-            given(namuHttpClient.<NamuMarketDto.KrPrice>postObject(
+            given(namuHttpClient.call(
                     eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
-                .willReturn(new NamuMarketDto.KrPrice("70000", "69500", "2", "500", "0.72", "A"));
-            given(namuHttpClient.<NamuMarketDto.GbPrice>postObject(
+                .willReturn(krPrice("70000", "69500", "2", "500", "0.72", "A"));
+            given(namuHttpClient.call(
                     eq(USER), eq("/gbstock/quote/v1/current"), any(), any(), any()))
-                .willReturn(new NamuMarketDto.GbPrice("185.70", "184.00", "2", "1.70", "0.92", "USD", "1383.50", "3"));
+                .willReturn(gbPrice("185.70", "184.00", "2", "1.70", "0.92", "USD", "1383.50", "3"));
 
             List<NamuQuoteDto.ListQuote> quotes = sut.getListQuotes(USER,
                 List.of(InstrumentRef.of("005930"), InstrumentRef.of("AAPL")));
@@ -376,7 +451,7 @@ class NamuQueryServiceImplTest {
                 assertThat(p.symbol()).isEqualTo("005930");
                 assertThat(p.previousClose()).isEqualByComparingTo("69500");
             });
-            verify(namuHttpClient, times(1)).postObject(
+            verify(namuHttpClient, times(1)).call(
                 eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any());
         }
 
@@ -384,9 +459,9 @@ class NamuQueryServiceImplTest {
         @DisplayName("모르는 장 상태 코드는 null — 시장 띠가 그 시장을 그리지 않는다")
         void unknownStateIsNull() {
             givenMaster("005930", StockMarket.KOSPI, "KRW");
-            given(namuHttpClient.<NamuMarketDto.KrPrice>postObject(
+            given(namuHttpClient.call(
                     eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
-                .willReturn(new NamuMarketDto.KrPrice("70000", "69500", "2", "500", "0.72", "?"));
+                .willReturn(krPrice("70000", "69500", "2", "500", "0.72", "?"));
 
             assertThat(sut.getListQuotes(USER, List.of(InstrumentRef.of("005930"))))
                 .singleElement().extracting(NamuQuoteDto.ListQuote::marketState).isNull();
@@ -396,14 +471,14 @@ class NamuQueryServiceImplTest {
         @DisplayName("캐시 키에 사용자가 들어간다 — 사용자 둘이 같은 종목을 물으면 상류를 두 번 부른다")
         void cacheKeyContainsUser() {
             givenMaster("005930", StockMarket.KOSPI, "KRW");
-            given(namuHttpClient.<NamuMarketDto.KrPrice>postObject(
+            given(namuHttpClient.call(
                     any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
-                .willReturn(new NamuMarketDto.KrPrice("70000", "69500", "2", "500", "0.72", "1"));
+                .willReturn(krPrice("70000", "69500", "2", "500", "0.72", "1"));
 
             sut.getListQuotes(USER, List.of(InstrumentRef.of("005930")));
             sut.getListQuotes(USER + 1, List.of(InstrumentRef.of("005930")));
 
-            verify(namuHttpClient, times(2)).postObject(
+            verify(namuHttpClient, times(2)).call(
                 any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any(), any());
         }
     }
@@ -414,9 +489,9 @@ class NamuQueryServiceImplTest {
 
         @BeforeEach
         void givenPrice() {
-            given(namuHttpClient.<NamuMarketDto.KrPrice>postObject(
+            given(namuHttpClient.call(
                     eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any()))
-                .willReturn(new NamuMarketDto.KrPrice("70000", "69500", "5", "500", "0.72", null));
+                .willReturn(krPrice("70000", "69500", "5", "500", "0.72", null));
         }
 
         @Test
@@ -443,15 +518,14 @@ class NamuQueryServiceImplTest {
             assertThatThrownBy(() -> sut.getKrPrice(USER, "005930", "KOSPI"))
                 .isInstanceOf(InvalidValueException.class);
 
-            verify(namuHttpClient, never()).postObject(anyLong(), any(), any(), any());
+            verify(namuHttpClient, never()).call(anyLong(), any(), any(), any());
         }
 
-        @SuppressWarnings("unchecked")
         private Map<String, Object> capturedBody() {
-            ArgumentCaptor<Map<String, Object>> body = ArgumentCaptor.forClass(Map.class);
-            verify(namuHttpClient).postObject(eq(USER), eq("/krstock/quote/v1/currentPrice"),
+            ArgumentCaptor<Object> body = ArgumentCaptor.forClass(Object.class);
+            verify(namuHttpClient).call(eq(USER), eq("/krstock/quote/v1/currentPrice"),
                 body.capture(), any());
-            return body.getValue();
+            return asInput(body.getValue());
         }
     }
 
@@ -459,8 +533,8 @@ class NamuQueryServiceImplTest {
     @DisplayName("시세 — 전일 종가")
     class PreviousClose {
 
-        private void givenKrPrice(NamuMarketDto.KrPrice p) {
-            given(namuHttpClient.<NamuMarketDto.KrPrice>postObject(
+        private void givenKrPrice(NamuKrStockQuoteApiDto.CurrentPriceResponse p) {
+            given(namuHttpClient.call(
                     eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any()))
                 .willReturn(p);
         }
@@ -469,7 +543,7 @@ class NamuQueryServiceImplTest {
         @DisplayName("응답의 전일 종가를 그대로 쓴다 — 전일대비로 역산하지 않는다")
         void usesDirectField() {
             // 부호코드를 '하락'(5)으로 줘도 전일 종가 필드가 이기는지 본다.
-            givenKrPrice(new NamuMarketDto.KrPrice("70000", "69500", "5", "500", "0.72", null));
+            givenKrPrice(krPrice("70000", "69500", "5", "500", "0.72", null));
 
             assertThat(sut.getKrPrice(USER, "005930", "KRX").previousClose())
                 .isEqualByComparingTo(new BigDecimal("69500"));
@@ -478,7 +552,7 @@ class NamuQueryServiceImplTest {
         @Test
         @DisplayName("전일 종가가 비면 전일대비로 역산한다 — 상승(2)이면 현재가에서 뺀다")
         void fallsBackToSignedChange() {
-            givenKrPrice(new NamuMarketDto.KrPrice("70000", "", "2", "500", "0.72", null));
+            givenKrPrice(krPrice("70000", "", "2", "500", "0.72", null));
 
             assertThat(sut.getKrPrice(USER, "005930", "KRX").previousClose())
                 .isEqualByComparingTo(new BigDecimal("69500"));
@@ -487,7 +561,7 @@ class NamuQueryServiceImplTest {
         @Test
         @DisplayName("하락(5)이면 현재가에 더한다")
         void fallbackHandlesDown() {
-            givenKrPrice(new NamuMarketDto.KrPrice("70000", null, "5", "500", "-0.71", null));
+            givenKrPrice(krPrice("70000", null, "5", "500", "-0.71", null));
 
             assertThat(sut.getKrPrice(USER, "005930", "KRX").previousClose())
                 .isEqualByComparingTo(new BigDecimal("70500"));
@@ -496,7 +570,7 @@ class NamuQueryServiceImplTest {
         @Test
         @DisplayName("모르는 부호코드면 방향을 찍지 않고 비운다 — 찍었다 틀리면 등락이 뒤집힌다")
         void unknownSignYieldsNull() {
-            givenKrPrice(new NamuMarketDto.KrPrice("70000", null, "9", "500", "0.72", null));
+            givenKrPrice(krPrice("70000", null, "9", "500", "0.72", null));
 
             assertThat(sut.getKrPrice(USER, "005930", "KRX").previousClose()).isNull();
         }
@@ -504,9 +578,9 @@ class NamuQueryServiceImplTest {
         @Test
         @DisplayName("해외도 base_prc 를 그대로 쓰고 통화를 함께 싣는다")
         void overseasUsesBasePrice() {
-            given(namuHttpClient.<NamuMarketDto.GbPrice>postObject(
+            given(namuHttpClient.call(
                     eq(USER), eq("/gbstock/quote/v1/current"), any(), any()))
-                .willReturn(new NamuMarketDto.GbPrice("185.70", "184.00", "2", "1.70", "0.92", "USD", "1383.50", null));
+                .willReturn(gbPrice("185.70", "184.00", "2", "1.70", "0.92", "USD", "1383.50", null));
 
             PriceQuote q = sut.getGbPrice(USER, "AAPL");
 
@@ -524,8 +598,8 @@ class NamuQueryServiceImplTest {
         void domestic() {
             givenAccounts(NamuAccountDto.Account.of(ACCT, "01"));
             givenKrBalance(
-                new NamuAccountDto.KrBalanceSummary("1000000", "900000", "1000000", "100000", "11.1", "50000", "48000"),
-                new NamuAccountDto.KrHolding("005930", "삼성전자", "10", "65000", "70000", "700000", "50000"));
+                krSummary("1000000", "900000", "1000000", "100000", "11.1", "50000", "48000"),
+                krHolding("005930", "삼성전자", "10", "65000", "70000", "700000", "50000"));
 
             NamuAccountDto.Holdings h = sut.getHoldings(USER, null, "KRW");
 
@@ -545,18 +619,18 @@ class NamuQueryServiceImplTest {
         }
 
         @Test
-        @DisplayName("해외 — 한글명이 비면 영문명으로 채운다. 목록에 빈 칸이 남으면 안 된다")
-        void overseasFallsBackToEnglishName() {
+        @DisplayName("해외 — 한글명이 비면 null 이다. 영문명 칸은 문서(2026-12-03)에 없어 읽지 않는다")
+        void overseasBlankNameIsNull() {
             givenAccounts(NamuAccountDto.Account.of(ACCT, "01"));
             givenGbBalance(
-                new NamuAccountDto.GbBalanceSummary("2000000", "1500", "300", "20.0"),
-                new NamuAccountDto.GbHolding("AAPL", "", "APPLE INC", "5", "180", "185.7", "928.5", "50", "1284000", "USD", "1383.50", "5"));
+                gbSummary("2000000", "1500", "300", "20.0"),
+                gbHolding("AAPL", "", "5", "180", "185.7", "928.5", "50", "1284000", "USD", "1383.50", "5"));
 
             NamuAccountDto.Holdings h = sut.getHoldings(USER, ACCT, "USD");
 
             assertThat(h.currency()).isEqualTo("USD");
             assertThat(h.items()).singleElement()
-                .extracting(NamuAccountDto.HoldingItem::name).isEqualTo("APPLE INC");
+                .extracting(NamuAccountDto.HoldingItem::name).isNull();
             // 요약도 종목과 같은 외화 기준이어야 한다 — 원화 합을 섞으면 USD 를 붙여 보여주게 된다.
             assertThat(h.totalEvalAmount()).isEqualTo("1500");
             // 13b-0 — 미국은 매도가능수량(sll_pbl_qty1)을 싣고, 예수금·주문가능 칸은 없다.
@@ -629,7 +703,7 @@ class NamuQueryServiceImplTest {
                 .extracting(e -> ((InvalidValueException) e).getErrorCode())
                 .isEqualTo(DeskErrorCode.SECURITIES_ACCOUNT_ENVIRONMENT_UNAVAILABLE);
 
-            verify(namuHttpClient, never()).exchange(anyLong(), eq("/krstock/inquiry/v1/balance"), any(), any());
+            verify(namuHttpClient, never()).callPage(anyLong(), eq("/krstock/inquiry/v1/balance"), any(), any(), any());
         }
 
         @Test
@@ -651,7 +725,7 @@ class NamuQueryServiceImplTest {
                 .extracting(e -> ((InvalidValueException) e).getErrorCode())
                 .isEqualTo(DeskErrorCode.SECURITIES_ACCOUNT_ENVIRONMENT_MISMATCH);
 
-            verify(namuHttpClient, never()).exchange(anyLong(), eq("/krstock/inquiry/v1/balance"), any(), any());
+            verify(namuHttpClient, never()).callPage(anyLong(), eq("/krstock/inquiry/v1/balance"), any(), any(), any());
         }
 
         @Test
@@ -718,12 +792,11 @@ class NamuQueryServiceImplTest {
             assertThat(NamuQueryServiceImpl.maskAccountNo("  ")).isEqualTo("(없음)");
         }
 
-        @SuppressWarnings("unchecked")
         private Map<String, Object> capturedKrBalanceInput() {
-            ArgumentCaptor<Map<String, Object>> body = ArgumentCaptor.forClass(Map.class);
-            verify(namuHttpClient).exchange(eq(USER), eq("/krstock/inquiry/v1/balance"),
-                body.capture(), any(ParameterizedTypeReference.class));
-            return body.getValue();
+            ArgumentCaptor<Object> body = ArgumentCaptor.forClass(Object.class);
+            verify(namuHttpClient).callPage(eq(USER), eq("/krstock/inquiry/v1/balance"),
+                body.capture(), any(), any());
+            return asInput(body.getValue());
         }
 
         private ListAppender<ILoggingEvent> attachAppender() {
@@ -746,9 +819,9 @@ class NamuQueryServiceImplTest {
 
         /** 시세 폴백 스텁 — 해외 현재가의 {@code currency_prc} 가 2순위 환율이다. */
         private void givenGbQuote(String currencyUnit, String currencyPrc) {
-            given(namuHttpClient.<NamuMarketDto.GbPrice>postObject(
+            given(namuHttpClient.call(
                     eq(USER), eq("/gbstock/quote/v1/current"), any(), any()))
-                .willReturn(new NamuMarketDto.GbPrice("185.70", "184.00", "2", "1.70", "0.92",
+                .willReturn(gbPrice("185.70", "184.00", "2", "1.70", "0.92",
                     currencyUnit, currencyPrc, null));
         }
 
@@ -756,23 +829,23 @@ class NamuQueryServiceImplTest {
         @DisplayName("1순위 — 환율은 종목 행(Output_1)에서 읽는다. 계좌 요약엔 없다")
         void fromHoldingRow() {
             givenAccounts(NamuAccountDto.Account.of(ACCT, "01"));
-            givenGbBalance(new NamuAccountDto.GbBalanceSummary("0", "0", "0", "0"),
-                new NamuAccountDto.GbHolding("AAPL", "애플", "APPLE INC", "5", "180", "185.7",
+            givenGbBalance(gbSummary("0", "0", "0", "0"),
+                gbHolding("AAPL", "애플", "5", "180", "185.7",
                     "928.5", "28.5", "1284000", "USD", "1383.50", "5"));
 
             assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
 
             // 잔고가 줬으면 시세는 안 부른다 — 계좌 평가에 실제 적용된 값이 이긴다.
             then(namuHttpClient).should(never())
-                .postObject(eq(USER), eq("/gbstock/quote/v1/current"), any(), any());
+                .call(eq(USER), eq("/gbstock/quote/v1/current"), any(), any());
         }
 
         @Test
         @DisplayName("2순위 — 같은 통화 보유가 없으면 시세의 currency_prc 로 넘어간다")
         void fallsBackWhenCurrencyNotHeld() {
             givenAccounts(NamuAccountDto.Account.of(ACCT, "01"));
-            givenGbBalance(new NamuAccountDto.GbBalanceSummary("0", "0", "0", "0"),
-                new NamuAccountDto.GbHolding("7203", "도요타", "TOYOTA", "10", "2000", "2100",
+            givenGbBalance(gbSummary("0", "0", "0", "0"),
+                gbHolding("7203", "도요타", "10", "2000", "2100",
                     "21000", "1000", "200000", "JPY", "9.12", null));
             givenGbQuote("USD", "1381.20");
 
@@ -793,7 +866,7 @@ class NamuQueryServiceImplTest {
         void fallsBackWhenBalanceFails() {
             givenAccounts(NamuAccountDto.Account.of(ACCT, "01"));
             willThrow(new IllegalStateException("boom"))
-                .given(namuHttpClient).exchange(eq(USER), eq("/gbstock/inquiry/v1/balance"), any(), any());
+                .given(namuHttpClient).callPage(eq(USER), eq("/gbstock/inquiry/v1/balance"), any(), any(), any());
             givenGbQuote("USD", "1385.75");
 
             assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1385.75"));
@@ -834,6 +907,6 @@ class NamuQueryServiceImplTest {
         givenAccounts(NamuAccountDto.Account.of(ACCT, "01"));
 
         assertThat(sut.getAccounts(USER)).hasSize(1);
-        verify(namuHttpClient).postList(eq(USER), eq("/n2/acctinfo"), eq(Map.of()), any());
+        verify(namuHttpClient).call(eq(USER), eq("/n2/acctinfo"), eq(Map.of()), any());
     }
 }

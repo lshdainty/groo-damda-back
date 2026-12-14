@@ -1,0 +1,57 @@
+{
+  "scenario" : "m.gbExecutions",
+  "responses" : [ {
+    "operationId" : "gbstockQuoteExecutionTrend",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "Output_0" : [ {
+        "iem_cd" : "AAPL",
+        "trade_date" : "20261201",
+        "trade_time" : "093015",
+        "trdprc" : 15.5,
+        "netchng_cls" : "2",
+        "netchng" : 17.5,
+        "pctchng" : 18.5,
+        "turnover" : 19.5,
+        "fill_size" : 1056,
+        "acvol" : 1063,
+        "open_prc" : 22.5,
+        "high" : 23.5,
+        "low" : 24.5,
+        "best_ask1" : 25.5,
+        "best_bid1" : 26.5,
+        "cont_rate" : 27.5
+      }, {
+        "iem_cd" : "MSFT",
+        "trade_date" : "20261130",
+        "trade_time" : "093014",
+        "trdprc" : 15.75,
+        "netchng_cls" : "5",
+        "netchng" : 17.75,
+        "pctchng" : 18.75,
+        "turnover" : 19.75,
+        "fill_size" : 1057,
+        "acvol" : 1064,
+        "open_prc" : 22.75,
+        "high" : 23.75,
+        "low" : 24.75,
+        "best_ask1" : 25.75,
+        "best_bid1" : 26.75,
+        "cont_rate" : 27.75
+      } ]
+    }
+  } ],
+  "result" : [ {
+    "price" : "15.5",
+    "volume" : "1056",
+    "timestamp" : "2026-12-01T09:30:15-05:00",
+    "currency" : "USD"
+  }, {
+    "price" : "15.75",
+    "volume" : "1057",
+    "timestamp" : "2026-11-30T09:30:14-05:00",
+    "currency" : "USD"
+  } ]
+}

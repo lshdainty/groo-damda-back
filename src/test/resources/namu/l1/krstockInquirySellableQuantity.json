@@ -1,0 +1,13 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": {
+    "dit_nm": "구분명",
+    "iem_cd": "005930",
+    "iem_nm": "종목명",
+    "lon_dt": "20261201",
+    "bnc_qty": 1028,
+    "tdt_sll_ny_cns_qty": 17.5,
+    "sll_pbl_qty": 18.5
+  }
+}

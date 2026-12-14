@@ -1,0 +1,50 @@
+{
+  "rsp_cd": "00000",
+  "rsp_msg": "정상적으로 조회가 완료되었습니다.",
+  "Output_0": [
+    {
+      "cur_cd": "USD",
+      "trd_dt": "20261201",
+      "iem_nm": "종목한글명",
+      "iem_cd": "005930",
+      "trd_qty": 16.5,
+      "trd_uit_pr": 17.5,
+      "trd_amt": 18.5,
+      "trd_af_dca": 19.5,
+      "trd_af_bnc_qty": 20.5,
+      "int_amt": 1063,
+      "trd_orn_fee": 22.5,
+      "tax_sum": 23.5,
+      "rvb_odu_fee": 24.5,
+      "opi_cus_fnm": "상대고객성명",
+      "rgs_dt": "20261201",
+      "sps_cd_krl_anm": "적요코드한글약명",
+      "cli_pe_fnm": "의뢰인성명",
+      "rks3": "비고3",
+      "rks4": "비고4",
+      "ral_trd_dt": "20261201"
+    },
+    {
+      "cur_cd": "USD",
+      "trd_dt": "20261130",
+      "iem_nm": "종목한글명 2",
+      "iem_cd": "000660",
+      "trd_qty": 16.75,
+      "trd_uit_pr": 17.75,
+      "trd_amt": 18.75,
+      "trd_af_dca": 19.75,
+      "trd_af_bnc_qty": 20.75,
+      "int_amt": 1064,
+      "trd_orn_fee": 22.75,
+      "tax_sum": 23.75,
+      "rvb_odu_fee": 24.75,
+      "opi_cus_fnm": "상대고객성명 2",
+      "rgs_dt": "20261130",
+      "sps_cd_krl_anm": "적요코드한글약명 2",
+      "cli_pe_fnm": "의뢰인성명 2",
+      "rks3": "비고3 2",
+      "rks4": "비고4 2",
+      "ral_trd_dt": "20261130"
+    }
+  ]
+}

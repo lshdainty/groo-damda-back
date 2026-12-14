@@ -4,8 +4,7 @@ import io.groo.core.exception.ExternalServiceException;
 import io.groo.core.type.YNType;
 import io.groo.damda.common.crypto.AesGcmCipher;
 import io.groo.damda.namu.client.NamuHttpClient;
-import io.groo.damda.namu.client.dto.NamuEnvelope;
-import io.groo.damda.namu.dto.NamuMarketDto;
+import io.groo.damda.namu.api.dto.NamuKrStockQuoteApiDto;
 import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.domain.UserSecuritiesCredential;
@@ -19,7 +18,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -73,9 +71,8 @@ class NamuTokenIssuanceTest {
          "Output_0":{"iem_cd":"005930","stck_prpr":"70000"}}
         """;
 
-    private static final ParameterizedTypeReference<NamuEnvelope<NamuMarketDto.KrPrice>> KR_PRICE =
-        new ParameterizedTypeReference<>() {
-        };
+    private static final Class<NamuKrStockQuoteApiDto.CurrentPriceResponse> KR_PRICE =
+        NamuKrStockQuoteApiDto.CurrentPriceResponse.class;
 
     @Mock private UserSecuritiesCredentialRepository credentialRepository;
     @Mock private AesGcmCipher cipher;
@@ -135,7 +132,7 @@ class NamuTokenIssuanceTest {
     }
 
     private String price() {
-        return client.postObject(USER, PRICE_PATH, Map.of("iem_cd", "005930"), KR_PRICE).price();
+        return client.call(USER, PRICE_PATH, Map.of("iem_cd", "005930"), KR_PRICE).output0().stck_prpr().toPlainString();
     }
 
     @Test

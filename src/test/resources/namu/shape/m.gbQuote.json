@@ -1,0 +1,205 @@
+{
+  "scenario" : "m.gbQuote",
+  "responses" : [ {
+    "operationId" : "gbstockQuoteCurrent",
+    "headers" : { },
+    "body" : {
+      "rsp_cd" : "00000",
+      "rsp_msg" : "정상적으로 조회가 완료되었습니다.",
+      "Output_0" : {
+        "iem_cd" : "AAPL",
+        "iem_nm" : "종목명",
+        "industry_code" : "2",
+        "industry_name" : "업종명",
+        "trdprc" : 16.5,
+        "netchng_cls" : "2",
+        "netchng" : 18.5,
+        "pctchng" : 19.5,
+        "open_prc" : 20.5,
+        "high" : 21.5,
+        "low" : 22.5,
+        "acvol" : 1077,
+        "uplimit" : 24.5,
+        "uplimit_rate" : 25.5,
+        "lolimit" : 26.5,
+        "lolimit_rate" : 27.5,
+        "w52high_prc" : 28.5,
+        "w52highprc_netchng" : 29.5,
+        "w52high_date" : "20261201",
+        "w52low_prc" : 31.5,
+        "w52lowprc_netchng" : 32.5,
+        "w52low_date" : "20261201",
+        "quote_time" : "093015",
+        "best_ask1" : 35.5,
+        "best_bid1" : 36.5,
+        "best_asiz1" : 1175,
+        "best_bsiz1" : 1182,
+        "best_ask2" : 39.5,
+        "best_bid2" : 40.5,
+        "best_asiz2" : 1203,
+        "best_bsiz2" : 1210,
+        "best_ask3" : 43.5,
+        "best_bid3" : 44.5,
+        "best_asiz3" : 1231,
+        "best_bsiz3" : 1238,
+        "best_ask4" : 47.5,
+        "best_bid4" : 48.5,
+        "best_asiz4" : 1259,
+        "best_bsiz4" : 1266,
+        "best_ask5" : 51.5,
+        "best_bid5" : 52.5,
+        "best_asiz5" : 1287,
+        "best_bsiz5" : 1294,
+        "asksize" : 1301,
+        "bidsize" : 1308,
+        "cov_pric" : 57.5,
+        "currency_prc" : 58.5,
+        "list_num" : 59.5,
+        "list_amt" : 60.5,
+        "list_amt_2" : 61.5,
+        "turnover" : 62.5,
+        "currency_unit" : "USD",
+        "hst_trdprc" : 64.5,
+        "capital_amt" : 65.5,
+        "base_prc" : 66.5,
+        "eps_date" : "20261201",
+        "eps_prc" : 68.5,
+        "per_prc" : 69.5,
+        "trading_unit" : 70.5,
+        "hst_acvol" : 1413,
+        "trade_date" : "20261201",
+        "exch_id" : "거래소ID",
+        "exch_name" : "거래소명",
+        "com_kind" : "자산구분코드",
+        "com_kind_name" : "자산구분명",
+        "pf_jgubun" : "(PF)장구분",
+        "pf_trdprc" : 78.5,
+        "pf_netchng_cls" : "2",
+        "pf_netchng" : 80.5,
+        "pf_pctchng" : 81.5,
+        "best_ask6" : 82.5,
+        "best_bid6" : 83.5,
+        "best_asiz6" : 1504,
+        "best_bsiz6" : 1511,
+        "best_ask7" : 86.5,
+        "best_bid7" : 87.5,
+        "best_asiz7" : 1532,
+        "best_bsiz7" : 1539,
+        "best_ask8" : 90.5,
+        "best_bid8" : 91.5,
+        "best_asiz8" : 1560,
+        "best_bsiz8" : 1567,
+        "best_ask9" : 94.5,
+        "best_bid9" : 95.5,
+        "best_asiz9" : 1588,
+        "best_bsiz9" : 1595,
+        "best_ask10" : 98.5,
+        "best_bid10" : 99.5,
+        "best_asiz10" : 1616,
+        "best_bsiz10" : 1623,
+        "marketperiod_cls" : "1",
+        "normal_trdprc" : 103.5,
+        "normal_netchng_cls" : "2",
+        "normal_netchng" : 105.5,
+        "normal_pctchng" : 106.5,
+        "normal_acvol" : 107.5,
+        "normal_open_prc" : 108.5,
+        "normal_high" : 109.5,
+        "normal_low" : 110.5
+      }
+    }
+  } ],
+  "result" : {
+    "symbol" : "AAPL",
+    "name" : "종목명",
+    "currency" : "USD",
+    "price" : "16.5",
+    "previousClose" : "66.5",
+    "open" : "20.5",
+    "high" : "21.5",
+    "low" : "22.5",
+    "volume" : "1077",
+    "upperLimit" : "24.5",
+    "lowerLimit" : "26.5",
+    "orderbook" : {
+      "timestamp" : "2026-10-23T09:30:15-04:00",
+      "currency" : "USD",
+      "asks" : [ {
+        "price" : "35.5",
+        "volume" : "1175"
+      }, {
+        "price" : "39.5",
+        "volume" : "1203"
+      }, {
+        "price" : "43.5",
+        "volume" : "1231"
+      }, {
+        "price" : "47.5",
+        "volume" : "1259"
+      }, {
+        "price" : "51.5",
+        "volume" : "1287"
+      }, {
+        "price" : "82.5",
+        "volume" : "1504"
+      }, {
+        "price" : "86.5",
+        "volume" : "1532"
+      }, {
+        "price" : "90.5",
+        "volume" : "1560"
+      }, {
+        "price" : "94.5",
+        "volume" : "1588"
+      }, {
+        "price" : "98.5",
+        "volume" : "1616"
+      } ],
+      "bids" : [ {
+        "price" : "36.5",
+        "volume" : "1182"
+      }, {
+        "price" : "40.5",
+        "volume" : "1210"
+      }, {
+        "price" : "44.5",
+        "volume" : "1238"
+      }, {
+        "price" : "48.5",
+        "volume" : "1266"
+      }, {
+        "price" : "52.5",
+        "volume" : "1294"
+      }, {
+        "price" : "83.5",
+        "volume" : "1511"
+      }, {
+        "price" : "87.5",
+        "volume" : "1539"
+      }, {
+        "price" : "91.5",
+        "volume" : "1567"
+      }, {
+        "price" : "95.5",
+        "volume" : "1595"
+      }, {
+        "price" : "99.5",
+        "volume" : "1623"
+      } ]
+    },
+    "warnings" : [ ],
+    "marketState" : "REGULAR",
+    "sector" : "업종명",
+    "marketCap" : "60.5",
+    "listingDate" : null,
+    "listedShares" : "59.5",
+    "per" : "69.5",
+    "pbr" : null,
+    "eps" : "68.5",
+    "high52w" : "28.5",
+    "low52w" : "31.5",
+    "foreignRate" : null,
+    "extendedSession" : null,
+    "etf" : null
+  }
+}
