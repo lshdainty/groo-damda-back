@@ -1,0 +1,14 @@
+{
+  "krw": {
+    "result": {
+      "currency": "KRW",
+      "cashBuyingPower": "5000000"
+    }
+  },
+  "usd": {
+    "result": {
+      "currency": "USD",
+      "cashBuyingPower": "3500.5"
+    }
+  }
+}

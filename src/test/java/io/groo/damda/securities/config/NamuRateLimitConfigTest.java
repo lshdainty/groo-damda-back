@@ -20,7 +20,7 @@ class NamuRateLimitConfigTest {
         assertThat(p.getRateLimitMaxWaitMs()).isEqualTo(1200);
         assertThat(p.getRateLimitBackoffMs()).isEqualTo(2000);
         assertThat(p.getQuoteStaleMaxSeconds()).isEqualTo(600);
-        assertThat(new NamuApiClientConfig().namuRateLimiter(p, clock, clock).permitsPerWindow()).isEqualTo(4);
+        assertThat(new NamuHttpClientConfig().namuRateLimiter(p, clock, clock).permitsPerWindow()).isEqualTo(4);
     }
 
     @Test
@@ -29,10 +29,10 @@ class NamuRateLimitConfigTest {
         NamuProperties p = new NamuProperties();
 
         p.setRateLimitPerSecond(10);
-        assertThat(new NamuApiClientConfig().namuRateLimiter(p, clock, clock).permitsPerWindow()).isEqualTo(5);
+        assertThat(new NamuHttpClientConfig().namuRateLimiter(p, clock, clock).permitsPerWindow()).isEqualTo(5);
 
         p.setRateLimitPerSecond(0);
-        assertThat(new NamuApiClientConfig().namuRateLimiter(p, clock, clock).permitsPerWindow()).isEqualTo(1);
+        assertThat(new NamuHttpClientConfig().namuRateLimiter(p, clock, clock).permitsPerWindow()).isEqualTo(1);
     }
 
     @Test

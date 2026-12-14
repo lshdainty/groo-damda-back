@@ -1,0 +1,33 @@
+{
+  "example": {
+    "result": {
+      "conditionalOrderId": "gaZIG-dYMWil8AAXyPmlRg",
+      "type": "OCO",
+      "status": "WATCHING",
+      "symbol": "005930",
+      "market": "KR",
+      "quantity": "100",
+      "orderType": "LIMIT",
+      "expireDate": "2026-09-10",
+      "first": {
+        "type": "STOP",
+        "status": "WATCHING",
+        "orderSide": "SELL",
+        "triggerPrice": "305",
+        "targetProfitRate": null,
+        "orderPrice": "305",
+        "triggeredOrderId": null
+      },
+      "second": {
+        "type": "STOP",
+        "status": "WATCHING",
+        "orderSide": "SELL",
+        "triggerPrice": "295",
+        "targetProfitRate": null,
+        "orderPrice": "294.5",
+        "triggeredOrderId": null
+      },
+      "createdAt": "2026-06-12T09:00:00+09:00"
+    }
+  }
+}

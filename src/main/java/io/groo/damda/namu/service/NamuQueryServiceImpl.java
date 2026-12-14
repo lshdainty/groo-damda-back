@@ -2,8 +2,8 @@ package io.groo.damda.namu.service;
 
 import io.groo.core.exception.InvalidValueException;
 import io.groo.damda.common.exception.DeskErrorCode;
-import io.groo.damda.namu.client.NamuApiClient;
-import io.groo.damda.namu.client.NamuRateLimitException;
+import io.groo.damda.namu.client.NamuHttpClient;
+import io.groo.damda.securities.client.http.BrokerRateLimitException;
 import io.groo.damda.namu.client.dto.NamuCandleEnvelope;
 import io.groo.damda.namu.client.dto.NamuEnvelope;
 import io.groo.damda.namu.client.dto.NamuListEnvelope;
@@ -177,7 +177,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
      *
      * <p><b>다른 국가를 붙이려면</b> 국가별로 <b>나눠 호출해 병합</b>해야 한다. 나무엔 여러
      * 국가를 한 번에 주는 잔고 API 가 없고, 호출 수가 국가 수만큼 늘어 <b>429(한도 초과)</b> 를
-     * 건드린다({@code NamuApiClient} 는 429 를 재시도하지 않는다). 합칠 때 요약({@code Output_0})은
+     * 건드린다({@code NamuHttpClient} 는 429 를 재시도하지 않는다). 합칠 때 요약({@code Output_0})은
      * 통화가 섞여 그대로 더할 수 없다는 것도 같이 풀어야 한다.
      * 참고로 형제 API {@code /gbstock/inquiry/v1/periodPnl} 에는 {@code 000.전체} 가 있다 —
      * 잔고에도 먹는지는 <b>확인되지 않았다.</b> 실계좌로 찍어 보고 0건이면 이 방식이 맞다.
@@ -221,7 +221,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
         new ParameterizedTypeReference<>() {
         };
 
-    private final NamuApiClient namuApiClient;
+    private final NamuHttpClient namuHttpClient;
     private final StockMasterResolver stockMasterResolver;
     private final NamuProperties namuProperties;
     private final Clock clock;
@@ -325,7 +325,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
     @Override
     public PriceQuote getKrPrice(Long userRowId, String symbol, String marketCode) {
-        NamuMarketDto.KrPrice p = namuApiClient.postObject(userRowId, KR_PRICE_PATH,
+        NamuMarketDto.KrPrice p = namuHttpClient.postObject(userRowId, KR_PRICE_PATH,
             krPriceInput(symbol, marketCode), KR_TYPE);
         return toPriceQuote(krListQuote(symbol, p));
     }
@@ -363,7 +363,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
     @Override
     public PriceQuote getGbPrice(Long userRowId, String symbol) {
-        NamuMarketDto.GbPrice p = namuApiClient.postObject(userRowId, GB_PRICE_PATH, Map.of("iem_cd", symbol), GB_TYPE);
+        NamuMarketDto.GbPrice p = namuHttpClient.postObject(userRowId, GB_PRICE_PATH, Map.of("iem_cd", symbol), GB_TYPE);
         return toPriceQuote(gbListQuote(symbol, p));
     }
 
@@ -519,15 +519,15 @@ public class NamuQueryServiceImpl implements NamuQueryService {
         String symbol = stock.getSymbol();
         try {
             NamuQuoteDto.ListQuote quote = COUNTRY_KR.equals(stock.getCountryCode())
-                ? krListQuote(symbol, namuApiClient.postObject(userRowId, KR_PRICE_PATH,
+                ? krListQuote(symbol, namuHttpClient.postObject(userRowId, KR_PRICE_PATH,
                     krPriceInput(symbol, MARKET_KRX), KR_TYPE, budget))
-                : gbListQuote(symbol, namuApiClient.postObject(userRowId, GB_PRICE_PATH,
+                : gbListQuote(symbol, namuHttpClient.postObject(userRowId, GB_PRICE_PATH,
                     Map.of("iem_cd", symbol), GB_TYPE, budget));
             if (quote == null) {
                 tally.failed++;
             }
             return quote;
-        } catch (NamuRateLimitException e) {
+        } catch (BrokerRateLimitException e) {
             // 클라이언트가 이미 WARN 을 남겼다(상류 429 든 · 자리를 못 얻었든). 여기선 묶음을 멈추기만 한다.
             tally.rateLimited = true;
             return null;
@@ -594,7 +594,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
             input.put("xtick", KR_XTICK_1MIN);
         }
 
-        List<NamuCandleDto.KrCandle> rows = namuApiClient
+        List<NamuCandleDto.KrCandle> rows = namuHttpClient
             .exchange(userRowId, KR_PERIOD_PATH, input, KR_CANDLE_TYPE)
             .items();
 
@@ -638,7 +638,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
         input.put("today_cls", TODAY_CLS_ALL);
         input.put("market_cls", GB_MARKET_REGULAR);
 
-        List<NamuCandleDto.GbCandle> rows = namuApiClient
+        List<NamuCandleDto.GbCandle> rows = namuHttpClient
             .exchange(userRowId, GB_PERIOD_PATH, input, GB_CANDLE_TYPE)
             .items();
 
@@ -793,7 +793,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
         // 입력 파라미터가 없는 조회지만 봉투는 그대로 지킨다 — 서버가 Input_0 을 요구한다.
         // 계좌목록은 우리가 쓰는 것 중 유일하게 Output_0 이 배열이다.
         NamuEnvironment env = namuProperties.getEnvironment();
-        return namuApiClient.postList(userRowId, ACCOUNT_PATH, Map.of(), ACCOUNT_TYPE).stream()
+        return namuHttpClient.postList(userRowId, ACCOUNT_PATH, Map.of(), ACCOUNT_TYPE).stream()
             .map(a -> a.withUsable(env.accepts(a.accountType())))
             .toList();
     }
@@ -926,7 +926,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
                 log.debug("나무 환율 - 계좌가 없어 잔고 경로를 건너뛴다 (userRowId={})", userRowId);
                 return FxLookup.MISSING;
             }
-            List<NamuAccountDto.GbHolding> items = namuApiClient
+            List<NamuAccountDto.GbHolding> items = namuHttpClient
                 .exchange(userRowId, GB_BALANCE_PATH, gbBalanceInput(account, want), GB_BALANCE_TYPE)
                 .items();
 
@@ -942,7 +942,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
                     want, userRowId, items.size());
             }
             return FxLookup.of(rate);
-        } catch (NamuRateLimitException e) {
+        } catch (BrokerRateLimitException e) {
             // 이 catch 가 RuntimeException 보다 먼저 와야 한다. 아래로 흘리면 429 가
             // 일반 실패로 뭉개져 곧바로 폴백이 나가고, 그게 지금 고치는 회귀 그 자체다.
             log.debug("나무 환율 - 잔고 경로가 유량 제한에 걸렸다 (userRowId={})", userRowId);
@@ -978,7 +978,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
         String symbol = probe.trim();
 
         try {
-            NamuMarketDto.GbPrice p = namuApiClient.postObject(userRowId, GB_PRICE_PATH,
+            NamuMarketDto.GbPrice p = namuHttpClient.postObject(userRowId, GB_PRICE_PATH,
                 Map.of("iem_cd", symbol), GB_TYPE);
             if (p == null) {
                 log.warn("나무 환율 미확보 - 시세 응답이 비었다 (userRowId={}, 종목={})", userRowId, symbol);
@@ -998,7 +998,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
             }
             log.debug("나무 환율 - 시세 폴백으로 확보 (userRowId={}, 종목={}, 환율={})", userRowId, symbol, rate);
             return FxLookup.of(rate);
-        } catch (NamuRateLimitException e) {
+        } catch (BrokerRateLimitException e) {
             log.warn("나무 환율 조회 실패 - 시세 폴백이 유량 제한에 걸렸다 (userRowId={}, 종목={})", userRowId, symbol);
             return FxLookup.RATE_LIMITED;
         } catch (RuntimeException e) {
@@ -1082,7 +1082,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
     private NamuAccountDto.Holdings krHoldings(Long userRowId, String account) {
         NamuPagedEnvelope<NamuAccountDto.KrBalanceSummary, NamuAccountDto.KrHolding> res =
-            namuApiClient.exchange(userRowId, KR_BALANCE_PATH, Map.of(
+            namuHttpClient.exchange(userRowId, KR_BALANCE_PATH, Map.of(
                 "act_no", account,
                 "bnc_bse_cd", "5",     // 주식잔고평가(현재가기준) — 화면이 보여줄 평가액이라 체결기준(1)이 아니다
                 "ltg_aot_dit_cd", "1", // 상장종목만 (9=전체는 상장폐지분까지 섞인다)
@@ -1109,7 +1109,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
     private NamuAccountDto.Holdings gbHoldings(Long userRowId, String account, String currency) {
         NamuPagedEnvelope<NamuAccountDto.GbBalanceSummary, NamuAccountDto.GbHolding> res =
-            namuApiClient.exchange(userRowId, GB_BALANCE_PATH, gbBalanceInput(account, currency), GB_BALANCE_TYPE);
+            namuHttpClient.exchange(userRowId, GB_BALANCE_PATH, gbBalanceInput(account, currency), GB_BALANCE_TYPE);
 
         NamuAccountDto.GbBalanceSummary s = res.summary();
         List<NamuAccountDto.HoldingItem> items = res.items().stream()

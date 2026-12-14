@@ -1,11 +1,11 @@
 package io.groo.damda.namu.service;
 
 import io.groo.core.exception.InvalidValueException;
-import io.groo.damda.namu.client.NamuApiClient;
+import io.groo.damda.namu.client.NamuHttpClient;
 import io.groo.damda.namu.dto.NamuAccountDto;
 import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
-import io.groo.damda.securities.config.NamuApiClientConfig;
+import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.type.NamuEnvironment;
 import io.groo.damda.securities.type.SecuritiesBroker;
@@ -38,7 +38,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 /**
  * 해외 잔고 <b>요청 본문</b>을 고정한다 — 실제 JSON 을 태워서.
  *
- * <p>다른 서비스 테스트는 {@link NamuApiClient} 를 목으로 두는데, 그러면 이 버그를 못 잡는다.
+ * <p>다른 서비스 테스트는 {@link NamuHttpClient} 를 목으로 두는데, 그러면 이 버그를 못 잡는다.
  * {@code fc_sec_trd_nat_cd} 가 {@code ""} 였을 때 <b>목은 아무 불평도 하지 않았고</b> 테스트는
  * 전부 초록이었다. 실제로는 나무가 에러 대신 0건을 돌려줘 해외 잔고가 통째로 비어 보였다
  * (dev 실측 2026-08-26). 그래서 여기서는 서비스 → 클라이언트 → RestTemplate 을 실제로 잇고
@@ -74,9 +74,9 @@ class NamuGbBalanceRequestTest {
         properties.setEnvironment(NamuEnvironment.LIVE);
 
         // 운영과 같은 RestTemplate 을 쓴다 — 컨버터 설정 차이로 테스트만 통과하는 일이 없게.
-        RestTemplate restTemplate = new NamuApiClientConfig().namuRestTemplate(properties);
+        RestTemplate restTemplate = new NamuHttpClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        sut = new NamuQueryServiceImpl(new NamuApiClient(restTemplate, tokenManagers, properties,
+        sut = new NamuQueryServiceImpl(new NamuHttpClient(restTemplate, tokenManagers, properties,
                 io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()),
             new StockMasterResolver(stockMasterRepository), properties, java.time.Clock.systemUTC());
     }

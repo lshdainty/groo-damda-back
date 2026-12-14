@@ -1,0 +1,62 @@
+{
+  "krStock": {
+    "result": {
+      "timestamp": "2026-03-25T09:30:00.123+09:00",
+      "currency": "KRW",
+      "asks": [
+        {
+          "price": "72300",
+          "volume": "1200"
+        },
+        {
+          "price": "72200",
+          "volume": "3400"
+        },
+        {
+          "price": "72100",
+          "volume": "8500"
+        }
+      ],
+      "bids": [
+        {
+          "price": "72000",
+          "volume": "5200"
+        },
+        {
+          "price": "71900",
+          "volume": "4100"
+        },
+        {
+          "price": "71800",
+          "volume": "2700"
+        }
+      ]
+    }
+  },
+  "usStock": {
+    "result": {
+      "timestamp": "2026-03-25T22:30:00.456+09:00",
+      "currency": "USD",
+      "asks": [
+        {
+          "price": "185.75",
+          "volume": "250"
+        },
+        {
+          "price": "185.70",
+          "volume": "410"
+        }
+      ],
+      "bids": [
+        {
+          "price": "185.65",
+          "volume": "180"
+        },
+        {
+          "price": "185.60",
+          "volume": "320"
+        }
+      ]
+    }
+  }
+}

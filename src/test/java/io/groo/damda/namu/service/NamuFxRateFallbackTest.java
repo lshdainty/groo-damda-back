@@ -1,9 +1,9 @@
 package io.groo.damda.namu.service;
 
-import io.groo.damda.namu.client.NamuApiClient;
+import io.groo.damda.namu.client.NamuHttpClient;
 import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
-import io.groo.damda.securities.config.NamuApiClientConfig;
+import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.type.NamuEnvironment;
 import io.groo.damda.securities.type.SecuritiesBroker;
@@ -42,7 +42,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
  * {@code /gbstock/quote/v1/current} 의 {@code Output_0} 에 {@code currency_prc} 가 있고,
  * 그 요청은 {@code iem_cd} 하나만 받는다 — 계좌도 보유도 필요 없다.
  *
- * <p>{@link NamuApiClient} 를 목으로 두면 이런 버그를 못 잡는다. 목은 "안 나간 요청" 에도
+ * <p>{@link NamuHttpClient} 를 목으로 두면 이런 버그를 못 잡는다. 목은 "안 나간 요청" 에도
  * 아무 불평을 안 하기 때문이다. 그래서 여기서는 서비스 → 클라이언트 → RestTemplate 을 실제로
  * 잇고 <b>바이트로 나가는 요청</b>과 <b>돌아오는 JSON</b>을 본다.
  */
@@ -71,9 +71,9 @@ class NamuFxRateFallbackTest {
         properties.setEnvironment(NamuEnvironment.LIVE);
 
         // 운영과 같은 RestTemplate 을 쓴다 — 컨버터 설정 차이로 테스트만 통과하는 일이 없게.
-        RestTemplate restTemplate = new NamuApiClientConfig().namuRestTemplate(properties);
+        RestTemplate restTemplate = new NamuHttpClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        sut = new NamuQueryServiceImpl(new NamuApiClient(restTemplate, tokenManagers, properties,
+        sut = new NamuQueryServiceImpl(new NamuHttpClient(restTemplate, tokenManagers, properties,
                 io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()),
             new StockMasterResolver(stockMasterRepository), properties, java.time.Clock.systemUTC());
     }

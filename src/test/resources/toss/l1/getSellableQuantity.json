@@ -1,0 +1,12 @@
+{
+  "kr": {
+    "result": {
+      "sellableQuantity": "100"
+    }
+  },
+  "us": {
+    "result": {
+      "sellableQuantity": "5.5"
+    }
+  }
+}
