@@ -28,6 +28,10 @@ public enum SecuritiesCapability {
     HOLDINGS("getHoldings"),
     CASH("getCash"),
     TRANSACTIONS("getTransactions"),
+    /** 주문 목록 — 조회만. 주문을 내는 기능은 없다. */
+    ORDERS("getOrders"),
+    /** 주문 하나. */
+    ORDER("getOrder"),
     REALIZED_PNL("getRealizedPnl");
 
     /** 이 기능을 맡는 {@code SecuritiesGateway} 메서드 이름. 인터페이스 안에서 겹치지 않는다. */

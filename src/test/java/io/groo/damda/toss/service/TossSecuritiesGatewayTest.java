@@ -51,8 +51,7 @@ class TossSecuritiesGatewayTest {
     private final TossUpstreamFixture up = new TossUpstreamFixture();
     /** 게이트웨이가 보는 "지금" — 유량 조절기 시계와 따로 민다. */
     private final ManualClock now = new ManualClock(at("2026-03-25T10:00:00+09:00"));
-    private final TossSecuritiesGateway sut = new TossSecuritiesGateway(up.marketApi, up.marketInfoApi,
-        new SecuritiesCacheProperties(), now);
+    private final TossSecuritiesGateway sut = up.gateway(now);
 
     private static long at(String iso) {
         return java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli();

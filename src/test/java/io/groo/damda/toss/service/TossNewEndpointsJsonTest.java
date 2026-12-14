@@ -1,7 +1,8 @@
 package io.groo.damda.toss.service;
 
+import io.groo.damda.securities.service.dto.ResolvedInstrument;
+
 import io.groo.damda.securities.service.dto.InvestorTradingDay;
-import io.groo.damda.stock.service.StockMasterResolver;
 import io.groo.damda.toss.dto.TossAccountDto;
 import io.groo.damda.toss.support.TossUpstreamFixture;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,11 +13,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 
 import java.util.List;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -34,15 +32,16 @@ class TossNewEndpointsJsonTest {
 
     private MockRestServiceServer server;
     private TossQueryServiceImpl sut;
+    /** 투자자별 · 매수 가능 금액은 4b 에서 게이트웨이로 옮겼다 — 같은 JSON 을 게이트웨이로 태운다. */
+    private TossSecuritiesGateway gateway;
 
     @BeforeEach
     void setUp() {
         TossUpstreamFixture f = new TossUpstreamFixture();
         server = f.server;
-        StockMasterResolver resolver = mock(StockMasterResolver.class);
-        given(resolver.resolve((io.groo.damda.stock.type.StockMarket) null, "005930")).willReturn(Optional.empty());
         sut = new TossQueryServiceImpl(f.marketApi, f.stockApi, f.rankingApi, f.indicatorApi, f.marketInfoApi,
-            f.accountApi, f.tradingTrendApi, resolver);
+            f.accountApi);
+        gateway = f.gateway(java.time.Clock.systemUTC());
     }
 
     @Test
@@ -65,7 +64,8 @@ class TossNewEndpointsJsonTest {
                    "otherCorporation":{"buyVolume":"1","sellVolume":"1"}}]}}
                 """, MediaType.APPLICATION_JSON));
 
-        List<InvestorTradingDay> days = sut.getInvestorTrading(USER, "005930", 2);
+        List<InvestorTradingDay> days = gateway.getInvestorTrading(USER,
+            ResolvedInstrument.unresolved("005930"), 2);
 
         assertThat(days).containsExactly(
             new InvestorTradingDay("2026-10-23", null, "-300", "100"),
@@ -74,15 +74,14 @@ class TossNewEndpointsJsonTest {
     }
 
     @Test
-    @DisplayName("buying-power — X-Tossinvest-Account 헤더 · currency 쿼리 · result.cashBuyingPower")
+    @DisplayName("buying-power — X-Tossinvest-Account 헤더 · currency 쿼리 · result.cashBuyingPower → 공통 orderable")
     void buyingPower() {
         server.expect(requestTo(BASE + "/api/v1/buying-power?currency=USD"))
             .andExpect(header("X-Tossinvest-Account", "77"))
             .andRespond(withSuccess("{\"result\":{\"currency\":\"USD\",\"cashBuyingPower\":\"1234.56\"}}",
                 MediaType.APPLICATION_JSON));
 
-        assertThat(sut.getBuyingPower(USER, 77L, "USD"))
-            .isEqualTo(new TossAccountDto.BuyingPower("USD", "1234.56"));
+        assertThat(gateway.getCash(USER, "77", "USD").orderable()).isEqualTo("1234.56");
         server.verify();
     }
 

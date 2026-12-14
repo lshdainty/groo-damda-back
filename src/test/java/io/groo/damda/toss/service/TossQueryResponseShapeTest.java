@@ -1,8 +1,10 @@
 package io.groo.damda.toss.service;
 
+import io.groo.damda.securities.service.dto.ResolvedInstrument;
+import java.time.Clock;
+
 import io.groo.core.controller.dto.CursorResponse;
 import io.groo.damda.securities.service.dto.InvestorTradingDay;
-import io.groo.damda.stock.service.StockMasterResolver;
 import io.groo.damda.toss.dto.TossAccountDto;
 import io.groo.damda.toss.dto.TossIndicatorDto;
 import io.groo.damda.toss.dto.TossMarketDto;
@@ -29,7 +31,6 @@ import java.util.stream.Stream;
 
 import static io.groo.damda.toss.support.TossUpstreamFixture.USER;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.anything;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -41,6 +42,10 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
  * 후처리 그대로)과 ② 지금 서비스의 결과를 각각 JSON 으로 써서 <b>null 칸까지 그대로</b> 같아야 한다.
  * 컨트롤러는 이 값을 {@code ApiResponse.success(...)} 로 감싸기만 하므로 컨트롤러 테스트({@code TossApiControllerTest})와
  * 합치면 응답 본문이 예전과 같다.
+ *
+ * <p><b>4b</b> — 호가 · 체결 · 투자자별 · 계좌 목록 · 매수 가능 금액은 토스 게이트웨이(공통 DTO)를 지나 컨트롤러가 옛 모양으로
+ * 되돌린다. 같은 문서 예시를 그 경로로 태워도 <b>null 칸까지 그대로</b> 같아야 한다 — 공통 DTO 를 거쳐도 옛 응답이 바뀌지
+ * 않는다는 근거다.
  */
 @DisplayName("토스 조회 응답 모양 — L1 이전과 같다")
 class TossQueryResponseShapeTest {
@@ -51,9 +56,18 @@ class TossQueryResponseShapeTest {
 
     /** 서비스 메서드 하나 — 고정 응답(operationId) · 지금 부르는 법 · 예전 결과 만들기. */
     private record Case(String name, String operationId,
-                        Function<TossQueryServiceImpl, Object> now,
+                        Function<Subjects, Object> now,
                         Function<JsonNode, Object> before) {
     }
+
+    /**
+     * 지금 그 경로를 맡은 것 — 옛 서비스({@code q}) 또는 4b 에서 옮겨 간 게이트웨이({@code g}). 게이트웨이 경로는 컨트롤러가
+     * 쓰는 변환({@code TossMarketDto.*.from} · {@code TossAccountDto.*.from})까지 태워 응답 본문과 같은 값을 만든다.
+     */
+    private record Subjects(TossQueryServiceImpl q, TossSecuritiesGateway g) {
+    }
+
+    private static final ResolvedInstrument SAMSUNG = ResolvedInstrument.unresolved("005930");
 
     private static <T> Function<JsonNode, Object> parse(TypeReference<T> type) {
         return result -> result == null || result.isNull() ? null : MAPPER.treeToValue(result, MAPPER.constructType(type));
@@ -88,38 +102,38 @@ class TossQueryResponseShapeTest {
 
     private static List<Case> cases() {
         return List.of(
-            new Case("orderbook", "getOrderbook", s -> s.getOrderbook(USER, "005930"),
+            new Case("orderbook", "getOrderbook", s -> TossMarketDto.OrderbookResponse.from(s.g().getOrderbook(USER, SAMSUNG)),
                 parse(new TypeReference<TossMarketDto.OrderbookResponse>() {})),
-            new Case("trades", "getTrades", s -> s.getTrades(USER, "005930", null),
+            new Case("trades", "getTrades", s -> s.g().getTrades(USER, SAMSUNG, 0).stream().map(TossMarketDto.Trade::from).toList(),
                 parse(new TypeReference<List<TossMarketDto.Trade>>() {})),
-            new Case("price-limits", "getPriceLimit", s -> s.getPriceLimits(USER, "005930"),
+            new Case("price-limits", "getPriceLimit", s -> s.q().getPriceLimits(USER, "005930"),
                 parse(new TypeReference<TossMarketDto.PriceLimitResponse>() {})),
-            new Case("stocks", "getStocks", s -> s.getStocks(USER, "005930"),
+            new Case("stocks", "getStocks", s -> s.q().getStocks(USER, "005930"),
                 parse(new TypeReference<List<TossStockDto.StockInfo>>() {})),
-            new Case("warnings", "getStockWarnings", s -> s.getStockWarnings(USER, "005930"),
+            new Case("warnings", "getStockWarnings", s -> s.q().getStockWarnings(USER, "005930"),
                 parse(new TypeReference<List<TossStockDto.StockWarning>>() {})),
-            new Case("rankings", "getRankings", s -> s.getRankings(USER, "TOP_GAINERS", "KR", "1d", null, null),
+            new Case("rankings", "getRankings", s -> s.q().getRankings(USER, "TOP_GAINERS", "KR", "1d", null, null),
                 parse(new TypeReference<TossRankingDto.RankingResponse>() {})),
-            new Case("indicator prices", "getMarketIndicatorPrices", s -> s.getMarketIndicatorPrices(USER, "KOSPI"),
+            new Case("indicator prices", "getMarketIndicatorPrices", s -> s.q().getMarketIndicatorPrices(USER, "KOSPI"),
                 parse(new TypeReference<List<TossIndicatorDto.IndicatorPriceResponse>>() {})),
             new Case("indicator candles", "getMarketIndicatorCandles",
-                s -> s.getMarketIndicatorCandles(USER, "KOSPI", "1d", null, null),
+                s -> s.q().getMarketIndicatorCandles(USER, "KOSPI", "1d", null, null),
                 cursorPage(TossIndicatorDto.IndicatorCandle.class, 200)),
-            new Case("exchange-rate", "getExchangeRate", s -> s.getExchangeRate(USER, "USD", "KRW", null),
+            new Case("exchange-rate", "getExchangeRate", s -> s.q().getExchangeRate(USER, "USD", "KRW", null),
                 parse(new TypeReference<TossMarketInfoDto.ExchangeRateResponse>() {})),
-            new Case("calendar KR", "getKrMarketCalendar", s -> s.getKrMarketCalendar(USER, null),
+            new Case("calendar KR", "getKrMarketCalendar", s -> s.q().getKrMarketCalendar(USER, null),
                 parse(new TypeReference<TossMarketInfoDto.KrMarketCalendarResponse>() {})),
-            new Case("calendar US", "getUsMarketCalendar", s -> s.getUsMarketCalendar(USER, null),
+            new Case("calendar US", "getUsMarketCalendar", s -> s.q().getUsMarketCalendar(USER, null),
                 parse(new TypeReference<TossMarketInfoDto.UsMarketCalendarResponse>() {})),
-            new Case("accounts", "getAccounts", s -> s.getAccounts(USER),
+            new Case("accounts", "getAccounts", s -> s.g().getAccounts(USER).stream().map(TossAccountDto.Account::from).toList(),
                 parse(new TypeReference<List<TossAccountDto.Account>>() {})),
-            new Case("holdings", "getHoldings", s -> s.getHoldings(USER, 1L, null),
+            new Case("holdings", "getHoldings", s -> s.q().getHoldings(USER, 1L, null),
                 parse(new TypeReference<TossAccountDto.HoldingsOverview>() {})),
-            new Case("investor-trading", "getStockInvestorTrading", s -> s.getInvestorTrading(USER, "005930", 10),
+            new Case("investor-trading", "getStockInvestorTrading", s -> s.g().getInvestorTrading(USER, SAMSUNG, 10),
                 TossQueryResponseShapeTest::investorDays),
-            new Case("buying-power", "getBuyingPower", s -> s.getBuyingPower(USER, 1L, "KRW"),
+            new Case("buying-power", "getBuyingPower", s -> TossAccountDto.BuyingPower.from(s.g().getCash(USER, "1", "KRW")),
                 parse(new TypeReference<TossAccountDto.BuyingPower>() {})),
-            new Case("commissions", "getCommissions", s -> s.getCommissions(USER, 1L),
+            new Case("commissions", "getCommissions", s -> s.q().getCommissions(USER, 1L),
                 parse(new TypeReference<List<TossAccountDto.Commission>>() {}))
         );
     }
@@ -135,12 +149,10 @@ class TossQueryResponseShapeTest {
                     TossUpstreamFixture f = new TossUpstreamFixture();
                     f.server.expect(anything()).andRespond(
                         withSuccess(MAPPER.writeValueAsString(example.getValue()), MediaType.APPLICATION_JSON));
-                    // 마스터를 못 찾으면(목 기본값 Optional.empty) 국내로 보고 부른다 — 예전과 같다.
-                    StockMasterResolver resolver = mock(StockMasterResolver.class);
-                    TossQueryServiceImpl sut = new TossQueryServiceImpl(f.marketApi, f.stockApi, f.rankingApi,
-                        f.indicatorApi, f.marketInfoApi, f.accountApi, f.tradingTrendApi, resolver);
-
-                    String now = MAPPER.writeValueAsString(c.now().apply(sut));
+                    TossQueryServiceImpl q = new TossQueryServiceImpl(f.marketApi, f.stockApi, f.rankingApi,
+                        f.indicatorApi, f.marketInfoApi, f.accountApi);
+                    // 마스터에 없는 종목(국내로 보고 부른다) — 예전과 같다.
+                    String now = MAPPER.writeValueAsString(c.now().apply(new Subjects(q, f.gateway(Clock.systemUTC()))));
                     String before = MAPPER.writeValueAsString(c.before().apply(example.getValue().get("result")));
 
                     assertThat(MAPPER.readTree(now)).as(c.name() + " / " + example.getKey())

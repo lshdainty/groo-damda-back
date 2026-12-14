@@ -1,5 +1,8 @@
 package io.groo.damda.toss.dto;
 
+import io.groo.damda.securities.service.dto.CashBalance;
+import io.groo.damda.securities.service.dto.SecuritiesAccount;
+
 import java.util.List;
 import io.swagger.v3.oas.annotations.media.Schema;
 
@@ -19,6 +22,12 @@ public final class TossAccountDto {
             Long accountSeq,
             String accountType
     ) {
+
+        /** 공통 계좌 → 이 모양(4b). {@code accountSeq} 는 공통 {@code accountId}(토스는 accountSeq 문자열)를 되돌린 것이다. */
+        public static Account from(SecuritiesAccount a) {
+            return new Account(a.accountNo(), a.accountId() == null ? null : Long.valueOf(a.accountId()),
+                a.accountType());
+        }
     }
 
     /** 통화별 금액 (원화 필수, 외화 nullable) */
@@ -118,6 +127,11 @@ public final class TossAccountDto {
             String currency,
             String cashBuyingPower
     ) {
+
+        /** 공통 예수금 → 이 모양(4b). 토스 매수 가능 금액은 공통 {@code orderable} 칸이다. */
+        public static BuyingPower from(CashBalance cash) {
+            return new BuyingPower(cash.currency(), cash.orderable());
+        }
     }
 
     /**

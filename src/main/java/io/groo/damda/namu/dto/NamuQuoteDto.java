@@ -1,5 +1,8 @@
 package io.groo.damda.namu.dto;
 
+import io.groo.damda.securities.service.dto.InstrumentInfo;
+import io.groo.damda.securities.service.dto.QuoteBundle;
+import io.groo.damda.securities.service.dto.QuoteDetail;
 import io.groo.damda.toss.dto.TossMarketDto;
 import io.groo.damda.toss.dto.TossStockDto;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -60,6 +63,27 @@ public final class NamuQuoteDto {
         ExtendedSession extendedSession,
         Etf etf
     ) {
+
+        /**
+         * 공통 상세 묶음 → 옛 {@code /namu/kr|gb/quote} 모양(4b). 칸 이름 · 타입은 그대로다. <b>웹 · 앱이 읽는 곳이 0 인 칸</b>
+         * ({@code per · pbr · eps · high52w · low52w · foreignRate · extendedSession · etf})은 공통 DTO 에 없어 null 이다 — 그
+         * 덕에 EPS 용 기간별 시세 1콜이 빠졌다. 업종 · 시가총액 · 상장일 · 주식 수 · 경고는 같은 상류 응답에 딸려 온 종목 정보
+         * ({@code QuoteBundle.info})에서 채운다.
+         */
+        public static Detail from(QuoteBundle bundle) {
+            QuoteDetail q = bundle.quote();
+            InstrumentInfo info = bundle.info();
+            return new Detail(q.symbol(), q.name(), q.currency(), q.price(), q.previousClose(), q.open(), q.high(),
+                q.low(), q.volume(), q.upperLimit(), q.lowerLimit(),
+                TossMarketDto.OrderbookResponse.from(bundle.orderbook()),
+                info == null ? List.of() : info.warnings().stream()
+                    .map(w -> new TossStockDto.StockWarning(w.warningType(), w.exchange(), w.startDate(), w.endDate()))
+                    .toList(),
+                q.marketState() == null ? null : q.marketState().name(),
+                info == null ? null : info.sector(), info == null ? null : info.marketCap(),
+                info == null ? null : info.listingDate(), info == null ? null : info.sharesOutstanding(),
+                null, null, null, null, null, null, null, null);
+        }
     }
 
     /** 미국 시간외 — {@code session} 은 {@code PRE · AFTER · DAYTIME}. */

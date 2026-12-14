@@ -1,6 +1,10 @@
 package io.groo.damda.namu.service;
 
 import io.groo.damda.namu.dto.NamuQuoteDto;
+import io.groo.damda.securities.controller.SecuritiesApiController;
+import io.groo.damda.securities.service.SecuritiesMarketService;
+import io.groo.damda.securities.service.dto.InstrumentRef;
+import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.securities.service.dto.InvestorTradingDay;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
@@ -32,6 +36,11 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
  * 13b-0 — 나무 종목 상세 · 체결 · 투자자별 · 시간외 · ETF · 증거금. 가짜 상류(MockRestServiceServer)로
  * 문서의 응답 모양을 그대로 태운다. <b>시계를 고정한다</b>(2026-10-23 금 14:00 KST = 05:00Z) —
  * 호가 · 체결 시각의 날짜가 실행일에 따라 흔들리지 않게(메모리 pinned-clock).
+ *
+ * <p><b>4b</b> — 상세 · 체결 · 투자자별은 나무 게이트웨이 + 공통 파사드로 옮겼다. 옛 경로({@code /namu/kr|gb/quote} ·
+ * {@code executions} · {@code investors})는 컨트롤러가 파사드를 불러 옛 모양으로 바꾼다 — 여기서는 {@link Legacy} 가 그
+ * 변환까지 똑같이 태워 예전 시험이 지키던 동작을 실제 경로로 본다. 바뀐 것: 웹 · 앱이 읽지 않는 투자 지표 · 시간외 ·
+ * ETF NAV 칸은 null 이고 EPS 용 기간별 시세를 부르지 않는다. 국내 · 해외는 종목 마스터가 정한다.
  */
 class NamuMarketQueryServiceImplTest {
 
@@ -39,20 +48,73 @@ class NamuMarketQueryServiceImplTest {
     private static final long OTHER = 8L;
     private static final String KR_PRICE = "/krstock/quote/v1/currentPrice";
     private static final String KR_ETF = "/krstock/quote/v1/etfCurrent";
-    private static final String KR_PERIOD = "/krstock/quote/v1/period";
     private static final String GB_CURRENT = "/gbstock/quote/v1/current";
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-10-23T05:00:00Z"), ZoneOffset.UTC);
 
     private NamuUpstreamFixture up;
     private NamuQueryService namuQueryService;
-    private NamuMarketQueryServiceImpl sut;
+    private Legacy sut;
+
+    /**
+     * 옛 나무 상세 경로 그대로 — 상세 · 체결 · 투자자별은 컨트롤러와 같이 공통 파사드 + 옛 모양 변환, 나머지(ETF 구성 ·
+     * 시간외 · 증거금)는 남은 나무 서비스.
+     */
+    private record Legacy(SecuritiesMarketService market, NamuMarketQueryServiceImpl rest) {
+
+        NamuQuoteDto.Detail getKrQuote(Long user, String symbol) {
+            return detail(user, symbol);
+        }
+
+        NamuQuoteDto.Detail getGbQuote(Long user, String symbol) {
+            return detail(user, symbol);
+        }
+
+        private NamuQuoteDto.Detail detail(Long user, String symbol) {
+            return NamuQuoteDto.Detail.from(market.getQuote(user,
+                InstrumentRef.of(SecuritiesApiController.SecuritiesRequests.symbol(symbol)), SecuritiesBroker.NAMU));
+        }
+
+        List<TossMarketDto.Trade> getKrExecutions(Long user, String symbol, Integer count) {
+            return market.getTrades(user, InstrumentRef.of(symbol), count == null ? 0 : count, SecuritiesBroker.NAMU)
+                .stream().map(TossMarketDto.Trade::from).toList();
+        }
+
+        List<TossMarketDto.Trade> getGbExecutions(Long user, String symbol, Integer count) {
+            return getKrExecutions(user, symbol, count);
+        }
+
+        List<InvestorTradingDay> getKrInvestors(Long user, String symbol, Integer count) {
+            return market.getInvestorTrading(user, InstrumentRef.of(symbol), count == null ? 0 : count,
+                SecuritiesBroker.NAMU);
+        }
+
+        List<NamuQuoteDto.EtfComponent> getEtfComponents(Long user, String symbol) {
+            return rest.getEtfComponents(user, symbol);
+        }
+
+        NamuQuoteDto.AfterHours getKrAfterHours(Long user, String symbol) {
+            return rest.getKrAfterHours(user, symbol);
+        }
+
+        NamuQuoteDto.Margin getMargin(Long user) {
+            return rest.getMargin(user);
+        }
+    }
 
     @BeforeEach
     void setUp() {
         up = new NamuUpstreamFixture(USER, OTHER);
+        up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
+        up.givenMaster("069500", StockMarket.KOSPI, StockSecurityType.ETF, "KRW");
+        up.givenMaster("MOA", StockMarket.NAS, StockSecurityType.STOCK, "USD");
         namuQueryService = org.mockito.Mockito.mock(NamuQueryService.class);
         org.mockito.BDDMockito.given(namuQueryService.resolveAccountNo(USER, null)).willReturn("33333333301");
-        sut = up.marketService(namuQueryService, CLOCK);
+        sut = legacy(up);
+    }
+
+    private Legacy legacy(NamuUpstreamFixture fixture) {
+        return new Legacy(NamuMarket.of(fixture.client, fixture.properties, fixture.resolver, fixture.cacheProperties,
+            CLOCK).market(), fixture.marketService(namuQueryService, CLOCK));
     }
 
     /** 국내 현재가 응답 — 문서 칸 이름 그대로. 호가는 1 · 2단만, VI 칸은 Output_2. */
@@ -72,26 +134,16 @@ class NamuMarketQueryServiceImplTest {
          "Output_2":{"vi_type_code":"1"}}
         """;
 
-    private static final String KR_PERIOD_JSON = """
-        {"rsp_cd":"00000","rsp_msg":"ok","Output_0":{"iem_cd":"005930","eps":"5600"},
-         "Output_1":[{"bsop_date":"20261023","stck_prpr":"70000"}]}
-        """;
-
     @Nested
-    @DisplayName("국내 상세 — currentPrice(UNT) 한 번 + EPS")
+    @DisplayName("국내 상세 — currentPrice(UNT) 한 번(EPS 용 기간별 시세는 부르지 않는다)")
     class KrDetail {
 
         @Test
         @DisplayName("문서 칸이 우리 이름으로 옮겨진다 — 시총 억→원 · 호가 0단 제외 · 경고 이름표 · 장 상태")
         void mapsEveryField() {
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
             respond(up.expect(KR_PRICE)
                 .andExpect(jsonPath("$.Input_0.market_cd").value("UNT"))
                 .andExpect(jsonPath("$.Input_0.iem_cd").value("005930")), KR_QUOTE_JSON);
-            respond(up.expect(KR_PERIOD)
-                .andExpect(jsonPath("$.Input_0.gubun").value("1"))
-                .andExpect(jsonPath("$.Input_0.array_cnt").value("1"))
-                .andExpect(jsonPath("$.Input_0.edate").value("20261023")), KR_PERIOD_JSON);
 
             NamuQuoteDto.Detail d = sut.getKrQuote(USER, "005930");
 
@@ -112,12 +164,13 @@ class NamuMarketQueryServiceImplTest {
             assertThat(d.marketCap()).isEqualTo("452100000000000");
             assertThat(d.listingDate()).isEqualTo("19750611");
             assertThat(d.listedShares()).isEqualTo("5969782550");
-            assertThat(d.per()).isEqualTo("12.34");
-            assertThat(d.pbr()).isEqualTo("1.20");
-            assertThat(d.eps()).isEqualTo("5600");
-            assertThat(d.high52w()).isEqualTo("88800");
-            assertThat(d.low52w()).isEqualTo("53000");
-            assertThat(d.foreignRate()).isEqualTo("51.23");
+            // 웹 · 앱이 읽지 않는 칸 — 4b 부터 공통 DTO 에 없어 null 이다(칸 이름은 남는다).
+            assertThat(d.per()).isNull();
+            assertThat(d.pbr()).isNull();
+            assertThat(d.eps()).isNull();
+            assertThat(d.high52w()).isNull();
+            assertThat(d.low52w()).isNull();
+            assertThat(d.foreignRate()).isNull();
             assertThat(d.extendedSession()).isNull();
             assertThat(d.etf()).isNull();
             // 호가: 3단 가격이 0 이면 그 단은 건너뛴다. 토스 OrderbookResponse 와 같은 이름.
@@ -136,13 +189,10 @@ class NamuMarketQueryServiceImplTest {
         @Test
         @DisplayName("칸이 절반 빠진 응답도 null 로 내려간다 — 깨지지 않는다 (문서대로 구현, 나중에 고친다)")
         void survivesMissingFields() {
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
             respond(up.expect(KR_PRICE), """
                 {"Output_0":{"iem_cd":"005930","stck_prpr":"70000","stck_oprc":"0","hts_avls":""},
                  "message":{"msg_code":"MSG1","usr_msg":"정상"}}
                 """);
-            // EPS 호출이 실패해도 상세 전체를 실패시키지 않는다.
-            up.expect(KR_PERIOD).andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
 
             NamuQuoteDto.Detail d = sut.getKrQuote(USER, "005930");
 
@@ -160,11 +210,9 @@ class NamuMarketQueryServiceImplTest {
         @Test
         @DisplayName("전일 종가 칸이 비면 전일대비(부호 코드)로 역산한다 — 지금 규칙 그대로")
         void previousCloseFallsBackToChange() {
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
             respond(up.expect(KR_PRICE), """
                 {"Output_0":{"stck_prpr":"70000","prdy_vrss":"500","prdy_vrss_sign":"2"}}
                 """);
-            respond(up.expect(KR_PERIOD), KR_PERIOD_JSON);
 
             assertThat(sut.getKrQuote(USER, "005930").previousClose()).isEqualTo("69500");
         }
@@ -172,27 +220,22 @@ class NamuMarketQueryServiceImplTest {
         @Test
         @DisplayName("같은 사용자 · 같은 종목의 두 번째는 20초 캐시로 답한다 — 상류는 한 번만")
         void secondCallHitsCache() {
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
             respond(up.expect(KR_PRICE), KR_QUOTE_JSON);
-            respond(up.expect(KR_PERIOD), KR_PERIOD_JSON);
 
             NamuQuoteDto.Detail first = sut.getKrQuote(USER, "005930");
             NamuQuoteDto.Detail second = sut.getKrQuote(USER, "005930");
 
-            assertThat(second).isSameAs(first);
+            assertThat(second).isEqualTo(first);
             up.server.verify();
         }
 
         @Test
         @DisplayName("캐시 키에 사용자가 들어간다 — 같은 종목을 다른 사용자가 물으면 상류를 다시 부른다")
         void cacheIsPerUser() {
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
             up.server.expect(ExpectedCount.times(2), requestTo(NamuUpstreamFixture.BASE + KR_PRICE))
                 .andExpect(method(org.springframework.http.HttpMethod.POST))
                 .andExpect(header("Authorization", org.hamcrest.Matchers.startsWith("Bearer tok-")))
                 .andRespond(withSuccess(KR_QUOTE_JSON, org.springframework.http.MediaType.APPLICATION_JSON));
-            up.server.expect(ExpectedCount.times(2), requestTo(NamuUpstreamFixture.BASE + KR_PERIOD))
-                .andRespond(withSuccess(KR_PERIOD_JSON, org.springframework.http.MediaType.APPLICATION_JSON));
 
             sut.getKrQuote(USER, "005930");
             sut.getKrQuote(OTHER, "005930");
@@ -201,54 +244,29 @@ class NamuMarketQueryServiceImplTest {
         }
 
         @Test
-        @DisplayName("EPS 는 6시간 캐시 — 상세 캐시가 지나도 기간별 시세는 다시 부르지 않는다")
-        void epsIsCachedLongerThanDetail() {
-            up.cacheProperties.setNamuQuoteFreshSeconds(0); // 상세 캐시를 끈다
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
-            up.server.expect(ExpectedCount.times(2), requestTo(NamuUpstreamFixture.BASE + KR_PRICE))
-                .andRespond(withSuccess(KR_QUOTE_JSON, org.springframework.http.MediaType.APPLICATION_JSON));
-            respond(up.expect(KR_PERIOD), KR_PERIOD_JSON); // 한 번만
-
-            assertThat(sut.getKrQuote(USER, "005930").eps()).isEqualTo("5600");
-            assertThat(sut.getKrQuote(USER, "005930").eps()).isEqualTo("5600");
-
-            up.server.verify();
-        }
-
-        @Test
-        @DisplayName("period 의 Output_0 이 배열로 와도 첫 원소에서 eps 를 꺼낸다 — 문서가 객체 · 배열을 못 정한 자리")
-        void epsFromArrayShape() {
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
+        @DisplayName("상세는 currentPrice 한 번이다 — 예전 EPS 용 기간별 시세(1콜)를 더 부르지 않는다")
+        void noPeriodCallForEps() {
             respond(up.expect(KR_PRICE), KR_QUOTE_JSON);
-            respond(up.expect(KR_PERIOD), """
-                {"rsp_cd":"00000","rsp_msg":"ok","Output_0":[{"iem_cd":"005930","eps":"4321"}]}
-                """);
-
-            assertThat(sut.getKrQuote(USER, "005930").eps()).isEqualTo("4321");
-        }
-
-        @Test
-        @DisplayName("EPS 용 기간별시세도 view_main_yn N — 캔들과 같은 기준, #468 전엔 비워 보냈다")
-        void epsSendsViewMainN() {
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
-            respond(up.expect(KR_PRICE), KR_QUOTE_JSON);
-            respond(up.expect(KR_PERIOD)
-                .andExpect(jsonPath("$.Input_0.gubun").value("1"))
-                .andExpect(jsonPath("$.Input_0.array_cnt").value("1"))
-                .andExpect(jsonPath("$.Input_0.view_main_yn").value("N")), KR_PERIOD_JSON);
-
-            assertThat(sut.getKrQuote(USER, "005930").eps()).isEqualTo("5600");
-            up.server.verify();
-        }
-
-        @Test
-        @DisplayName("EPS 호출이 429 여도 상세는 EPS 없이 내려간다")
-        void epsRateLimited() {
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
-            respond(up.expect(KR_PRICE), KR_QUOTE_JSON);
-            up.expect(KR_PERIOD).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
 
             assertThat(sut.getKrQuote(USER, "005930").eps()).isNull();
+
+            up.server.verify(); // 기간별 시세를 기대하지 않았다 — 불렀으면 여기서 깨진다
+        }
+
+        @Test
+        @DisplayName("상류가 실패하면 10분 안의 지난 상세를 낸다 — 호가는 버린다")
+        void staleDetailOnFailure() {
+            up.cacheProperties.setQuoteDetailFreshSeconds(0); // 매번 새로 받게
+            respond(up.expect(KR_PRICE), KR_QUOTE_JSON);
+            up.expect(KR_PRICE).andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+            Legacy fresh = legacy(up);
+
+            assertThat(fresh.getKrQuote(USER, "005930").orderbook()).isNotNull();
+            NamuQuoteDto.Detail stale = fresh.getKrQuote(USER, "005930");
+
+            assertThat(stale.price()).isEqualTo("70000");
+            assertThat(stale.orderbook()).isNull();
+            up.server.verify();
         }
     }
 
@@ -259,7 +277,6 @@ class NamuMarketQueryServiceImplTest {
         @Test
         @DisplayName("ETF 정보와 호가가 한 응답에서 온다")
         void etfCurrentOnly() {
-            up.givenMaster("069500", StockMarket.KOSPI, StockSecurityType.ETF, "KRW");
             respond(up.expect(KR_ETF).andExpect(jsonPath("$.Input_0.iem_cd").value("069500")), """
                 {"rsp_cd":"00000","rsp_msg":"ok",
                  "Output_0":{"iem_cd":"069500","iem_nm":"가람 국내 반도체 소부장 액티브","stck_prpr":"35000",
@@ -279,22 +296,21 @@ class NamuMarketQueryServiceImplTest {
             assertThat(d.orderbook().asks()).hasSize(1);
             assertThat(d.marketState()).as("etfCurrent 엔 장 상태가 없다").isNull();
             assertThat(d.warnings()).isEmpty();
-            // 투자 지표 줄은 for_rate 만 — PER · PBR · EPS · 52주는 null.
+            // 투자 지표 · NAV 는 4b 부터 null(웹 · 앱이 읽지 않는다).
             assertThat(d.per()).isNull();
             assertThat(d.eps()).isNull();
             assertThat(d.high52w()).isNull();
-            assertThat(d.foreignRate()).isEqualTo("0.00");
+            assertThat(d.foreignRate()).isNull();
+            assertThat(d.etf()).isNull();
             assertThat(d.marketCap()).isEqualTo("120000000000");
             assertThat(d.listedShares()).isEqualTo("34000000");
-            assertThat(d.etf()).isEqualTo(new NamuQuoteDto.Etf("34987.45", "150.20", "2", "0.04", "2",
-                "0.12", "11800", "102"));
+            assertThat(d.listingDate()).isEqualTo("20020114");
             up.server.verify(); // currentPrice · period 는 부르지 않았다
         }
 
         @Test
-        @DisplayName("NAV 블록이 없으면 etf 만 null 이다")
+        @DisplayName("NAV 블록이 없어도 상세는 내려간다")
         void navBlockMissing() {
-            up.givenMaster("069500", StockMarket.KOSPI, StockSecurityType.ETF, "KRW");
             respond(up.expect(KR_ETF), "{\"Output_0\":{\"iem_cd\":\"069500\",\"stck_prpr\":\"35000\"}}");
 
             NamuQuoteDto.Detail d = sut.getKrQuote(USER, "069500");
@@ -320,7 +336,7 @@ class NamuMarketQueryServiceImplTest {
             """;
 
         @Test
-        @DisplayName("애프터마켓이면 extendedSession 이 AFTER · 상하한가 0 은 null · 호가 시각은 뉴욕 시간")
+        @DisplayName("애프터마켓이면 장 상태 AFTER · 상하한가 0 은 null · 호가 시각은 뉴욕 시간 · 시간외 줄은 null(4b)")
         void afterMarket() {
             respond(up.expect(GB_CURRENT).andExpect(jsonPath("$.Input_0.iem_cd").value("MOA")),
                 GB_JSON.formatted("2", "231.00"));
@@ -333,34 +349,39 @@ class NamuMarketQueryServiceImplTest {
             assertThat(d.upperLimit()).isNull();
             assertThat(d.lowerLimit()).isNull();
             assertThat(d.marketState()).isEqualTo("AFTER");
-            assertThat(d.extendedSession()).isEqualTo(new NamuQuoteDto.ExtendedSession("AFTER", "231.00", "0.45", "2"));
+            assertThat(d.extendedSession()).isNull();
             assertThat(d.warnings()).isEmpty();
             assertThat(d.sector()).isEqualTo("반도체");
             assertThat(d.marketCap()).isEqualTo("3500000000000");
             assertThat(d.listedShares()).isEqualTo("15000000000");
-            assertThat(d.per()).isEqualTo("28.5");
-            assertThat(d.eps()).isEqualTo("8.07");
-            assertThat(d.pbr()).isNull();
-            assertThat(d.high52w()).isEqualTo("260.10");
+            assertThat(d.per()).isNull();
+            assertThat(d.eps()).isNull();
+            assertThat(d.high52w()).isNull();
             assertThat(d.orderbook().timestamp()).isEqualTo("2026-10-23T09:30:00-04:00");
             assertThat(d.orderbook().bids()).extracting(TossMarketDto.OrderbookEntry::price).containsExactly("230.10");
         }
 
         @Test
-        @DisplayName("정규장이면 시간외 줄이 없다 · 프리(0) · 주간거래(3) 는 각자 이름")
+        @DisplayName("장 상태 코드 — 정규장(1) · 프리(0) · 주간거래(3)")
         void sessionNames() {
             respond(up.expect(GB_CURRENT), GB_JSON.formatted("1", "231.00"));
             respond(up.expect(GB_CURRENT), GB_JSON.formatted("0", "231.00"));
-            assertThat(sut.getGbQuote(USER, "MOA").extendedSession()).isNull();
+            assertThat(sut.getGbQuote(USER, "MOA").marketState()).isEqualTo("REGULAR");
+            assertThat(sut.getGbQuote(OTHER, "MOA").marketState()).isEqualTo("PRE");
 
-            assertThat(sut.getGbQuote(OTHER, "MOA").extendedSession().session()).isEqualTo("PRE");
-
-            // 시간외 가격이 0 이면 3(주간거래)이어도 줄을 안 그린다 — 다른 사용자 키로 캐시를 피한다.
             NamuUpstreamFixture other = new NamuUpstreamFixture(USER);
-            NamuMarketQueryServiceImpl impl = other.marketService(namuQueryService, CLOCK);
+            other.givenMaster("MOA", StockMarket.NAS, StockSecurityType.STOCK, "USD");
             other.expect(GB_CURRENT).andRespond(withSuccess(GB_JSON.formatted("3", "0"),
                 org.springframework.http.MediaType.APPLICATION_JSON));
-            assertThat(impl.getGbQuote(USER, "MOA").extendedSession()).isNull();
+            assertThat(legacy(other).getGbQuote(USER, "MOA").marketState()).isEqualTo("DAYTIME");
+        }
+
+        @Test
+        @DisplayName("마스터에 없는 종목은 국내 · 해외를 가를 수 없어 400 — 상류를 부르지 않는다")
+        void unknownSymbolRejected() {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> sut.getGbQuote(USER, "NOPE"))
+                .isInstanceOf(io.groo.core.exception.InvalidValueException.class);
+            up.server.verify();
         }
 
         @Test
@@ -385,28 +406,28 @@ class NamuMarketQueryServiceImplTest {
         @Test
         @DisplayName("국내 장 상태 — 0·1·2·A·C·D·E·F·X 와 모르는 값")
         void krMarketStates() {
-            assertThat(NamuMarketCodes.krMarketState("0")).isEqualTo("PRE");
-            assertThat(NamuMarketCodes.krMarketState("1")).isEqualTo("REGULAR");
-            assertThat(NamuMarketCodes.krMarketState("2")).isEqualTo("AFTER");
-            assertThat(NamuMarketCodes.krMarketState("A")).isEqualTo("SINGLE_PRICE");
-            assertThat(NamuMarketCodes.krMarketState("C")).isEqualTo("HALTED");
-            assertThat(NamuMarketCodes.krMarketState("D")).isEqualTo("BEFORE_OPEN");
-            assertThat(NamuMarketCodes.krMarketState("E")).isEqualTo("CLOSED");
-            assertThat(NamuMarketCodes.krMarketState("F")).isEqualTo("CLOSED");
-            assertThat(NamuMarketCodes.krMarketState("X")).isEqualTo("CLOSED");
-            assertThat(NamuMarketCodes.krMarketState("Z")).isNull();
-            assertThat(NamuMarketCodes.krMarketState(null)).isNull();
+            assertThat(krName("0")).isEqualTo("PRE");
+            assertThat(krName("1")).isEqualTo("REGULAR");
+            assertThat(krName("2")).isEqualTo("AFTER");
+            assertThat(krName("A")).isEqualTo("SINGLE_PRICE");
+            assertThat(krName("C")).isEqualTo("HALTED");
+            assertThat(krName("D")).isEqualTo("BEFORE_OPEN");
+            assertThat(krName("E")).isEqualTo("CLOSED");
+            assertThat(krName("F")).isEqualTo("CLOSED");
+            assertThat(krName("X")).isEqualTo("CLOSED");
+            assertThat(krName("Z")).isNull();
+            assertThat(krName(null)).isNull();
         }
 
         @Test
         @DisplayName("미국 장 상태 — 0·1·2·3 과 모르는 값")
         void gbMarketStates() {
-            assertThat(NamuMarketCodes.gbMarketState("0")).isEqualTo("PRE");
-            assertThat(NamuMarketCodes.gbMarketState("1")).isEqualTo("REGULAR");
-            assertThat(NamuMarketCodes.gbMarketState("2")).isEqualTo("AFTER");
-            assertThat(NamuMarketCodes.gbMarketState("3")).isEqualTo("DAYTIME");
-            assertThat(NamuMarketCodes.gbMarketState("9")).isNull();
-            assertThat(NamuMarketCodes.gbMarketState(null)).isNull();
+            assertThat(gbName("0")).isEqualTo("PRE");
+            assertThat(gbName("1")).isEqualTo("REGULAR");
+            assertThat(gbName("2")).isEqualTo("AFTER");
+            assertThat(gbName("3")).isEqualTo("DAYTIME");
+            assertThat(gbName("9")).isNull();
+            assertThat(gbName(null)).isNull();
         }
 
         @Test
@@ -427,6 +448,14 @@ class NamuMarketQueryServiceImplTest {
             assertThat(types(Map.of(), Map.of("vi_type_code", "2"))).containsExactly("VI");
             assertThat(types(Map.of(), Map.of("vi_type_code", "0"))).isEmpty();
             assertThat(types(null, null)).isEmpty();
+        }
+
+        private String krName(String raw) {
+            return NamuMarketCodes.krState(raw) == null ? null : NamuMarketCodes.krState(raw).name();
+        }
+
+        private String gbName(String raw) {
+            return NamuMarketCodes.gbState(raw) == null ? null : NamuMarketCodes.gbState(raw).name();
         }
 
         /** 현재가 Output_0 · Output_2 의 칸(문서 이름 → 값)으로 경고 이름표를 만든다. 없는 칸은 null. */
@@ -483,7 +512,6 @@ class NamuMarketQueryServiceImplTest {
         @Test
         @DisplayName("미국 체결 — executionTrend · req_cnt 는 숫자 · 시각은 거래소 현지(뉴욕, 서머타임 -04:00)")
         void gbExecutions() {
-            up.givenMaster("MOA", StockMarket.NAS, StockSecurityType.STOCK, "USD");
             respond(up.expect("/gbstock/quote/v1/executionTrend")
                 .andExpect(jsonPath("$.Input_0.period_type").value("1"))
                 .andExpect(jsonPath("$.Input_0.req_cnt").value(20))
@@ -503,7 +531,6 @@ class NamuMarketQueryServiceImplTest {
         @Test
         @DisplayName("국내 투자자별 — 같은 모양 InvestorTradingDay · 날짜 yyyy-MM-dd · 최신 먼저")
         void krInvestors() {
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
             respond(up.expect("/krstock/quote/v1/currentInvestor")
                 .andExpect(jsonPath("$.Input_0.market_cd").value("KRX"))
                 .andExpect(jsonPath("$.Input_0.array_cnt").value("5")), """
@@ -523,7 +550,6 @@ class NamuMarketQueryServiceImplTest {
         @Test
         @DisplayName("미국 종목은 400 이 아니라 빈 목록 — 상류를 부르지 않는다")
         void usInvestorsEmpty() {
-            up.givenMaster("MOA", StockMarket.NAS, StockSecurityType.STOCK, "USD");
 
             assertThat(sut.getKrInvestors(USER, "MOA", 5)).isEmpty();
             up.server.verify();
@@ -599,7 +625,6 @@ class NamuMarketQueryServiceImplTest {
         @Test
         @DisplayName("문서가 integer · number 로 적은 칸이 숫자 JSON 으로 와도 문자열 칸에 받는다")
         void numericJsonFixture() {
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
             respond(up.expect(KR_PRICE), """
                 {"rsp_cd":"00000","rsp_msg":"ok",
                  "Output_0":{"iem_cd":"005930","stck_prpr":70000,"stck_prdy_clpr":69500,"prdy_vrss":500,
@@ -608,16 +633,12 @@ class NamuMarketQueryServiceImplTest {
                    "w52_hgpr":88800},
                  "Output_2":{"vi_type_code":"0"}}
                 """);
-            respond(up.expect(KR_PERIOD), "{\"rsp_cd\":\"00000\",\"Output_0\":{\"eps\":5600}}");
 
             NamuQuoteDto.Detail d = sut.getKrQuote(USER, "005930");
 
             assertThat(d.price()).isEqualTo("70000");
             assertThat(d.previousClose()).isEqualTo("69500");
             assertThat(d.volume()).isEqualTo("12345678");
-            assertThat(d.per()).isEqualTo("12.34");
-            assertThat(d.foreignRate()).isEqualTo("51.23");
-            assertThat(d.eps()).isEqualTo("5600");
             assertThat(d.marketCap()).isEqualTo("452100000000000");
             assertThat(d.orderbook().asks().get(0).volume()).isEqualTo("1200");
         }
@@ -636,7 +657,6 @@ class NamuMarketQueryServiceImplTest {
         @Test
         @DisplayName("0건 — 성공 코드에 블록이 없으면 오류가 아니라 빈 값이다 (시간외 · 증거금 · 체결 · 투자자별 · ETF 구성)")
         void emptyResultsAreNotErrors() {
-            up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
             String none = "{\"rsp_cd\":\"00000\",\"rsp_msg\":\"\"}";
             for (String path : List.of("/krstock/quote/v1/afterHoursCurrent", "/gbstock/inquiry/v1/margin",
                     "/krstock/quote/v1/currentExecution", "/krstock/quote/v1/currentInvestor",

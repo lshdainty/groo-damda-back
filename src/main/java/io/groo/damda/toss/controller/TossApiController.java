@@ -5,6 +5,9 @@ import io.groo.core.controller.dto.CursorResponse;
 import io.groo.core.security.LoginUser;
 import io.groo.damda.security.principal.UserPrincipal;
 import io.groo.damda.securities.controller.SecuritiesApiController.SecuritiesRequests;
+import io.groo.core.exception.InvalidValueException;
+import io.groo.damda.common.exception.DeskErrorCode;
+import io.groo.damda.securities.service.SecuritiesAccountService;
 import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.securities.service.dto.CandlePage;
 import io.groo.damda.securities.service.dto.CandleQuery;
@@ -46,14 +49,17 @@ public class TossApiController {
 
     private final TossQueryService tossQueryService;
     private final SecuritiesMarketService marketService;
+    private final SecuritiesAccountService accountService;
 
     // === Market Data (시세) ===
 
+    /** 호가 — 공통 파사드를 지난다(4b). 칸 이름은 예전 그대로다. */
     @GetMapping("/orderbook")
     public ApiResponse<TossMarketDto.OrderbookResponse> getOrderbook(
             @LoginUser UserPrincipal loginUser,
             @RequestParam String symbol) {
-        return ApiResponse.success(tossQueryService.getOrderbook(loginUser.getRowId(), symbol));
+        return ApiResponse.success(TossMarketDto.OrderbookResponse.from(marketService.getOrderbook(
+            loginUser.getRowId(), InstrumentRef.of(SecuritiesRequests.symbol(symbol)), SecuritiesBroker.TOSS)));
     }
 
     /**
@@ -72,12 +78,15 @@ public class TossApiController {
             .toList());
     }
 
+    /** 최근 체결 — 공통 파사드를 지난다(4b). {@code count} 를 안 주면 토스 기본 건수(예전과 같다). */
     @GetMapping("/trades")
     public ApiResponse<List<TossMarketDto.Trade>> getTrades(
             @LoginUser UserPrincipal loginUser,
             @RequestParam String symbol,
             @RequestParam(required = false) Integer count) {
-        return ApiResponse.success(tossQueryService.getTrades(loginUser.getRowId(), symbol, count));
+        return ApiResponse.success(marketService.getTrades(loginUser.getRowId(),
+                InstrumentRef.of(SecuritiesRequests.symbol(symbol)), count == null ? 0 : count, SecuritiesBroker.TOSS)
+            .stream().map(TossMarketDto.Trade::from).toList());
     }
 
     @GetMapping("/price-limits")
@@ -136,7 +145,8 @@ public class TossApiController {
             @LoginUser UserPrincipal loginUser,
             @PathVariable String symbol,
             @RequestParam(required = false, defaultValue = "5") Integer count) {
-        return ApiResponse.success(tossQueryService.getInvestorTrading(loginUser.getRowId(), symbol, count));
+        return ApiResponse.success(marketService.getInvestorTrading(loginUser.getRowId(),
+            InstrumentRef.of(SecuritiesRequests.symbol(symbol)), count == null ? 0 : count, SecuritiesBroker.TOSS));
     }
 
     // === Rankings (주식 랭킹) ===
@@ -218,10 +228,13 @@ public class TossApiController {
 
     // === Account / Asset (계좌·보유자산) ===
 
+    /** 계좌 목록 — 공통 계좌 파사드를 지난다(4b). {@code accountSeq} 는 공통 {@code accountId} 를 숫자로 되돌린 것이다. */
     @GetMapping("/accounts")
     public ApiResponse<List<TossAccountDto.Account>> getAccounts(
             @LoginUser UserPrincipal loginUser) {
-        return ApiResponse.success(tossQueryService.getAccounts(loginUser.getRowId()));
+        return ApiResponse.success(accountService.getAccounts(loginUser.getRowId(), SecuritiesBroker.TOSS).stream()
+            .map(TossAccountDto.Account::from)
+            .toList());
     }
 
     @GetMapping("/holdings")
@@ -232,13 +245,20 @@ public class TossApiController {
         return ApiResponse.success(tossQueryService.getHoldings(loginUser.getRowId(), accountSeq, symbol));
     }
 
-    /** 매수 가능 금액(현금 기반) — {@code currency} KRW | USD. 계좌는 보유 조회와 같은 {@code accountSeq}. */
+    /**
+     * 매수 가능 금액(현금 기반) — {@code currency} KRW | USD. 계좌는 보유 조회와 같은 {@code accountSeq}. 공통 예수금
+     * ({@code orderable})을 지난다(4b). 모르는 통화는 예전처럼 {@code INVALID_PARAMETER_VALUE} 다.
+     */
     @GetMapping("/buying-power")
     public ApiResponse<TossAccountDto.BuyingPower> getBuyingPower(
             @LoginUser UserPrincipal loginUser,
             @RequestParam Long accountSeq,
             @RequestParam String currency) {
-        return ApiResponse.success(tossQueryService.getBuyingPower(loginUser.getRowId(), accountSeq, currency));
+        if (!"KRW".equals(currency) && !"USD".equals(currency)) {
+            throw new InvalidValueException(DeskErrorCode.INVALID_PARAMETER_VALUE);
+        }
+        return ApiResponse.success(TossAccountDto.BuyingPower.from(accountService.getCash(loginUser.getRowId(),
+            SecuritiesBroker.TOSS, String.valueOf(accountSeq), currency)));
     }
 
     /** 이 계좌의 시장별 매매 수수료율. */

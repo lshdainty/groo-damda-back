@@ -140,47 +140,63 @@ public class NamuApiController {
 
     // === 13b-0 · 종목 상세 ===
 
-    /** 국내 종목 상세 시세 — 현재가 · 시고저 · 호가 · 경고 · 장 상태 · 기본 정보 · 투자 지표 · ETF. */
+    /**
+     * 국내 종목 상세 시세 — 현재가 · 시고저 · 호가 · 경고 · 장 상태 · 기본 정보. 4b 부터 공통 파사드(상세 캐시 20초 · 지난 값
+     * 10분)를 지난다 — 칸은 그대로이고 웹 · 앱이 읽지 않는 투자 지표 · 시간외 · ETF 칸은 null 이다({@code Detail.from}).
+     * 국내 · 해외는 종목 마스터가 정한다(마스터에 없는 종목은 400).
+     */
     @GetMapping("/kr/quote")
     public ApiResponse<NamuQuoteDto.Detail> getKrQuote(
             @LoginUser UserPrincipal loginUser,
             @RequestParam String symbol) {
-        return ApiResponse.success(namuMarketQueryService.getKrQuote(loginUser.getRowId(), symbol));
+        return ApiResponse.success(detail(loginUser.getRowId(), symbol));
     }
 
-    /** 미국 종목 상세 시세 — 시간외(프리 · 애프터 · 주간거래) 포함. */
+    /** 미국 종목 상세 시세 — {@code /kr/quote} 와 같은 공통 경로. */
     @GetMapping("/gb/quote")
     public ApiResponse<NamuQuoteDto.Detail> getGbQuote(
             @LoginUser UserPrincipal loginUser,
             @RequestParam String symbol) {
-        return ApiResponse.success(namuMarketQueryService.getGbQuote(loginUser.getRowId(), symbol));
+        return ApiResponse.success(detail(loginUser.getRowId(), symbol));
     }
 
-    /** 국내 최근 체결 — 토스 {@code /toss/trades} 와 같은 모양, 최신이 먼저. */
+    private NamuQuoteDto.Detail detail(Long userRowId, String symbol) {
+        return NamuQuoteDto.Detail.from(marketService.getQuote(userRowId,
+            InstrumentRef.of(SecuritiesRequests.symbol(symbol)), SecuritiesBroker.NAMU));
+    }
+
+    /** 국내 최근 체결 — 토스 {@code /toss/trades} 와 같은 모양, 최신이 먼저. 공통 파사드를 지난다. */
     @GetMapping("/kr/executions")
     public ApiResponse<List<TossMarketDto.Trade>> getKrExecutions(
             @LoginUser UserPrincipal loginUser,
             @RequestParam String symbol,
             @RequestParam(required = false, defaultValue = "20") Integer count) {
-        return ApiResponse.success(namuMarketQueryService.getKrExecutions(loginUser.getRowId(), symbol, count));
+        return ApiResponse.success(trades(loginUser.getRowId(), symbol, count));
     }
 
-    /** 미국 최근 체결 — 시각은 거래소 현지 시각으로 읽는다. */
+    /** 미국 최근 체결 — 시각은 거래소 현지 시각으로 읽는다. 공통 파사드를 지난다. */
     @GetMapping("/gb/executions")
     public ApiResponse<List<TossMarketDto.Trade>> getGbExecutions(
             @LoginUser UserPrincipal loginUser,
             @RequestParam String symbol,
             @RequestParam(required = false, defaultValue = "20") Integer count) {
-        return ApiResponse.success(namuMarketQueryService.getGbExecutions(loginUser.getRowId(), symbol, count));
+        return ApiResponse.success(trades(loginUser.getRowId(), symbol, count));
     }
 
-    /** 국내 투자자별 매매동향(순매수 주). 미국 종목이면 400 이 아니라 빈 목록. */
+    private List<TossMarketDto.Trade> trades(Long userRowId, String symbol, Integer count) {
+        return marketService.getTrades(userRowId, InstrumentRef.of(SecuritiesRequests.symbol(symbol)),
+                count == null ? 0 : count, SecuritiesBroker.NAMU)
+            .stream().map(TossMarketDto.Trade::from).toList();
+    }
+
+    /** 국내 투자자별 매매동향(순매수 주). 미국 종목이면 400 이 아니라 빈 목록. 공통 파사드를 지난다. */
     @GetMapping("/kr/investors")
     public ApiResponse<List<InvestorTradingDay>> getKrInvestors(
             @LoginUser UserPrincipal loginUser,
             @RequestParam String symbol,
             @RequestParam(required = false, defaultValue = "5") Integer count) {
-        return ApiResponse.success(namuMarketQueryService.getKrInvestors(loginUser.getRowId(), symbol, count));
+        return ApiResponse.success(marketService.getInvestorTrading(loginUser.getRowId(),
+            InstrumentRef.of(SecuritiesRequests.symbol(symbol)), count == null ? 0 : count, SecuritiesBroker.NAMU));
     }
 
     /** ETF 구성 종목 — 비중 큰 순. */

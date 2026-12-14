@@ -102,9 +102,10 @@ class NamuSecuritiesGatewayTest {
     }
 
     @Test
-    @DisplayName("4b 기능은 아직 덮어쓰지 않았다 — 부르면 409 SEC_013")
-    void fourBNotYet() {
-        assertThatThrownBy(() -> sut.getAccounts(USER))
-            .extracting("errorCode").isEqualTo(DeskErrorCode.SECURITIES_FEATURE_UNSUPPORTED);
+    @DisplayName("4b — 마스터에 없는 종목의 상세는 국내 · 해외를 가를 수 없어 400 SEC_006(상류를 부르지 않는다)")
+    void unresolvedQuoteRejected() {
+        assertThatThrownBy(() -> sut.getQuote(USER, io.groo.damda.securities.service.dto.ResolvedInstrument
+                .unresolved("NOPE")))
+            .extracting("errorCode").isEqualTo(DeskErrorCode.SECURITIES_SYMBOL_INVALID);
     }
 }

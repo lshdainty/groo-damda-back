@@ -1,13 +1,16 @@
 package io.groo.damda.securities.service.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import java.util.List;
 
 /**
- * 종목 기본 정보(4b).
+ * 종목 기본 정보.
  *
  * @param marketCap  시가총액 — 거래 통화 기준 문자열
  * @param warnings   투자 경고. 없으면 빈 목록
  */
+@Schema(name = "SecuritiesInstrumentInfo")
 public record InstrumentInfo(
         String symbol,
         String marketCode,

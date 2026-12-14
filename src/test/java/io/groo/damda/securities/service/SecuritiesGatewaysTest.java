@@ -233,14 +233,15 @@ class SecuritiesGatewaysTest {
         }
 
         @Test
-        @DisplayName("실제 두 게이트웨이 — 4a 범위(시세 · 캔들 · 환율 · 장 상태)만 덮어썼다")
+        @DisplayName("실제 두 게이트웨이 — 나무는 전부, 토스는 기간 실현손익만 빼고 덮어썼다(토스 API 에 없다)")
         void realGateways() {
-            Set<SecuritiesCapability> fourA = Set.of(SecuritiesCapability.PRICES, SecuritiesCapability.CANDLES,
-                SecuritiesCapability.EXCHANGE_RATE, SecuritiesCapability.MARKET_STATUS);
+            Set<SecuritiesCapability> all = java.util.EnumSet.allOf(SecuritiesCapability.class);
+            Set<SecuritiesCapability> tossOnly = java.util.EnumSet.complementOf(
+                java.util.EnumSet.of(SecuritiesCapability.REALIZED_PNL));
             assertThat(AbstractSecuritiesGateway.capabilitiesOf(io.groo.damda.toss.service.TossSecuritiesGateway.class))
-                .isEqualTo(fourA);
+                .isEqualTo(tossOnly);
             assertThat(AbstractSecuritiesGateway.capabilitiesOf(io.groo.damda.namu.service.NamuSecuritiesGateway.class))
-                .isEqualTo(fourA);
+                .isEqualTo(all);
         }
     }
 }

@@ -87,6 +87,27 @@ public class SecuritiesCacheProperties {
      */
     private int previousCloseMaxEntries = 5000;
 
+    /**
+     * 종목 상세(+ 호가) 신선 기간 (초). 상세 화면은 10초마다 폴링하고 나무는 상세 한 번이 1콜이다 — 폴링 두 바퀴에 한
+     * 번만 상류로 나가게 20초. 예전 나무 서비스 안의 상세 캐시 맵과 같은 값이다.
+     */
+    private int quoteDetailFreshSeconds = 20;
+
+    /**
+     * 종목 상세 캐시 항목 상한. 지난 값({@link #quoteStaleMaxSeconds})까지 들고 있어 시세보다 오래 남는다 — 사용자가
+     * 종목을 훑으면 늘기만 하므로 시세 캐시보다 작게 둔다(상세는 한 번에 한 종목만 본다).
+     */
+    private int quoteDetailMaxEntries = 2000;
+
+    /**
+     * 종목 기본 정보 캐시 (초). 업종 · 상장일 · 주식 수는 하루에 바뀌지 않는다 — 6시간. 경고(VI 등)는 장중에 바뀌지만
+     * 나무는 상세를 받을 때마다 같은 응답의 경고로 이 캐시를 새로 채운다(상세 20초 주기).
+     */
+    private int instrumentInfoTtlSeconds = 21600;
+
+    /** 종목 기본 정보 캐시 항목 상한. */
+    private int instrumentInfoMaxEntries = 5000;
+
     /** 증권사별 시세 신선 기간 (ms). switch 라 증권사를 늘리면 여기서 컴파일이 깨져 값을 정하게 된다. */
     public long quoteFreshMillis(SecuritiesBroker broker) {
         int seconds = switch (broker) {

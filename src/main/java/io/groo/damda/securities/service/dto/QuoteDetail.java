@@ -1,11 +1,14 @@
 package io.groo.damda.securities.service.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import io.groo.damda.securities.type.SecuritiesMarketState;
 
 /**
- * 종목 상세 시세(4b). 표시용 칸이라 수치는 문자열(toPlainString)이다 — 증권사마다 자릿수가 달라 숫자로 바꾸면 뒤
+ * 종목 상세 시세. 표시용 칸이라 수치는 문자열(toPlainString)이다 — 증권사마다 자릿수가 달라 숫자로 바꾸면 뒤
  * 0 이 잘린다. 칸은 모두 null 허용이고 {@code symbol · currency · asOf · stale} 만 늘 찬다.
  */
+@Schema(name = "SecuritiesQuoteDetail")
 public record QuoteDetail(
         String symbol,
         String marketCode,
@@ -23,4 +26,9 @@ public record QuoteDetail(
         String asOf,
         boolean stale
 ) {
+
+    public QuoteDetail asStale() {
+        return new QuoteDetail(symbol, marketCode, name, currency, price, previousClose, open, high, low, volume,
+            upperLimit, lowerLimit, marketState, asOf, true);
+    }
 }

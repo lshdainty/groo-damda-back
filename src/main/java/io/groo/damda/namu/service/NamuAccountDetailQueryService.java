@@ -23,6 +23,13 @@ public interface NamuAccountDetailQueryService {
     NamuAccountDetailDto.RealizedPnl getRealizedPnl(Long userRowId, LocalDate from, LocalDate to);
 
     /**
+     * {@link #getRealizedPnl(Long, LocalDate, LocalDate)} 의 계좌 지정판 — 공통 게이트웨이가 부른다.
+     *
+     * @param accountNo 계좌번호. null 이면 첫 사용 가능 계좌
+     */
+    NamuAccountDetailDto.RealizedPnl getRealizedPnl(Long userRowId, String accountNo, LocalDate from, LocalDate to);
+
+    /**
      * 권리(배당). {@code kind} {@code scheduled} 는 예정, {@code held} 는 지난 것({@code from} 부터).
      * 지난 것은 화면이 "지난 것" 을 고를 때만 부른다.
      */

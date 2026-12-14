@@ -93,6 +93,72 @@ class OpenApiContractTest {
     }
 
     @Nested
+    @DisplayName("4b — 증권 공통 경로(종목 상세 · 계좌 계열)")
+    class SecuritiesCommon {
+
+        private JsonNode op(String path) {
+            JsonNode get = doc.path("paths").path(path).path("get");
+            assertThat(get.isMissingNode()).as("경로 %s 가 스펙에 없다", path).isFalse();
+            return get;
+        }
+
+        private java.util.List<String> params(String path) {
+            java.util.List<String> names = new java.util.ArrayList<>();
+            op(path).path("parameters").forEach(p -> names.add(p.path("name").asText()));
+            return names;
+        }
+
+        @Test
+        @DisplayName("새 경로 13개가 문서에 있고 증권사 인자를 받는다")
+        void pathsExist() {
+            for (String path : java.util.List.of("/api/v1/securities/quote", "/api/v1/securities/orderbook",
+                    "/api/v1/securities/trades", "/api/v1/securities/investor-trading",
+                    "/api/v1/securities/market-status", "/api/v1/securities/instruments",
+                    "/api/v1/securities/accounts", "/api/v1/securities/holdings", "/api/v1/securities/cash",
+                    "/api/v1/securities/transactions", "/api/v1/securities/orders",
+                    "/api/v1/securities/orders/{orderId}", "/api/v1/securities/realized-pnl")) {
+                assertThat(params(path)).as(path).contains("broker");
+            }
+            assertThat(params("/api/v1/securities/transactions"))
+                .contains("accountId", "from", "to", "cursor", "size");
+            assertThat(params("/api/v1/securities/orders"))
+                .contains("accountId", "status", "from", "to", "cursor", "size");
+            assertThat(params("/api/v1/securities/quote")).contains("symbol", "market");
+        }
+
+        @Test
+        @DisplayName("주문은 조회만 — /securities/orders 에 GET 밖의 메서드가 없다")
+        void ordersAreReadOnly() {
+            JsonNode orders = doc.path("paths").path("/api/v1/securities/orders");
+            assertThat(orders.fieldNames()).toIterable().containsExactly("get");
+        }
+
+        @Test
+        @DisplayName("상세 묶음은 quote · orderbook 만 — 같은 응답에 딸려 온 종목 정보(info)는 싣지 않는다")
+        void quoteBundleHidesInfo() {
+            assertThat(props("SecuritiesQuoteBundle").fieldNames()).toIterable()
+                .containsExactlyInAnyOrder("quote", "orderbook");
+        }
+
+        @Test
+        @DisplayName("보유 전체는 증권사 · 계좌 · 종목 · 통화별 요약 · 원화 합계 · 시각 — 토스 옛 보유 스키마와 이름이 겹치지 않는다")
+        void holdingsSchemas() {
+            assertThat(props("SecuritiesHoldingsOverview").fieldNames()).toIterable()
+                .containsExactlyInAnyOrder("broker", "accountId", "items", "byCurrency", "totalKrw", "asOf");
+            assertThat(props("HoldingsOverview").has("totalPurchaseAmount")).as("토스 옛 보유 모양이 남는다").isTrue();
+        }
+
+        @Test
+        @DisplayName("주문 · 거래내역 공통 스키마 — 종류 · 상태는 공통 어휘, 원문은 따로")
+        void orderAndTransactionSchemas() {
+            assertThat(props("SecuritiesOrder").has("status")).isTrue();
+            assertThat(props("SecuritiesOrder").has("statusName")).isTrue();
+            assertThat(props("SecuritiesTransaction").has("kind")).isTrue();
+            assertThat(props("SecuritiesTransaction").has("kindName")).isTrue();
+        }
+    }
+
+    @Nested
     @DisplayName("값의 모양")
     class ValueShapes {
 
