@@ -5,6 +5,8 @@ import io.groo.core.exception.EntityNotFoundException;
 import io.groo.core.exception.InvalidValueException;
 import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.damda.securities.config.SecuritiesCacheProperties;
+import io.groo.damda.securities.service.cache.SecuritiesAccountCache;
+import io.groo.damda.securities.service.cache.SecuritiesAccountCacheTest;
 import io.groo.damda.securities.service.dto.CashBalance;
 import io.groo.damda.securities.service.dto.Holding;
 import io.groo.damda.securities.service.dto.HoldingSummary;
@@ -46,6 +48,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -55,6 +59,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -79,7 +84,8 @@ class TossSecuritiesGateway4bTest {
     private final TossAccountApi accountApi = mock(TossAccountApi.class);
     private final TossHistoryApi historyApi = mock(TossHistoryApi.class);
     private final TossSecuritiesGateway sut = new TossSecuritiesGateway(marketApi, marketInfoApi, stockApi, trendApi,
-        accountApi, historyApi, new SecuritiesCacheProperties(), CLOCK);
+        accountApi, historyApi, new SecuritiesCacheProperties(),
+        new SecuritiesAccountCache(new SecuritiesCacheProperties(), CLOCK), CLOCK);
 
     private void givenAccounts(TossAccountApiDto.Account... accounts) {
         given(accountApi.getAccounts(USER)).willReturn(List.of(accounts));
@@ -230,6 +236,41 @@ class TossSecuritiesGateway4bTest {
             assertThat(sut.getHoldings(2L, null).items()).isEmpty();
             assertThat(sut.getCash(2L, null, "KRW").orderable()).isNull();
             assertThat(sut.getTransactions(2L, new TransactionQuery(null, null, null, null, 20)).getContent()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("기본 계좌 고르기 · 계좌 목록이 한 캐시를 쓴다 — 몇 번을 물어도 accounts 는 1회")
+        void defaultAccountUsesCachedList() {
+            givenAccounts(new TossAccountApiDto.Account("1", 77L, "BROKERAGE"));
+
+            sut.getAccounts(USER);
+            sut.getHoldings(USER, null);
+            sut.getCash(USER, null, "KRW");
+            sut.getTransactions(USER, new TransactionQuery(null, null, null, null, 20));
+
+            verify(accountApi, times(1)).getAccounts(USER);
+        }
+
+        @Test
+        @DisplayName("화면이 보유 · 원화 · 달러 예수금을 accountId 없이 동시에 불러도 accounts 는 1회 — ACCOUNT 그룹 초당 1건")
+        void concurrentDefaultAccountCallsUpstreamOnce() throws Exception {
+            CountDownLatch release = new CountDownLatch(1);
+            given(accountApi.getAccounts(USER)).willAnswer(inv -> {
+                SecuritiesAccountCacheTest.await(release);
+                return List.of(new TossAccountApiDto.Account("1", 77L, "BROKERAGE"));
+            });
+            AtomicInteger turn = new AtomicInteger();
+
+            List<String> accountIds = SecuritiesAccountCacheTest.runConcurrently(3, release, () -> switch (turn.getAndIncrement()) {
+                case 0 -> sut.getHoldings(USER, null).accountId();
+                case 1 -> sut.getCash(USER, null, "KRW").accountId();
+                default -> sut.getCash(USER, null, "USD").accountId();
+            });
+
+            assertThat(accountIds).containsOnly("77").hasSize(3);
+            verify(accountApi, times(1)).getAccounts(USER);
+            verify(accountApi).getBuyingPower(USER, 77L, "KRW");
+            verify(accountApi).getBuyingPower(USER, 77L, "USD");
         }
     }
 

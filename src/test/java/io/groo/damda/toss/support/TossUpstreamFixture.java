@@ -1,6 +1,7 @@
 package io.groo.damda.toss.support;
 
 import io.groo.damda.securities.config.SecuritiesCacheProperties;
+import io.groo.damda.securities.service.cache.SecuritiesAccountCache;
 import io.groo.damda.toss.service.TossSecuritiesGateway;
 
 import io.groo.damda.securities.client.BrokerTokenManager;
@@ -90,7 +91,9 @@ public final class TossUpstreamFixture {
     /** 이 가짜 상류 위의 진짜 토스 게이트웨이. {@code clock} 은 게이트웨이가 보는 "지금"(유량 조절기 시계와 따로). */
     public TossSecuritiesGateway gateway(java.time.Clock gatewayClock) {
         return new TossSecuritiesGateway(marketApi, marketInfoApi, stockApi, tradingTrendApi, accountApi, historyApi,
-            new SecuritiesCacheProperties(), gatewayClock);
+            new SecuritiesCacheProperties(),
+            new SecuritiesAccountCache(new SecuritiesCacheProperties(), gatewayClock),
+            gatewayClock);
     }
 
     /** {@code src/test/resources/toss/l1/<operationId>.json} — 문서(openapi.json)의 200 응답 예시 묶음. */

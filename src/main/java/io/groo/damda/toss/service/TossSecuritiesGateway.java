@@ -41,6 +41,7 @@ import io.groo.damda.securities.config.SecuritiesCacheProperties;
 import io.groo.damda.securities.service.AbstractSecuritiesGateway;
 import io.groo.damda.securities.service.SecuritiesTimes;
 import io.groo.damda.securities.service.cache.ExpiringCache;
+import io.groo.damda.securities.service.cache.SecuritiesAccountCache;
 import io.groo.damda.securities.service.dto.CandlePage;
 import io.groo.damda.securities.service.dto.CandleQuery;
 import io.groo.damda.securities.service.dto.Deadline;
@@ -134,10 +135,12 @@ public class TossSecuritiesGateway extends AbstractSecuritiesGateway {
     private final TossHistoryApi historyApi;
     private final Clock clock;
     private final ExpiringCache<PreviousClose> previousCloseCache;
+    private final SecuritiesAccountCache accountCache;
 
     public TossSecuritiesGateway(TossMarketApi marketApi, TossMarketInfoApi marketInfoApi, TossStockApi stockApi,
                                  TossTradingTrendApi tradingTrendApi, TossAccountApi accountApi,
-                                 TossHistoryApi historyApi, SecuritiesCacheProperties cacheProperties, Clock clock) {
+                                 TossHistoryApi historyApi, SecuritiesCacheProperties cacheProperties,
+                                 SecuritiesAccountCache accountCache, Clock clock) {
         this.marketApi = marketApi;
         this.marketInfoApi = marketInfoApi;
         this.stockApi = stockApi;
@@ -146,6 +149,7 @@ public class TossSecuritiesGateway extends AbstractSecuritiesGateway {
         this.historyApi = historyApi;
         this.clock = clock;
         this.previousCloseCache = new ExpiringCache<>("토스 전일 종가", cacheProperties.getPreviousCloseMaxEntries(), clock);
+        this.accountCache = accountCache;
     }
 
     @Override
@@ -543,9 +547,18 @@ public class TossSecuritiesGateway extends AbstractSecuritiesGateway {
 
     // === 계좌 · 보유 · 예수금 · 거래내역 · 주문(4b) ===
 
-    /** 계좌 목록. 이후 조회의 {@code accountId} 는 {@code accountSeq} 를 문자열로 바꾼 것이다. */
+    /**
+     * 계좌 목록. 이후 조회의 {@code accountId} 는 {@code accountSeq} 를 문자열로 바꾼 것이다.
+     *
+     * <p>공통 계좌 목록 캐시를 지난다 — 토스 ACCOUNT 그룹은 초당 1건이라, 기본 계좌를 정하려는 목록 조회가 한 화면에서
+     * 셋 겹치면 셋째가 자리를 못 얻어 502 가 났다. {@link #resolveAccountSeq} 도 이 메서드를 쓴다.
+     */
     @Override
     public List<SecuritiesAccount> getAccounts(Long userRowId) {
+        return accountCache.load(SecuritiesBroker.TOSS, userRowId, () -> fetchAccounts(userRowId));
+    }
+
+    private List<SecuritiesAccount> fetchAccounts(Long userRowId) {
         List<TossAccountApiDto.Account> accounts = accountApi.getAccounts(userRowId);
         return accounts == null ? List.of() : accounts.stream().filter(Objects::nonNull)
             .map(a -> new SecuritiesAccount(SecuritiesBroker.TOSS,
@@ -555,7 +568,7 @@ public class TossSecuritiesGateway extends AbstractSecuritiesGateway {
 
     /**
      * 조회에 쓸 {@code accountSeq}. 주면 숫자인지만 본다 — 남의 계좌인지는 토스가 본인 키로 가린다(목록을 한 번 더
-     * 부르지 않는다). 안 주면 첫 계좌, 계좌가 없으면 null.
+     * 부르지 않는다). 안 주면 첫 계좌(캐시된 목록에서), 계좌가 없으면 null.
      */
     Long resolveAccountSeq(Long userRowId, String accountId) {
         if (accountId != null && !accountId.isBlank()) {
@@ -565,11 +578,11 @@ public class TossSecuritiesGateway extends AbstractSecuritiesGateway {
                 throw new InvalidValueException(DeskErrorCode.SECURITIES_ACCOUNT_NOT_FOUND, e);
             }
         }
-        List<TossAccountApiDto.Account> accounts = accountApi.getAccounts(userRowId);
-        return accounts == null ? null : accounts.stream()
-            .filter(a -> a != null && a.accountSeq() != null)
-            .map(TossAccountApiDto.Account::accountSeq)
-            .findFirst().orElse(null);
+        // accountId 는 fetchAccounts 가 accountSeq(Long)를 문자열로 바꾼 것이라 다시 숫자로 읽힌다.
+        return getAccounts(userRowId).stream()
+            .map(SecuritiesAccount::accountId)
+            .filter(Objects::nonNull)
+            .findFirst().map(Long::parseLong).orElse(null);
     }
 
     /**

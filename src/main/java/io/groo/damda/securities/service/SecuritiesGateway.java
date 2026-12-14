@@ -43,7 +43,9 @@ import java.util.Set;
  * <h2>캐시는 여기 없다</h2>
  * 구현체는 상류를 부르고 옮기기만 한다. 신선 · 지난 값 · 예산 · 사용자 분리는 증권사 무관하게
  * {@code SecuritiesMarketService} 와 {@code cache} 패키지가 한 곳에서 한다. 예외는 종목마다 몇 번 부를지
- * (나무는 종목당 1콜 · 토스는 다건 1콜)로, 그건 구현체가 정하고 결과를 {@link PriceBatch} 깃발로 알린다.
+ * (나무는 종목당 1콜 · 토스는 다건 1콜)로, 그건 구현체가 정하고 결과를 {@link PriceBatch} 깃발로 알린다. 또 하나는
+ * <b>계좌 목록</b>이다 — 기본 계좌 고르기가 구현체 안에 있어, 구현체가 목록을 받는 자리에서 공통
+ * {@code SecuritiesAccountCache}(증권사 × 사용자)를 지난다. 그래야 {@link #getAccounts} 와 기본 계좌 고르기가 한 캐시를 쓴다.
  *
  * <h2>계좌 식별자</h2>
  * 계좌 계열 메서드의 {@code accountId} 는 토스면 {@code accountSeq} 문자열, 나무면 계좌번호다. <b>null 이면 첫 사용

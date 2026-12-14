@@ -10,7 +10,10 @@ import io.groo.damda.namu.api.dto.NamuKrStockInquiryApiDto;
 import io.groo.damda.namu.client.dto.NamuResponse;
 import io.groo.damda.namu.dto.NamuAccountDto;
 import io.groo.damda.securities.config.NamuProperties;
+import io.groo.damda.securities.service.cache.SecuritiesAccountCache;
+import io.groo.damda.securities.service.dto.SecuritiesAccount;
 import io.groo.damda.securities.type.NamuEnvironment;
+import io.groo.damda.securities.type.SecuritiesBroker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -57,6 +60,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
     private final NamuKrStockInquiryApi krInquiryApi;
     private final NamuGbStockInquiryApi gbInquiryApi;
     private final NamuProperties namuProperties;
+    private final SecuritiesAccountCache accountCache;
 
     // === 계좌·잔고 ===
 
@@ -64,12 +68,23 @@ public class NamuQueryServiceImpl implements NamuQueryService {
      * 계좌 목록. <b>거르지 않는다</b> — 사용자가 자기 계좌를 다 보는 건 맞다. 대신 현재 환경에서
      * 쓸 수 있는지를 {@code usable} 로 표시해 화면이 고를 수 있게 한다. 거르는 건 잔고 조회에
      * 쓸 계좌를 <b>자동으로</b> 고를 때다({@link #resolveAccountNo}).
+     *
+     * <p>공통 계좌 목록 캐시를 지난다 — 나무는 AppKey 합산 초당 4건이라, 보유 · 예수금 · 거래내역마다 계좌를 정하려고
+     * {@code acctInfo} 를 부르면 그만큼 시세 몫이 깎인다. 옛 {@code /namu/*} 경로 · 게이트웨이 · 계좌 고르기가 모두 여기를
+     * 지나므로 한 캐시를 같이 쓴다. 캐시에는 공통 모양으로 담는다(계좌번호 · 구분 · 사용 가능 — 같은 정보다).
      */
     @Override
     public List<NamuAccountDto.Account> getAccounts(Long userRowId) {
+        return accountCache.load(SecuritiesBroker.NAMU, userRowId, () -> fetchAccounts(userRowId)).stream()
+            .map(a -> new NamuAccountDto.Account(a.accountNo(), a.accountType(), a.usable()))
+            .toList();
+    }
+
+    private List<SecuritiesAccount> fetchAccounts(Long userRowId) {
         NamuEnvironment env = namuProperties.getEnvironment();
         return NamuResponse.rows(commonApi.acctInfo(userRowId).output0()).stream()
-            .map(a -> NamuAccountDto.Account.of(a.acct_no(), a.acct_type()).withUsable(env.accepts(a.acct_type())))
+            .map(a -> new SecuritiesAccount(SecuritiesBroker.NAMU, a.acct_no(), a.acct_no(), a.acct_type(),
+                env.accepts(a.acct_type())))
             .toList();
     }
 

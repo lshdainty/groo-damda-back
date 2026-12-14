@@ -7,12 +7,15 @@ import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.damda.securities.client.BrokerTokenManagers;
 import io.groo.damda.securities.domain.UserSecuritiesCredential;
 import io.groo.damda.securities.repository.UserSecuritiesCredentialRepository;
+import io.groo.damda.securities.service.cache.SecuritiesAccountCache;
 import io.groo.damda.securities.service.dto.SecuritiesCredentialServiceDto.BrokerConnection;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -29,6 +32,7 @@ public class SecuritiesCredentialServiceImpl implements SecuritiesCredentialServ
     private final UserSecuritiesCredentialRepository credentialRepository;
     private final AesGcmCipher cipher;
     private final BrokerTokenManagers tokenManagers;
+    private final SecuritiesAccountCache accountCache;
 
     @Override
     @Transactional
@@ -57,8 +61,10 @@ public class SecuritiesCredentialServiceImpl implements SecuritiesCredentialServ
             cred.markPrimary(true);
         }
 
-        // 4) 캐시 무효화는 없다 — 1) 이 커밋 후 새 토큰으로 덮어쓴다. 여기서 비우면
+        // 4) 토큰 캐시 무효화는 없다 — 1) 이 커밋 후 새 토큰으로 덮어쓴다. 여기서 비우면
         //    방금 받은 토큰까지 날아가 다음 호출이 또 발급을 부른다.
+        // 5) 계좌 목록은 비운다 — 재등록은 다른 계정의 키일 수 있어, 옛 키로 받은 목록이 남으면 남의 계좌를 기본값으로 고른다.
+        evictAccountsAfterCommit(userRowId, broker);
         log.info("{} 크리덴셜 등록 완료 (userRowId={})", broker, userRowId);
     }
 
@@ -98,7 +104,26 @@ public class SecuritiesCredentialServiceImpl implements SecuritiesCredentialServ
                 }
             });
         tokenManagers.of(broker).invalidate(userRowId);
+        // 끊은 뒤 다시 연결하면 그때 목록을 새로 받아야 한다 — 끊긴 동안의 목록을 TTL 까지 들고 있지 않는다.
+        evictAccountsAfterCommit(userRowId, broker);
         log.info("{} 크리덴셜 해제 (userRowId={})", broker, userRowId);
+    }
+
+    /**
+     * 계좌 목록 캐시를 비운다. 트랜잭션 안이면 <b>커밋 이후로</b> 미룬다 — 커밋 전에 비우면 그 사이 들어온 조회가 아직 남은
+     * 옛 키 · 옛 토큰으로 목록을 다시 받아 담는다. 롤백이면 아무것도 바뀌지 않았으니 비울 이유가 없다.
+     */
+    private void evictAccountsAfterCommit(Long userRowId, SecuritiesBroker broker) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            accountCache.evict(userRowId, broker);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                accountCache.evict(userRowId, broker);
+            }
+        });
     }
 
     @Override
