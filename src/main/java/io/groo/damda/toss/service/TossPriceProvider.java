@@ -57,6 +57,12 @@ public class TossPriceProvider implements SecuritiesPriceProvider {
         return quotes;
     }
 
+    /** 토스 경로엔 시세 캐시가 없어 {@link #getPrices} 가 늘 방금 받은 값이다 — 그대로 쓴다. */
+    @Override
+    public List<PriceQuote> getFreshPrices(Long userRowId, List<InstrumentRef> instruments) {
+        return getPrices(userRowId, instruments);
+    }
+
     @Override
     public BigDecimal getFxRate(Long userRowId, String baseCurrency, String quoteCurrency) {
         return parse(tossQueryService.getExchangeRate(userRowId, baseCurrency, quoteCurrency, null).rate());

@@ -125,20 +125,8 @@ public class NamuAccountDetailQueryServiceImpl implements NamuAccountDetailQuery
             }
             cts = res.cts();
             flag = res.ctsFlag();
-            pause();
-        }
-    }
-
-    /** 쪽 사이 간격 — 문서: 초당 5회 수준, 0.2초 이상 간격. */
-    private void pause() {
-        int delay = namuProperties.getContinuationPageDelayMs();
-        if (delay <= 0) {
-            return;
-        }
-        try {
-            Thread.sleep(delay);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            // 쪽 사이 간격은 여기서 두지 않는다 — NamuApiClient 의 유량 조절기가 모든 호출을 초당 한도 안으로
+            // 맞춘다. 예전 고정 200ms 잠은 다른 호출(시세 폴링)과 합친 유량을 몰라 한도를 못 지켰다.
         }
     }
 

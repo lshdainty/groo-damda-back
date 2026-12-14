@@ -19,9 +19,11 @@ import io.groo.damda.card.domain.CardBilling;
 import io.groo.damda.card.repository.CardBillingRepository;
 import io.groo.damda.card.repository.CardCatalogRepository;
 import io.groo.damda.common.exception.DeskErrorCode;
+import io.groo.damda.common.time.Sleeper;
 import io.groo.damda.common.util.NameNormalizer;
 import io.groo.damda.common.validation.FieldLimits;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
+import io.groo.damda.securities.config.SecuritiesProperties;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
 import io.groo.damda.securities.service.SecuritiesPriceProvider;
 import io.groo.damda.securities.service.SecuritiesPriceProviders;
@@ -39,7 +41,10 @@ import io.groo.core.time.UserClock;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -55,6 +60,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -87,6 +93,10 @@ public class AssetServiceImpl implements AssetService {
     private final io.groo.core.time.ServiceClock serviceClock;
     /** 수동 줄을 연동 줄과 합칠 때 매매의 보유 행 아이디를 옮긴다(승격 합치기). */
     private final io.groo.damda.asset.repository.AssetTradeRepository assetTradeRepository;
+    // 16시 스냅샷 — 시세 수집(대기 포함)을 트랜잭션 밖에 두고 읽기 · 기록만 짧은 트랜잭션으로 연다.
+    private final PlatformTransactionManager transactionManager;
+    private final SecuritiesProperties securitiesProperties;
+    private final Sleeper sleeper;
 
     @Override
     @Transactional
@@ -1340,13 +1350,80 @@ public class AssetServiceImpl implements AssetService {
      *
      * <p>자산 단위로 <b>전부 아니면 전무</b>다. 시세나 환율이 하나라도 비면 그 자산은 환율도 앵커도 건드리지
      * 않는다 — 환율만 바꾸고 앵커를 안 찍으면 줄의 평가와 앵커가 어긋난다. 통화별 환율은 사용자당 1회만 묻는다.
+     *
+     * <h2>세 단계로 나눈 이유</h2>
+     * 나무는 사용자당 초당 5건이 한도라 보유 12종목이면 첫 조회에서 몇 종목이 늘 빠졌고, 위 규칙 때문에 그 자산은
+     * 기록이 통째로 사라졌다(운영 12-04 부터 매일 0건, 로그도 없었다). 그래서 빠진 종목만 몇 초 뒤 다시 묻는데,
+     * 그 대기를 DB 트랜잭션 안에서 하면 커넥션을 수십 초 붙잡는다. 그래서
+     * <ol>
+     *   <li>대상 읽기 — 짧은 읽기 전용 트랜잭션</li>
+     *   <li>시세 · 환율 수집(재시도 대기 포함) — <b>트랜잭션 밖</b>. 시세는 {@link SecuritiesPriceProvider#getFreshPrices}
+     *       로만 받는다(종가 기록이라 지난 값 금지)</li>
+     *   <li>기록 — 쓰기 트랜잭션 하나. 대상을 다시 읽어 2에서 받은 값만 쓴다(여기선 상류를 안 부른다)</li>
+     * </ol>
      */
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void snapshotSecuritiesValuations() {
+        TransactionTemplate readOnly = new TransactionTemplate(transactionManager);
+        readOnly.setReadOnly(true);
+        Map<Long, SnapshotPlan> plans = readOnly.execute(status -> planSnapshots());
+        if (plans == null || plans.isEmpty()) {
+            return;
+        }
+
+        Map<Long, SnapshotMarket> marketByUser = new HashMap<>();
+        for (SnapshotPlan plan : plans.values()) {
+            Long userRowId = plan.userRowId();
+            try {
+                // 게이트: 구독 만료/증권사 해제된 사용자는 스냅샷 생략 — 외화 줄 환율도 수동 값 그대로.
+                if (!entitlementService.hasFeature(userRowId, FEATURE_SECURITIES)) {
+                    continue;
+                }
+                if (!securitiesCredentialService.hasAnyConnection(userRowId)) {
+                    continue;
+                }
+                SecuritiesPriceProvider provider = priceProviders.forUser(userRowId);
+                Map<String, PriceQuote> priceBySymbol = freshPricesWithRetry(userRowId, provider, plan.instruments());
+                // 통화별 환율 — 시세 환산과 외화 예수금 줄이 같은 맵을 쓴다(사용자당 통화마다 1회).
+                // 기록 단계에서 상류를 부르지 않도록 여기서 다 받아 둔다.
+                Set<String> currencies = new LinkedHashSet<>(plan.fxCurrencies());
+                priceBySymbol.values().stream()
+                    .filter(q -> !q.isKrw())
+                    .map(PriceQuote::currency)
+                    .forEach(currencies::add);
+                Map<String, BigDecimal> fxByCurrency = new HashMap<>();
+                for (String currency : currencies) {
+                    fxRate(userRowId, provider, currency, fxByCurrency);
+                }
+                marketByUser.put(userRowId, new SnapshotMarket(priceBySymbol, fxByCurrency));
+            } catch (Exception ex) {
+                // 사용자 단위 격리 — 한 명의 증권사 조회 실패가 전체를 막지 않게.
+                log.warn("증권 평가액 스냅샷 실패 - userRowId={}: {}", userRowId, ex.getMessage());
+            }
+        }
+        if (marketByUser.isEmpty()) {
+            return;
+        }
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> recordSnapshots(marketByUser));
+    }
+
+    /** 사용자 한 명의 스냅샷 계획 — 물어볼 종목과 외화 줄 통화. 엔티티를 들고 나가지 않는다. */
+    private record SnapshotPlan(Long userRowId, List<InstrumentRef> instruments, Set<String> fxCurrencies) {}
+
+    /** 트랜잭션 밖에서 받아 둔 시장 값. 기록 단계는 이것만 본다. */
+    private record SnapshotMarket(Map<String, PriceQuote> priceBySymbol, Map<String, BigDecimal> fxByCurrency) {}
+
+    /** 스냅샷 대상 — 사용자별 자산과 자산별 보유(전체 · 연동만). */
+    private record SnapshotTargets(Map<Long, List<Asset>> byUser,
+                                   Map<Long, List<AssetHolding>> holdingsByAsset,
+                                   Map<Long, List<AssetHolding>> linkedHoldingsByAsset) {}
+
+    private SnapshotTargets loadSnapshotTargets() {
         List<Asset> investments = assetRepository.findAllByType(AssetType.INVESTMENT);
         if (investments.isEmpty()) {
-            return;
+            return null;
         }
         // 보유는 in-query 1회 — 자산별로 연동 · 수동 · 외화 줄을 나눠 둔다.
         Map<Long, List<AssetHolding>> holdingsByAsset =
@@ -1366,79 +1443,142 @@ public class AssetServiceImpl implements AssetService {
                 || holdingsByAsset.getOrDefault(a.getRowId(), List.of()).stream().anyMatch(AssetHolding::isFxCash))
             .toList();
         if (targets.isEmpty()) {
-            return;
+            return null;
         }
-        // 사용자별로 묶어 시세를 1회 조회 → 자산별 앵커를 VALUATION 으로 적재.
         Map<Long, List<Asset>> byUser = targets.stream()
-            .collect(Collectors.groupingBy(a -> a.getUser().getRowId()));
-
-        for (Map.Entry<Long, List<Asset>> entry : byUser.entrySet()) {
-            Long userRowId = entry.getKey();
-            List<Asset> userAssets = entry.getValue();
-            try {
-                // 게이트: 구독 만료/증권사 해제된 사용자는 스냅샷 생략 — 외화 줄 환율도 수동 값 그대로.
-                if (!entitlementService.hasFeature(userRowId, FEATURE_SECURITIES)) {
-                    continue;
-                }
-                if (!securitiesCredentialService.hasAnyConnection(userRowId)) {
-                    continue;
-                }
-                SecuritiesPriceProvider provider = priceProviders.forUser(userRowId);
-                // 저장된 시장코드를 그대로 태운다 — 같은 티커가 여러 시장에 걸려도 종목이 확정된다.
-                // 확정 못 한 행은 null 로 나가고, 그때는 provider 쪽 우선순위 해석에 맡긴다.
-                List<InstrumentRef> instruments = userAssets.stream()
-                    .flatMap(a -> valuationPairs(a, linkedHoldingsByAsset).stream())
-                    .map(p -> InstrumentRef.of(p.marketCode(), p.symbol()))
-                    .distinct()
-                    .toList();
-                Map<String, PriceQuote> priceBySymbol = new HashMap<>();
-                if (!instruments.isEmpty()) {
-                    for (PriceQuote q : provider.getPrices(userRowId, instruments)) {
-                        priceBySymbol.put(q.symbol(), q);
-                    }
-                }
-                // 통화별 환율 캐시 — 시세 환산과 외화 예수금 줄이 같은 맵을 쓴다(사용자당 통화마다 1회).
-                Map<String, BigDecimal> fxByCurrency = new HashMap<>();
-                LocalDateTime now = userClock.now(userRowId);
-                for (Asset a : userAssets) {
-                    snapshotAsset(a, userRowId, provider, priceBySymbol, fxByCurrency,
-                        holdingsByAsset.getOrDefault(a.getRowId(), List.of()), linkedHoldingsByAsset, now);
-                }
-            } catch (Exception ex) {
-                // 사용자 단위 격리 — 한 명의 증권사 조회 실패가 전체를 막지 않게.
-                log.warn("증권 평가액 스냅샷 실패 - userRowId={}: {}", userRowId, ex.getMessage());
-            }
-        }
+            .collect(Collectors.groupingBy(a -> a.getUser().getRowId(), LinkedHashMap::new, Collectors.toList()));
+        return new SnapshotTargets(byUser, holdingsByAsset, linkedHoldingsByAsset);
     }
 
-    /** 자산 하나의 스냅샷 — 하나라도 비면 아무것도 안 바꾼다(전부 아니면 전무). */
-    private void snapshotAsset(Asset a, Long userRowId, SecuritiesPriceProvider provider,
-                               Map<String, PriceQuote> priceBySymbol, Map<String, BigDecimal> fxByCurrency,
-                               List<AssetHolding> holdings, Map<Long, List<AssetHolding>> linkedHoldingsByAsset,
-                               LocalDateTime now) {
+    private Map<Long, SnapshotPlan> planSnapshots() {
+        SnapshotTargets t = loadSnapshotTargets();
+        if (t == null) {
+            return Map.of();
+        }
+        Map<Long, SnapshotPlan> plans = new LinkedHashMap<>();
+        t.byUser().forEach((userRowId, userAssets) -> {
+            // 저장된 시장코드를 그대로 태운다 — 같은 티커가 여러 시장에 걸려도 종목이 확정된다.
+            // 확정 못 한 행은 null 로 나가고, 그때는 provider 쪽 우선순위 해석에 맡긴다.
+            List<InstrumentRef> instruments = userAssets.stream()
+                .flatMap(a -> valuationPairs(a, t.linkedHoldingsByAsset()).stream())
+                .map(p -> InstrumentRef.of(p.marketCode(), p.symbol()))
+                .distinct()
+                .toList();
+            Set<String> fxCurrencies = userAssets.stream()
+                .flatMap(a -> fxOf(t.holdingsByAsset().getOrDefault(a.getRowId(), List.of())).stream())
+                .map(AssetHolding::getCurrency)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+            plans.put(userRowId, new SnapshotPlan(userRowId, instruments, fxCurrencies));
+        });
+        return plans;
+    }
+
+    /**
+     * 신선한 시세만 받되 빠진 종목은 {@code app.securities.snapshot-retry-delay-ms} 쉬고 다시 묻는다
+     * (최대 {@code snapshot-price-retries} 번, 빠진 종목만). <b>트랜잭션 밖에서만 부른다</b> — 여기서 잔다.
+     */
+    private Map<String, PriceQuote> freshPricesWithRetry(Long userRowId, SecuritiesPriceProvider provider,
+                                                         List<InstrumentRef> instruments) {
+        Map<String, PriceQuote> bySymbol = new HashMap<>();
+        List<InstrumentRef> pending = instruments;
+        int retries = Math.max(0, securitiesProperties.getSnapshotPriceRetries());
+        for (int attempt = 0; !pending.isEmpty(); attempt++) {
+            try {
+                for (PriceQuote q : provider.getFreshPrices(userRowId, pending)) {
+                    bySymbol.put(q.symbol(), q);
+                }
+            } catch (RuntimeException ex) {
+                // 한 번 실패로 사용자 전체를 접지 않는다 — 재시도가 남았으면 다시 묻는다.
+                log.warn("증권 평가 스냅샷 - 시세 조회 실패({}회째): userRowId={}: {}", attempt + 1, userRowId,
+                    ex.getMessage());
+            }
+            pending = pending.stream().filter(ref -> !bySymbol.containsKey(ref.symbol())).toList();
+            if (pending.isEmpty() || attempt >= retries) {
+                break;
+            }
+            long delay = Math.max(0, securitiesProperties.getSnapshotRetryDelayMs());
+            log.info("증권 평가 스냅샷 - 시세 {}종목이 빠져 {}ms 뒤 다시 묻는다({}/{}): userRowId={}",
+                pending.size(), delay, attempt + 1, retries, userRowId);
+            try {
+                sleeper.sleep(delay);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return bySymbol;
+    }
+
+    /** 기록 단계 — 쓰기 트랜잭션 안. 대상을 다시 읽고(1단계 엔티티는 분리됐다) 받아 둔 값으로만 찍는다. */
+    private void recordSnapshots(Map<Long, SnapshotMarket> marketByUser) {
+        SnapshotTargets t = loadSnapshotTargets();
+        if (t == null) {
+            return;
+        }
+        t.byUser().forEach((userRowId, userAssets) -> {
+            SnapshotMarket market = marketByUser.get(userRowId);
+            if (market == null) {
+                return; // 게이트에서 빠졌거나 수집이 실패한 사용자
+            }
+            try {
+                LocalDateTime now = userClock.now(userRowId);
+                for (Asset a : userAssets) {
+                    snapshotAsset(a, market, t.holdingsByAsset().getOrDefault(a.getRowId(), List.of()),
+                        t.linkedHoldingsByAsset(), now);
+                }
+            } catch (Exception ex) {
+                log.warn("증권 평가액 스냅샷 기록 실패 - userRowId={}: {}", userRowId, ex.getMessage());
+            }
+        });
+    }
+
+    /**
+     * 자산 하나의 스냅샷 — 하나라도 비면 아무것도 안 바꾼다(전부 아니면 전무). 건너뛸 땐 WARN 을 남긴다 —
+     * 예전엔 조용히 건너뛰어 매일 기록이 0건인 걸 DB 를 보기 전까지 몰랐다. 금액 · 수량은 적지 않는다.
+     */
+    private void snapshotAsset(Asset a, SnapshotMarket market, List<AssetHolding> holdings,
+                               Map<Long, List<AssetHolding>> linkedHoldingsByAsset, LocalDateTime now) {
         List<SymbolQty> pairs = valuationPairs(a, linkedHoldingsByAsset);
         List<AssetHolding> fxLines = fxOf(holdings);
         if (pairs.isEmpty() && fxLines.isEmpty()) {
             return;
         }
+        List<String> missing = pairs.stream()
+            .map(SymbolQty::symbol)
+            .filter(sym -> {
+                PriceQuote q = market.priceBySymbol().get(sym);
+                return q == null || q.price() == null;
+            })
+            .distinct()
+            .toList();
+        if (!missing.isEmpty()) {
+            log.warn("증권 평가 스냅샷 건너뜀 - 재시도 뒤에도 시세 없음: assetRowId={}, 빠진 종목 {}개 {}",
+                a.getRowId(), missing.size(), missing);
+            return;
+        }
         // 연동 합 — 소수 수량이 섞여도 어긋나지 않게 BigDecimal 로 더하고 원 단위 반올림은 마지막에 1회.
         BigDecimal linkedSum = BigDecimal.ZERO;
         for (SymbolQty pair : pairs) {
-            PriceQuote q = priceBySymbol.get(pair.symbol());
-            if (q == null) {
-                return;
-            }
-            BigDecimal krw = toKrw(userRowId, provider, q, fxByCurrency);
-            if (krw == null) {
-                return; // 외화인데 환율 미확보
+            PriceQuote q = market.priceBySymbol().get(pair.symbol());
+            BigDecimal krw = q.price();
+            if (!q.isKrw()) {
+                BigDecimal rate = knownRate(market.fxByCurrency(), q.currency());
+                if (rate == null) {
+                    log.warn("증권 평가 스냅샷 건너뜀 - 환율 없음: assetRowId={}, 통화={}", a.getRowId(), q.currency());
+                    return;
+                }
+                krw = krw.multiply(rate);
             }
             linkedSum = linkedSum.add(krw.multiply(pair.qty()));
         }
         // 외화 줄 환율 — 먼저 전부 구해 두고, 하나라도 못 구하면 어느 줄도 바꾸지 않는다.
         Map<AssetHolding, BigDecimal> newRates = new java.util.IdentityHashMap<>();
         for (AssetHolding line : fxLines) {
-            BigDecimal rate = fxRate(userRowId, provider, line.getCurrency(), fxByCurrency);
+            BigDecimal rate = knownRate(market.fxByCurrency(), line.getCurrency());
             if (rate == null) {
+                log.warn("증권 평가 스냅샷 건너뜀 - 외화 줄 환율 없음: assetRowId={}, 통화={}",
+                    a.getRowId(), line.getCurrency());
                 return;
             }
             newRates.put(line, rate.setScale(FxCashRules.RATE_SCALE, RoundingMode.HALF_UP));
@@ -1457,6 +1597,12 @@ public class AssetServiceImpl implements AssetService {
             }
         }
         balanceHistoryService.recordValuation(a, anchor, now);
+    }
+
+    /** 받아 둔 환율. 못 구했거나 0 이하면 null. */
+    private static BigDecimal knownRate(Map<String, BigDecimal> fxByCurrency, String currency) {
+        BigDecimal rate = currency == null ? null : fxByCurrency.get(currency);
+        return rate == null || rate.signum() <= 0 ? null : rate;
     }
 
     /**

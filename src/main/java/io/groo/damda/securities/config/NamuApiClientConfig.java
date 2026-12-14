@@ -1,11 +1,17 @@
 package io.groo.damda.securities.config;
 
+import io.groo.damda.common.time.Sleeper;
+import io.groo.damda.securities.client.ratelimit.SlidingWindowRateLimiter;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.DefaultUriBuilderFactory;
+
+import java.time.Clock;
+import java.time.Duration;
 
 /**
  * 나무증권 Open API 클라이언트 설정. 토스({@code tossRestTemplate}) 패턴을 그대로 따르되
@@ -17,9 +23,15 @@ import org.springframework.web.util.DefaultUriBuilderFactory;
  * </ul>
  *
  * <p>하나로 합치면 환경을 모의로 돌리는 순간 토큰 발급까지 moapi 로 나가 인증부터 죽는다.
+ *
+ * <p>조회 호출이 지나는 유량 조절기({@code namuRateLimiter})도 여기서 만든다.
  */
+@Slf4j
 @Configuration
 public class NamuApiClientConfig {
+
+    /** 나무 REST 한도 — AppKey 하나당 모든 API 합산 초당 5건. 이보다 크게 주면 429 를 부를 뿐이다. */
+    static final int NAMU_MAX_PER_SECOND = 5;
 
     @Bean
     @Qualifier("namuRestTemplate")
@@ -31,6 +43,22 @@ public class NamuApiClientConfig {
     @Qualifier("namuAuthRestTemplate")
     public RestTemplate namuAuthRestTemplate(NamuProperties namuProperties) {
         return build(namuProperties, namuProperties.getAuthBaseUrl());
+    }
+
+    /**
+     * 나무 조회 유량 조절기 — 사용자(AppKey)마다 1초 창에 {@code app.namu.rate-limit-per-second} 건.
+     * 토큰 발급({@code namuAuthRestTemplate})은 지나지 않는다 — 이유는 {@code NamuApiClient} 주석.
+     */
+    @Bean
+    @Qualifier("namuRateLimiter")
+    public SlidingWindowRateLimiter namuRateLimiter(NamuProperties namuProperties, Clock clock, Sleeper sleeper) {
+        int configured = namuProperties.getRateLimitPerSecond();
+        int permits = Math.clamp(configured, 1, NAMU_MAX_PER_SECOND);
+        if (permits != configured) {
+            log.warn("나무증권 초당 호출 수(app.namu.rate-limit-per-second={})가 1~{} 밖이라 {} 로 맞춘다",
+                configured, NAMU_MAX_PER_SECOND, permits);
+        }
+        return new SlidingWindowRateLimiter(permits, Duration.ofSeconds(1), clock, sleeper);
     }
 
     private static RestTemplate build(NamuProperties namuProperties, String baseUrl) {

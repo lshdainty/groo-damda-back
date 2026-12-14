@@ -32,6 +32,13 @@ public interface SecuritiesPriceProvider {
      */
     List<PriceQuote> getPrices(Long userRowId, List<InstrumentRef> instruments);
 
+    /**
+     * {@link #getPrices} 와 같되 <b>지금 받은 시세만</b> 낸다 — 구현이 "새로 못 받으면 지난 값으로 채운다" 를
+     * 하더라도 여기서는 하지 않는다. 16시 평가 스냅샷처럼 <b>기록으로 남는</b> 자리가 쓴다: 10분 전 값이
+     * 종가로 박히면 추이 그래프가 영구히 틀린다. 못 구한 종목은 빠진다(호출부가 다시 묻거나 접는다).
+     */
+    List<PriceQuote> getFreshPrices(Long userRowId, List<InstrumentRef> instruments);
+
     /** 환율. 못 구하면 null — 외화 자산은 평가를 접는다(부분합으로 금액을 왜곡하지 않는다). */
     BigDecimal getFxRate(Long userRowId, String baseCurrency, String quoteCurrency);
 }

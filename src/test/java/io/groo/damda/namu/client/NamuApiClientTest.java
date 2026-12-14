@@ -12,6 +12,9 @@ import io.groo.damda.namu.dto.NamuAccountDto;
 import io.groo.damda.namu.dto.NamuMarketDto;
 import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
+import io.groo.damda.securities.client.ratelimit.ManualClock;
+import io.groo.damda.securities.client.ratelimit.SlidingWindowRateLimiter;
+import io.groo.damda.securities.client.ratelimit.TestRateLimiters;
 import io.groo.damda.securities.config.NamuApiClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.type.SecuritiesBroker;
@@ -35,6 +38,7 @@ import org.springframework.web.client.RestTemplate;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -103,7 +107,7 @@ class NamuApiClientTest {
         // 테스트만 통과하는 일이 없게.
         restTemplate = new NamuApiClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        sut = new NamuApiClient(restTemplate, tokenManagers, properties);
+        sut = new NamuApiClient(restTemplate, tokenManagers, properties, TestRateLimiters.unlimited());
     }
 
     private void expect(String path, String responseJson) {
@@ -509,7 +513,7 @@ class NamuApiClientTest {
         // 바인딩돼 실제로 생길 수 있다(기동 검사가 먼저 막지만 클라이언트도 스스로 지킨다).
         NamuProperties blank = new NamuProperties();
         blank.setEnvironment(null);
-        NamuApiClient unconfigured = new NamuApiClient(restTemplate, tokenManagers, blank);
+        NamuApiClient unconfigured = new NamuApiClient(restTemplate, tokenManagers, blank, TestRateLimiters.unlimited());
 
         assertThatThrownBy(() -> unconfigured.postObject(1L, "/x", Map.of(), KR_PRICE))
             .isInstanceOf(ExternalServiceException.class);
@@ -592,6 +596,186 @@ class NamuApiClientTest {
             StringWriter out = new StringWriter();
             t.printStackTrace(new PrintWriter(out));
             return out.toString();
+        }
+    }
+
+    @Nested
+    @DisplayName("유량 — 모든 호출이 조절기를 지난다")
+    class RateLimiting {
+
+        private static final String OK = """
+            {"rsp_cd":"00000","rsp_msg":"조회가 완료되었습니다.","Output_0":{"iem_cd":"005930","stck_prpr":"70000"}}
+            """;
+
+        private final ManualClock clock = new ManualClock(1_000_000L);
+        private NamuProperties properties;
+        private NamuApiClient limited;
+        private ListAppender<ILoggingEvent> appender;
+
+        /** 초당 {@code permits} 건 · 자리 대기 {@code maxWaitMs} 인 클라이언트. 시계는 손으로 민다. */
+        private void clientWith(int permits, long maxWaitMs) {
+            properties = new NamuProperties();
+            properties.setBaseUrl(BASE);
+            properties.setRateLimitMaxWaitMs(maxWaitMs);
+            limited = new NamuApiClient(restTemplate, tokenManagers, properties,
+                new SlidingWindowRateLimiter(permits, Duration.ofSeconds(1), clock, clock));
+            Logger logger = (Logger) LoggerFactory.getLogger(NamuApiClient.class);
+            appender = new ListAppender<>();
+            appender.start();
+            logger.addAppender(appender);
+        }
+
+        @org.junit.jupiter.api.AfterEach
+        void detach() {
+            if (appender != null) {
+                ((Logger) LoggerFactory.getLogger(NamuApiClient.class)).detachAppender(appender);
+            }
+        }
+
+        private Throwable call() {
+            return catchThrowable(() -> limited.postObject(1L, QUOTE_PATH, Map.of("iem_cd", "005930"), KR_PRICE));
+        }
+
+        private void expectOk() {
+            server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withSuccess(OK, MediaType.APPLICATION_JSON));
+        }
+
+        private List<ILoggingEvent> events(Level level) {
+            return appender.list.stream().filter(e -> e.getLevel() == level).toList();
+        }
+
+        @Test
+        @DisplayName("창이 차면 부르지 않고 NamuRateLimitException(우리가 안 부름)을 낸다 — 상류엔 한도만큼만 나간다")
+        void refusesBeyondWindowWithoutCallingUpstream() {
+            clientWith(2, 0);
+            expectOk();
+            expectOk();
+
+            assertThat(call()).isNull();
+            assertThat(call()).isNull();
+            Throwable third = call();
+
+            assertThat(third).isInstanceOf(NamuRateLimitException.class);
+            assertThat(((NamuRateLimitException) third).isRejectedUpstream()).isFalse();
+            assertCode(third, io.groo.damda.common.exception.DeskErrorCode.SECURITIES_API_ERROR);
+            assertThat(events(Level.WARN)).anyMatch(e -> e.getFormattedMessage().contains("부르지 않았다"));
+            server.verify(); // 셋째 호출이 나갔으면 기대 밖 요청으로 여기서 터진다
+        }
+
+        @Test
+        @DisplayName("대기 예산 안이면 자리가 날 때까지 기다렸다 부른다")
+        void waitsForSlotWithinBudget() {
+            clientWith(1, 1_200);
+            expectOk();
+            expectOk();
+
+            assertThat(call()).isNull();
+            assertThat(call()).isNull();
+
+            assertThat(clock.slept()).containsExactly(1_000L);
+            server.verify();
+        }
+
+        @Test
+        @DisplayName("호출부가 준 대기 예산이 더 짧으면 그만큼만 — 자리가 그 안에 안 나면 자지도 않고 바로 거절")
+        void callerBudgetCapsWait() {
+            clientWith(1, 1_200);
+            expectOk();
+            assertThat(call()).isNull();
+
+            Throwable t = catchThrowable(() -> limited.postObject(1L, QUOTE_PATH, Map.of("iem_cd", "005930"),
+                KR_PRICE, Duration.ofMillis(300)));
+
+            assertThat(t).isInstanceOf(NamuRateLimitException.class);
+            assertThat(clock.slept()).isEmpty();
+            server.verify();
+        }
+
+        @Test
+        @DisplayName("429 — ERROR 가 아니라 WARN 한 줄, 그 사용자를 백오프 동안 막고(상류 미호출), 지나면 다시 부른다")
+        void rateLimitWarnsAndPenalizes() {
+            clientWith(4, 1_200);
+            properties.setRateLimitBackoffMs(2_000);
+            server.expect(requestTo(BASE + QUOTE_PATH))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS)
+                    .body("{\"rsp_cd\":\"IGW42902\",\"rsp_msg\":\"APP 호출 거래건수를 초과하였습니다.\"}")
+                    .contentType(MediaType.APPLICATION_JSON));
+
+            Throwable first = call();
+            assertThat(first).isInstanceOf(NamuRateLimitException.class);
+            assertThat(((NamuRateLimitException) first).isRejectedUpstream()).isTrue();
+            assertThat(events(Level.ERROR)).isEmpty();
+            assertThat(events(Level.WARN)).singleElement()
+                .satisfies(e -> assertThat(e.getFormattedMessage()).contains("429").contains("2000ms"));
+
+            // 벌점 중 — 대기 예산(1.2초)으로는 2초 벌점이 안 풀리니 자지 않고 바로 거절, 상류는 안 부른다.
+            Throwable during = call();
+            assertThat(during).isInstanceOf(NamuRateLimitException.class);
+            assertThat(((NamuRateLimitException) during).isRejectedUpstream()).isFalse();
+            server.verify();
+
+            // 벌점이 끝나면 다시 나간다.
+            server.reset();
+            clock.advance(2_000);
+            expectOk();
+            assertThat(call()).isNull();
+            server.verify();
+        }
+
+        @Test
+        @DisplayName("벌점은 사용자별이다 — 한 사용자의 429 가 다른 사용자를 막지 않는다")
+        void penaltyIsPerUser() {
+            clientWith(4, 0);
+            HttpHeaders other = new HttpHeaders();
+            other.setBearerAuth("tok2");
+            given(tokenManager.authHeaders(2L)).willReturn(other);
+            server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+            expectOk();
+
+            assertThat(call()).isInstanceOf(NamuRateLimitException.class);
+            assertThat(catchThrowable(() -> limited.postObject(2L, QUOTE_PATH, Map.of("iem_cd", "005930"), KR_PRICE)))
+                .isNull();
+            server.verify();
+        }
+
+        @Test
+        @DisplayName("429 가 아닌 실패(5xx)는 지금처럼 ERROR 이고 벌점도 없다")
+        void serverErrorStaysErrorWithoutPenalty() {
+            clientWith(4, 0);
+            server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withServerError());
+            expectOk();
+
+            assertThat(call()).isNotInstanceOf(NamuRateLimitException.class);
+            assertThat(events(Level.ERROR)).hasSize(1);
+            assertThat(call()).isNull();
+            server.verify();
+        }
+
+        @Test
+        @DisplayName("401 재시도도 한 건으로 센다 — 재시도가 한도를 몰래 넘지 않는다")
+        void unauthorizedRetryCountsAsCall() {
+            clientWith(2, 0);
+            server.expect(requestTo(BASE + QUOTE_PATH)).andRespond(withUnauthorizedRequest());
+            expectOk();
+
+            assertThat(call()).isNull();                                       // 401 → 재시도 성공(2건)
+            assertThat(call()).isInstanceOf(NamuRateLimitException.class);     // 창이 찼다
+            server.verify();
+        }
+
+        @Test
+        @DisplayName("연속조회 · 봉투 조회도 같은 조절기를 지난다")
+        void pagedAndEnvelopeCallsAreLimited() {
+            clientWith(1, 0);
+            server.expect(requestTo(BASE + "/gbstock/inquiry/v1/balance")).andRespond(withSuccess("""
+                {"rsp_cd":"13578","rsp_msg":"조회할 내역이 없습니다.","Output_0":null,"Output_1":null}
+                """, MediaType.APPLICATION_JSON));
+
+            assertThat(catchThrowable(() -> limited.exchangePage(1L, "/gbstock/inquiry/v1/balance",
+                Map.of("act_no", "1"), GB_BALANCE, null, null))).isNull();
+            assertThat(catchThrowable(() -> limited.exchange(1L, "/gbstock/inquiry/v1/balance",
+                Map.of("act_no", "1"), GB_BALANCE))).isInstanceOf(NamuRateLimitException.class);
+            server.verify();
         }
     }
 }

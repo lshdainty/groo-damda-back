@@ -39,6 +39,11 @@ public class NamuPriceProvider implements SecuritiesPriceProvider {
         return instruments.isEmpty() ? List.of() : namuQueryService.getPrices(userRowId, instruments);
     }
 
+    @Override
+    public List<PriceQuote> getFreshPrices(Long userRowId, List<InstrumentRef> instruments) {
+        return instruments.isEmpty() ? List.of() : namuQueryService.getFreshPrices(userRowId, instruments);
+    }
+
     /**
      * {@code base}→{@code quote} 환율. 나무가 주는 건 <b>외화→원화</b> 기준환율뿐이라
      * quote 가 KRW 가 아니면 돌려줄 값이 없다.

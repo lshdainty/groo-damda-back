@@ -3,6 +3,8 @@ package io.groo.damda.namu.service;
 import io.groo.damda.namu.client.NamuApiClient;
 import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
+import io.groo.damda.securities.client.ratelimit.SlidingWindowRateLimiter;
+import io.groo.damda.securities.client.ratelimit.TestRateLimiters;
 import io.groo.damda.securities.config.NamuApiClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.type.SecuritiesBroker;
@@ -44,6 +46,17 @@ final class NamuUpstreamFixture {
     final StockMasterResolver resolver = new StockMasterResolver(stockMasterRepository);
 
     NamuUpstreamFixture(long... users) {
+        this(TestRateLimiters.unlimited(), users);
+    }
+
+    /**
+     * 조절기를 직접 끼운다 — 유량을 시험하는 테스트용.
+     *
+     * <p>429 벌점은 기본으로 끈다({@code rate-limit-backoff-ms=0}). 벌점 자체는 {@code NamuApiClientTest} 와
+     * 조절기 테스트가 보고, 여기 쓰는 테스트는 "429 뒤 다른 경로가 어떻게 되나" 를 상류 응답만으로 본다.
+     */
+    NamuUpstreamFixture(SlidingWindowRateLimiter limiter, long... users) {
+        properties.setRateLimitBackoffMs(0);
         BrokerTokenManagers tokenManagers = mock(BrokerTokenManagers.class);
         BrokerTokenManager tokenManager = mock(BrokerTokenManager.class);
         given(tokenManagers.of(SecuritiesBroker.NAMU)).willReturn(tokenManager);
@@ -55,7 +68,7 @@ final class NamuUpstreamFixture {
         properties.setBaseUrl(BASE);
         RestTemplate restTemplate = new NamuApiClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        client = new NamuApiClient(restTemplate, tokenManagers, properties);
+        client = new NamuApiClient(restTemplate, tokenManagers, properties, limiter);
     }
 
     ResponseActions expect(String path) {

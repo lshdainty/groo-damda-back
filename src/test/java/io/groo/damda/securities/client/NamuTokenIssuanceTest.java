@@ -110,7 +110,8 @@ class NamuTokenIssuanceTest {
                 USER, SecuritiesBroker.NAMU, "keyEnc", "secretEnc", LocalDateTime.now())));
 
         tokenManager = new NamuTokenManager(credentialRepository, cipher, store, authTemplate);
-        client = new NamuApiClient(apiTemplate, new BrokerTokenManagers(List.of(tokenManager)), properties);
+        client = new NamuApiClient(apiTemplate, new BrokerTokenManagers(List.of(tokenManager)), properties,
+            io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited());
 
         authServer.expect(ExpectedCount.manyTimes(), tokenRequest()).andRespond(issueToken());
     }

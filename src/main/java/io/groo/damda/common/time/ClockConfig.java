@@ -27,6 +27,12 @@ public class ClockConfig {
         return Clock.systemUTC();
     }
 
+    /** 대기를 밖에서 끼울 수 있게 빈으로 둔다 — 테스트는 가짜 시계를 미는 구현을 넣는다({@link Sleeper}). */
+    @Bean
+    public Sleeper threadSleeper() {
+        return Sleeper.THREAD;
+    }
+
     /** 배치·스케줄러가 쓰는 서비스 운영 기준 타임존. */
     @Bean
     public ServiceClock serviceClock(@Value("${app.scheduler.zone:Asia/Seoul}") String zone) {

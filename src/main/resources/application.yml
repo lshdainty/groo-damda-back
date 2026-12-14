@@ -171,6 +171,10 @@ app:
     # 나무는 토큰 수명이 24시간이고 재발급이 사용자 보안 알림으로 쌓인다. memory 로 두면 재시작·
     # 인스턴스마다 전원 재발급이 나가므로 운영에서는 redis 를 그대로 둔다.
     token-store: ${SECURITIES_TOKEN_STORE:redis}
+    # 16시 평가 스냅샷 — 시세가 빠진 종목만 이만큼 쉬고 다시 묻는다(ms, 최대 snapshot-price-retries 번).
+    # 빠지는 이유는 대개 증권사 유량 제한(나무 429 뒤 2초 벌점)이라 그보다 길게 둔다.
+    snapshot-retry-delay-ms: ${SECURITIES_SNAPSHOT_RETRY_DELAY_MS:3000}
+    snapshot-price-retries: ${SECURITIES_SNAPSHOT_PRICE_RETRIES:2}
   # 토스증권 Open API 연동 (조회 프록시). base-url·타임아웃만 둔다.
   toss:
     base-url: ${TOSS_API_URL:https://openapi.tossinvest.com}
@@ -208,6 +212,17 @@ app:
     # 다르다 — 곧바로 다시 치면 원인을 재현한다. dev 에서 429 가 2~3분 간격으로 반복돼
     # 그보다는 길게, 상류가 풀리면 곧 따라잡게 성공 캐시보다는 짧게 잡았다.
     fx-rate-limit-backoff-seconds: ${NAMU_FX_RATE_LIMIT_BACKOFF:300}
+    # 유량 조절 — 나무 한도는 사용자(AppKey)당 모든 API 합산 초당 5건이다. 모든 조회가 1초 슬라이딩 창으로
+    # 이 수를 지킨다(공식 SDK 와 같은 4 — 한 칸은 시각 어긋남 여유). 5 를 넘기면 기동 시 5 로 깎는다.
+    rate-limit-per-second: ${NAMU_RATE_LIMIT_PER_SECOND:4}
+    # 자리 하나를 기다리는 최대 시간(ms). 못 얻으면 부르지 않고 429 와 같은 길로 처리한다.
+    # 창 하나(1초) + 공식 권고 간격(0.2초). 시세 묶음은 남은 시간 예산이 더 짧으면 그만큼만 기다린다.
+    rate-limit-max-wait-ms: ${NAMU_RATE_LIMIT_MAX_WAIT_MS:1200}
+    # 상류 429 뒤 그 사용자의 호출을 막는 시간(ms). 한도 창(1초) 두 개 — 공식 안내가 즉시 재시도 금지다.
+    rate-limit-backoff-ms: ${NAMU_RATE_LIMIT_BACKOFF_MS:2000}
+    # 시세를 새로 못 받았을 때 대신 낼 수 있는 지난 값의 최대 나이(초). 넘으면 결과에서 뺀다.
+    # 16시 스냅샷은 지난 값을 쓰지 않는다.
+    quote-stale-max-seconds: ${NAMU_QUOTE_STALE_MAX_SECONDS:600}
   # 담다 챗봇 중계(13-②). 기본은 꺼짐이고 값이 하나도 없어도 서버는 뜬다 — 꺼져 있거나 값이 빠지면 새 문들이
   # ASSIST_001 하나로 답한다. 켜려면 아래 넷(ENABLED · AGENT_URL · SERVICE_SECRET · CALLER_SECRET)과 APP_ENCRYPTION_KEY 가
   # 다 있어야 한다. 비밀 둘은 32자 이상 · env 로만.
