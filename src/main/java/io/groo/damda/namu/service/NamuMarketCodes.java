@@ -1,5 +1,6 @@
 package io.groo.damda.namu.service;
 
+import io.groo.damda.securities.type.SecuritiesMarketState;
 import io.groo.damda.toss.dto.TossStockDto;
 
 import java.util.ArrayList;
@@ -21,34 +22,46 @@ final class NamuMarketCodes {
      * 국내 장 상태 {@code market_status}: 0 프리 · 1 정규 · 2 애프터 · A 단일가 · C 일시마감 · D 개장전 ·
      * E · F · X 장 마감. 모르는 값 → null.
      */
-    static String krMarketState(String raw) {
+    static SecuritiesMarketState krState(String raw) {
         if (raw == null) {
             return null;
         }
         return switch (raw.trim().toUpperCase()) {
-            case "0" -> "PRE";
-            case "1" -> "REGULAR";
-            case "2" -> "AFTER";
-            case "A" -> "SINGLE_PRICE";
-            case "C" -> "HALTED";
-            case "D" -> "BEFORE_OPEN";
-            case "E", "F", "X" -> "CLOSED";
+            case "0" -> SecuritiesMarketState.PRE;
+            case "1" -> SecuritiesMarketState.REGULAR;
+            case "2" -> SecuritiesMarketState.AFTER;
+            case "A" -> SecuritiesMarketState.SINGLE_PRICE;
+            case "C" -> SecuritiesMarketState.HALTED;
+            case "D" -> SecuritiesMarketState.BEFORE_OPEN;
+            case "E", "F", "X" -> SecuritiesMarketState.CLOSED;
             default -> null;
         };
     }
 
     /** 미국 {@code marketperiod_cls}: 0 프리 · 1 정규 · 2 애프터 · 3 주간거래. 모르는 값 → null. */
-    static String gbMarketState(String raw) {
+    static SecuritiesMarketState gbState(String raw) {
         if (raw == null) {
             return null;
         }
         return switch (raw.trim()) {
-            case "0" -> "PRE";
-            case "1" -> "REGULAR";
-            case "2" -> "AFTER";
-            case "3" -> "DAYTIME";
+            case "0" -> SecuritiesMarketState.PRE;
+            case "1" -> SecuritiesMarketState.REGULAR;
+            case "2" -> SecuritiesMarketState.AFTER;
+            case "3" -> SecuritiesMarketState.DAYTIME;
             default -> null;
         };
+    }
+
+    /** {@link #krState} 의 이름 — 종목 상세({@code NamuQuoteDto.Detail.marketState})는 문자열 칸이다. */
+    static String krMarketState(String raw) {
+        SecuritiesMarketState state = krState(raw);
+        return state == null ? null : state.name();
+    }
+
+    /** {@link #gbState} 의 이름. */
+    static String gbMarketState(String raw) {
+        SecuritiesMarketState state = gbState(raw);
+        return state == null ? null : state.name();
     }
 
     /** 미국 시간외 구간 이름 — 프리 · 애프터 · 주간거래일 때만(정규장이면 null). */
@@ -116,6 +129,18 @@ final class NamuMarketCodes {
      */
     static String text(java.math.BigDecimal value) {
         return value == null ? null : value.toPlainString();
+    }
+
+    /** 문자열 숫자 → BigDecimal. 비었거나 숫자가 아니면 null. */
+    static java.math.BigDecimal decimal(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return new java.math.BigDecimal(raw.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /** {@link #nonZero(String)} 의 숫자 칸판 — 없거나 0 이면 null. */

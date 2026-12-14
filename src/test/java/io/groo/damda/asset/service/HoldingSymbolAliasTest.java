@@ -32,7 +32,7 @@ import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.damda.common.patch.Patch;
 import io.groo.damda.expense.repository.ExpenseRepository;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
-import io.groo.damda.securities.service.SecuritiesPriceProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.repository.StockMasterQueryDslRepository;
@@ -116,7 +116,7 @@ class HoldingSymbolAliasTest {
             mock(CardCatalogRepository.class), mock(CardBillingRepository.class),
             mock(ExpenseRepository.class), balances, userClock,
             mock(SubscriptionEntitlementService.class), mock(SecuritiesCredentialService.class),
-            mock(SecuritiesPriceProviders.class), resolver,
+            mock(SecuritiesMarketService.class), resolver,
             new PaymentScheduleService(mock(AssetPaymentDayHistoryRepository.class)),
             new ServiceClock("Asia/Seoul"), tradeRepository,
             mock(org.springframework.transaction.PlatformTransactionManager.class),

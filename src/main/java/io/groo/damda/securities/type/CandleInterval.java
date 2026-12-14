@@ -15,7 +15,7 @@ import java.util.Locale;
  * 임베드 차트의 querystring 에도 남아 있다. 여기서 새 어휘를 만들면 <b>같은 뜻의 이름이
  * 둘</b>이 되고 옛 앱이 보내는 값이 갑자기 400 이 된다.
  *
- * <p>증권사별 코드로 바꾸는 일은 각 제공자가 맡는다 — 나무는 국내·해외가
+ * <p>증권사별 코드로 바꾸는 일은 각 게이트웨이가 맡는다 — 나무는 국내·해외가
  * <b>같은 주기에 서로 다른 숫자</b>를 쓰기 때문에 여기 한 곳에 담을 수 없다
  * (국내 1=일 / 해외 3=일).
  */
@@ -30,9 +30,9 @@ public enum CandleInterval {
     DAY_1("1d"),
 
     /**
-     * 주봉 — <b>나무 전용</b>(N1-가 "5년" 차트). 나무 제공자는 국내 {@code gubun} 2 · 해외 4 로 받고,
-     * 토스 제공자와 {@code /securities/candles}(공개 API) · {@code /toss/candles} 는 거절한다.
-     * 받는 곳은 {@code /namu/candles} 뿐이다.
+     * 주봉 — <b>나무만 그린다</b>(N1-가 "5년" 차트). 나무는 국내 {@code gubun} 2 · 해외 4 로 받는다. 누가 그릴 수 있는지는
+     * 게이트웨이의 {@code candleIntervals()} 가 정한다 — 증권사를 지정하지 않으면({@code /securities/candles}) 그릴 수
+     * 있는 연결 증권사로 가고, 토스를 지정하면({@code /toss/candles}) {@code SECURITIES_INTERVAL_UNSUPPORTED} 다.
      */
     WEEK_1("1w");
 

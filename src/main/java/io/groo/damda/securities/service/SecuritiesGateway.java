@@ -1,0 +1,100 @@
+package io.groo.damda.securities.service;
+
+import io.groo.core.controller.dto.CursorResponse;
+import io.groo.damda.securities.service.dto.CandlePage;
+import io.groo.damda.securities.service.dto.CandleQuery;
+import io.groo.damda.securities.service.dto.CashBalance;
+import io.groo.damda.securities.service.dto.Deadline;
+import io.groo.damda.securities.service.dto.FxResult;
+import io.groo.damda.securities.service.dto.HoldingsOverview;
+import io.groo.damda.securities.service.dto.InstrumentInfo;
+import io.groo.damda.securities.service.dto.InvestorTradingDay;
+import io.groo.damda.securities.service.dto.MarketStatus;
+import io.groo.damda.securities.service.dto.Orderbook;
+import io.groo.damda.securities.service.dto.PriceBatch;
+import io.groo.damda.securities.service.dto.QuoteBundle;
+import io.groo.damda.securities.service.dto.RealizedPnl;
+import io.groo.damda.securities.service.dto.ResolvedInstrument;
+import io.groo.damda.securities.service.dto.SecuritiesAccount;
+import io.groo.damda.securities.service.dto.SecuritiesTrade;
+import io.groo.damda.securities.service.dto.SecuritiesTransaction;
+import io.groo.damda.securities.service.dto.TransactionQuery;
+import io.groo.damda.securities.type.CandleInterval;
+import io.groo.damda.securities.type.MarketRegion;
+import io.groo.damda.securities.type.SecuritiesBroker;
+import io.groo.damda.securities.type.SecuritiesCapability;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 증권사 하나의 <b>공통 개념</b> 조회(L2). 증권사 L1 API(문서와 1:1)를 불러 공통 DTO 로 옮긴다.
+ *
+ * <h2>왜 합집합 인터페이스인가</h2>
+ * 예전엔 "합집합 인터페이스는 절반이 미지원이 돼 거짓말" 이라며 기능마다 인터페이스를 나눴다(시세 제공자 ·
+ * 캔들 제공자). 그 결과 시세 · 캔들만 공통이 되고 나머지는 증권사별 경로로 흩어져 같은 데이터가 여러 모양으로
+ * 나갔다. 이제 미지원은 <b>{@link AbstractSecuritiesGateway} 의 기본 구현이 던지는 409</b>
+ * ({@code SECURITIES_FEATURE_UNSUPPORTED})로 표현하고, 누가 무엇을 주는지는 {@link #capabilities()} 가
+ * "덮어썼는가" 로 기동 시 계산한다 — 손으로 적는 플래그가 없어 구현과 어긋날 수 없다.
+ *
+ * <h2>캐시는 여기 없다</h2>
+ * 구현체는 상류를 부르고 옮기기만 한다. 신선 · 지난 값 · 예산 · 사용자 분리는 증권사 무관하게
+ * {@code SecuritiesMarketService} 와 {@code cache} 패키지가 한 곳에서 한다. 예외는 종목마다 몇 번 부를지
+ * (나무는 종목당 1콜 · 토스는 다건 1콜)로, 그건 구현체가 정하고 결과를 {@link PriceBatch} 깃발로 알린다.
+ *
+ * <p>4b 메서드(시세 상세 이하)는 선언만 있고 아직 어느 구현체도 덮어쓰지 않았다 — 부르면 409 다.
+ */
+public interface SecuritiesGateway {
+
+    SecuritiesBroker broker();
+
+    /** 이 구현체가 덮어쓴 기능. 기동 시 한 번 계산한다. */
+    Set<SecuritiesCapability> capabilities();
+
+    /** 이 증권사가 그릴 수 있는 캔들 주기. 캔들을 안 주면 빈 집합. */
+    Set<CandleInterval> candleIntervals();
+
+    // === 4a ===
+
+    /**
+     * 종목 다건 현재가. 캐시를 거치지 않고 상류를 부른다 — 캐시에 없던 종목만 넘어온다.
+     *
+     * <p>못 받은 종목은 결과에서 빠지고 이유는 깃발로 알린다. 유량 제한에 걸리면 남은 종목은 부르지 않는다
+     * (429 는 "지금 너무 많이 부른다" 라 계속 치면 원인을 키운다). 예산이 지나면 거기서 멈춘다.
+     * 돌려주는 {@code PriceQuote.symbol · marketCode} 는 받은 {@link ResolvedInstrument} 그대로여야 한다 —
+     * 캐시 키가 그 둘로 정해진다.
+     */
+    PriceBatch getPrices(Long userRowId, List<ResolvedInstrument> instruments, Deadline deadline);
+
+    /** 캔들 한 페이지. 빈 페이지는 오류가 아니다. */
+    CandlePage getCandles(Long userRowId, ResolvedInstrument instrument, CandleQuery query);
+
+    /** 환율. 못 구했는지 · 유량 제한인지를 나눠 돌려준다 — 캐시가 기억할 시간이 다르다. */
+    FxResult getExchangeRate(Long userRowId, String base, String quote);
+
+    /** 지금 장 상태. */
+    MarketStatus getMarketStatus(Long userRowId, MarketRegion region);
+
+    // === 4b ===
+
+    QuoteBundle getQuote(Long userRowId, ResolvedInstrument instrument);
+
+    Orderbook getOrderbook(Long userRowId, ResolvedInstrument instrument);
+
+    List<SecuritiesTrade> getTrades(Long userRowId, ResolvedInstrument instrument, int count);
+
+    List<InvestorTradingDay> getInvestorTrading(Long userRowId, ResolvedInstrument instrument, int count);
+
+    List<InstrumentInfo> getInstrumentInfo(Long userRowId, List<ResolvedInstrument> instruments);
+
+    List<SecuritiesAccount> getAccounts(Long userRowId);
+
+    HoldingsOverview getHoldings(Long userRowId, String accountId);
+
+    CashBalance getCash(Long userRowId, String accountId, String currency);
+
+    CursorResponse<SecuritiesTransaction> getTransactions(Long userRowId, TransactionQuery query);
+
+    RealizedPnl getRealizedPnl(Long userRowId, String accountId, LocalDate from, LocalDate to);
+}

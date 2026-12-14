@@ -15,7 +15,7 @@ import io.groo.damda.asset.type.AssetType;
 import io.groo.damda.asset.type.HoldingType;
 import io.groo.damda.card.repository.CardCatalogRepository;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
-import io.groo.damda.securities.service.SecuritiesPriceProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.stock.service.StockMasterResolver;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
 import io.groo.damda.user.domain.User;
@@ -69,7 +69,7 @@ class AssetHoldingUniquenessTest {
     @Mock private AssetBalanceHistoryService balanceHistoryService;
     @Mock private SubscriptionEntitlementService entitlementService;
     @Mock private SecuritiesCredentialService securitiesCredentialService;
-    @Mock private SecuritiesPriceProviders priceProviders;
+    @Mock private SecuritiesMarketService marketService;
     @Mock private StockMasterResolver stockMasterResolver;
     @Spy private UserClock userClock = new UserClock(rowId -> null, new ServiceClock("Asia/Seoul"));
     // 회차별 결제일(D5) — 이력이 비어 있으면 카드의 지금 결제일 하나로 센다. 닫힌 회차의 "오늘"은 서울 시계(D11).

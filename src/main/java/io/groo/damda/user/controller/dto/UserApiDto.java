@@ -140,7 +140,7 @@ public class UserApiDto {
          * <p>목록을 좁히는 자리가 <b>둘</b>인 이유: 여기 {@code @Pattern} 은 잘못 고른 값을
          * 그 자리에서 400 으로 끊어 문구를 보여 주고, 서비스의 검사는 이 애노테이션이
          * 지워지거나 다른 호출자가 생겼을 때를 위한 것이다. 알림음·발송 주기와 달리 이 값은
-         * <b>새 자산·거래로 번져 나가고</b> 환율 조회({@code getFxRate})에까지 실려 나가므로
+         * <b>새 자산·거래로 번져 나가고</b> 환율 조회({@code getExchangeRate})에까지 실려 나가므로
          * 한 겹으로 두지 않는다.
          */
         @Pattern(regexp = SupportedCurrency.PATTERN,

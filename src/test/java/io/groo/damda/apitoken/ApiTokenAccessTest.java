@@ -5,8 +5,7 @@ import io.groo.damda.apitoken.service.ApiTokenService;
 import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.damda.security.controller.TokenExchangeController;
 import io.groo.damda.security.jwt.JwtTokenProvider;
-import io.groo.damda.securities.service.SecuritiesCandleProvider;
-import io.groo.damda.securities.service.SecuritiesCandleProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.securities.service.dto.CandlePage;
 import io.groo.damda.securities.service.dto.SecuritiesCandle;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
@@ -71,7 +70,7 @@ class ApiTokenAccessTest {
     @Autowired ObjectMapper objectMapper;
 
     @MockitoBean SubscriptionEntitlementService entitlementService;
-    @MockitoBean SecuritiesCandleProviders candleProviders;
+    @MockitoBean SecuritiesMarketService marketService;
 
     private User owner;
     private String ownerToken;
@@ -89,13 +88,10 @@ class ApiTokenAccessTest {
     }
 
     /** 이 사용자의 증권사 키로 조회하면 이 종가가 나온다고 해 둔다 — 누구 키로 조회했는지 응답으로 가른다. */
-    private SecuritiesCandleProvider stubCandles(User user, String closePrice) {
-        SecuritiesCandleProvider provider = mock(SecuritiesCandleProvider.class);
-        given(candleProviders.forUser(user.getRowId())).willReturn(provider);
-        given(provider.getCandles(eq(user.getRowId()), any())).willReturn(new CandlePage(List.of(
+    private void stubCandles(User user, String closePrice) {
+        given(marketService.getCandles(eq(user.getRowId()), any(), any())).willReturn(new CandlePage(List.of(
             new SecuritiesCandle("2026-09-30T00:00:00+09:00", "70000", "70500", "69900", closePrice, "12345", "KRW")),
             null));
-        return provider;
     }
 
     private String login(User user) {
@@ -147,7 +143,7 @@ class ApiTokenAccessTest {
 
         assertThat(res.status()).as(res.body()).isEqualTo(200);
         assertThat(json(res).path("data").path("content").get(0).path("closePrice").asString()).isEqualTo("70200");
-        verify(candleProviders).forUser(owner.getRowId());
+        verify(marketService).getCandles(eq(owner.getRowId()), any(), any());
     }
 
     @Test
@@ -188,7 +184,7 @@ class ApiTokenAccessTest {
     @DisplayName("없는 토큰은 401")
     void unknownToken() {
         assertError(get(CANDLES, "pdk_" + "x".repeat(43)), 401, DeskErrorCode.API_TOKEN_INVALID);
-        verify(candleProviders, never()).forUser(any());
+        verify(marketService, never()).getCandles(any(), any(), any());
     }
 
     @Test
@@ -215,7 +211,7 @@ class ApiTokenAccessTest {
             .given(entitlementService).requireFeature(owner.getRowId(), "SECURITIES");
 
         assertError(get(CANDLES, ownerToken), 403, DeskErrorCode.SUBSCRIPTION_REQUIRED);
-        verify(candleProviders, never()).forUser(any());
+        verify(marketService, never()).getCandles(any(), any(), any());
     }
 
     @Test

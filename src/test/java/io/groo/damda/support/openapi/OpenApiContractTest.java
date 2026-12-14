@@ -69,10 +69,10 @@ class OpenApiContractTest {
     class BrokerSpecificSchemas {
 
         @Test
-        @DisplayName("증권사 무관 환율은 base/quote/rate 다")
+        @DisplayName("증권사 무관 환율은 base/quote/rate(+ 4a 의 asOf) 다 — 공개 · 나무 경로가 같은 스키마 하나를 쓴다")
         void securitiesExchangeRate() {
-            assertThat(props("SecuritiesExchangeRateResponse").fieldNames()).toIterable()
-                .containsExactlyInAnyOrder("base", "quote", "rate");
+            assertThat(props("ExchangeRate").fieldNames()).toIterable()
+                .containsExactlyInAnyOrder("base", "quote", "rate", "asOf");
         }
 
         @Test
@@ -97,10 +97,11 @@ class OpenApiContractTest {
     class ValueShapes {
 
         @Test
-        @DisplayName("현재가 응답에 내부 판별용 krw 가 없다")
+        @DisplayName("현재가 응답에 내부 판별용 krw 가 없다 — 옛 넷 + 4a 에서 더한 넷")
         void priceQuoteHasNoKrwFlag() {
             assertThat(props("PriceQuote").fieldNames()).toIterable()
-                .containsExactlyInAnyOrder("symbol", "price", "currency", "previousClose");
+                .containsExactlyInAnyOrder("symbol", "price", "currency", "previousClose",
+                    "marketCode", "marketState", "asOf", "stale");
         }
 
         @Test

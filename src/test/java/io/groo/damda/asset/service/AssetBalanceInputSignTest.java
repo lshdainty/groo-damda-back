@@ -63,7 +63,7 @@ class AssetBalanceInputSignTest {
     @Mock private AssetBalanceHistoryService balanceHistoryService;
     @Mock private io.groo.damda.subscription.service.SubscriptionEntitlementService entitlementService;
     @Mock private io.groo.damda.securities.service.SecuritiesCredentialService securitiesCredentialService;
-    @Mock private io.groo.damda.securities.service.SecuritiesPriceProviders priceProviders;
+    @Mock private io.groo.damda.securities.service.SecuritiesMarketService marketService;
     @Mock private io.groo.damda.stock.service.StockMasterResolver stockMasterResolver;
     // 날짜 판정용 — mock 이면 null 이 흘러 NPE. 사용자 조회는 비어 Asia/Seoul 로 폴백한다.
     @Spy private UserClock userClock = new UserClock(rowId -> null, new ServiceClock("Asia/Seoul"));

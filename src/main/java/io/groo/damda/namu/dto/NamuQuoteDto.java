@@ -4,11 +4,11 @@ import io.groo.damda.toss.dto.TossMarketDto;
 import io.groo.damda.toss.dto.TossStockDto;
 import io.swagger.v3.oas.annotations.media.Schema;
 
-import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * 나무증권 시세 상세 · 목록 · 체결 · 시간외 · ETF · 증거금 응답 (13b-0).
+ * 나무증권 시세 상세 · 체결 · 시간외 · ETF · 증거금 응답 (13b-0). 목록 시세 · 환율은 공통 {@code PriceQuote} ·
+ * {@code ExchangeRate} 로 합쳤다.
  *
  * <p><b>응답 레코드의 모든 칸은 null 허용이다.</b> 문서에만 있는 칸이 실제 응답에서 비어 와도
  * 화면이 깨지지 않게 한다 — 서버는 칸이 없으면 null 로 내리고, 화면은 값 없는 줄을 그리지 않는다.
@@ -81,20 +81,6 @@ public final class NamuQuoteDto {
     ) {
     }
 
-    /**
-     * 목록 시세 — {@code GET /namu/prices}. 공용 {@code PriceQuote}(API 토큰의 공개 응답)에 칸을
-     * 더하지 않으려고 나무 전용으로 둔다.
-     */
-    @Schema(name = "NamuListQuote")
-    public record ListQuote(
-        String symbol,
-        BigDecimal price,
-        String currency,
-        BigDecimal previousClose,
-        String marketState
-    ) {
-    }
-
     /** 국내 시간외 단일가 — 가격이 0 이거나 비면 모든 칸 null. */
     @Schema(name = "NamuAfterHours")
     public record AfterHours(String price, String change, String changeRate, String changeSign, String time) {
@@ -121,10 +107,5 @@ public final class NamuQuoteDto {
         public static Margin empty() {
             return new Margin(null, null, null, null);
         }
-    }
-
-    /** 환율 응답 — {@code /securities/exchange-rate} 와 같은 모양. */
-    @Schema(name = "NamuExchangeRateResponse")
-    public record ExchangeRate(String base, String quote, BigDecimal rate) {
     }
 }

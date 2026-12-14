@@ -7,6 +7,7 @@ import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
 import io.groo.damda.securities.config.NamuHttpClientConfig;
 import io.groo.damda.securities.config.NamuProperties;
+import io.groo.damda.securities.config.SecuritiesCacheProperties;
 import io.groo.damda.securities.type.NamuEnvironment;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.stock.repository.StockMasterRepository;
@@ -81,7 +82,8 @@ class NamuFxRateCacheTest {
 
     private MockRestServiceServer server;
     private NamuProperties properties;
-    private NamuQueryServiceImpl sut;
+    private SecuritiesCacheProperties cacheProperties;
+    private NamuMarket sut;
 
     @BeforeEach
     void setUp() {
@@ -96,9 +98,10 @@ class NamuFxRateCacheTest {
         // 운영과 같은 RestTemplate 을 쓴다 — 컨버터 설정 차이로 테스트만 통과하는 일이 없게.
         RestTemplate restTemplate = new NamuHttpClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.bindTo(restTemplate).ignoreExpectOrder(true).build();
-        sut = NamuUpstreamFixture.queryService(new NamuHttpClient(restTemplate, tokenManagers, properties,
-                io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()),
-            new StockMasterResolver(stockMasterRepository), properties, java.time.Clock.systemUTC());
+        cacheProperties = new SecuritiesCacheProperties();
+        sut = NamuMarket.of(new NamuHttpClient(restTemplate, tokenManagers, properties,
+                io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()), properties,
+            new StockMasterResolver(stockMasterRepository), cacheProperties, java.time.Clock.systemUTC());
     }
 
     // ---- 픽스처 ------------------------------------------------------------
@@ -188,7 +191,7 @@ class NamuFxRateCacheTest {
             expectBalance(ExpectedCount.once(), BALANCE_WITH_USD);
 
             for (int i = 0; i < 5; i++) {
-                assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
+                assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
             }
 
             // 기대는 각각 1회다. 2회째가 나갔다면 "No further requests expected" 로 이미 터졌다.
@@ -198,28 +201,28 @@ class NamuFxRateCacheTest {
         @Test
         @DisplayName("TTL 이 지나면 다시 부른다 — 값을 영영 붙들지 않는다")
         void refetchesAfterTtl() throws InterruptedException {
-            properties.setFxCacheTtlSeconds(1);
+            cacheProperties.setFxTtlSeconds(1);
             expectAccountLookup(ExpectedCount.times(2));
             expectBalance(ExpectedCount.times(2), BALANCE_WITH_USD);
 
-            assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
-            assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
+            assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
+            assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
 
             Thread.sleep(1_100);
 
-            assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
+            assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
             server.verify();
         }
 
         @Test
         @DisplayName("캐시를 끄면(TTL 0) 매번 나간다 — 로컬 디버깅용 탈출구가 살아 있다")
         void ttlZeroDisablesCache() {
-            properties.setFxCacheTtlSeconds(0);
+            cacheProperties.setFxTtlSeconds(0);
             expectAccountLookup(ExpectedCount.times(3));
             expectBalance(ExpectedCount.times(3), BALANCE_WITH_USD);
 
             for (int i = 0; i < 3; i++) {
-                assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
+                assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
             }
             server.verify();
         }
@@ -232,7 +235,7 @@ class NamuFxRateCacheTest {
             expectQuote(ExpectedCount.once(), quoteJson("JPY", "891.50"));
 
             for (int i = 0; i < 4; i++) {
-                assertThat(sut.getFxRate(USER, "USD")).isNull();
+                assertThat(sut.fxRate(USER, "USD")).isNull();
             }
             server.verify();
         }
@@ -244,7 +247,7 @@ class NamuFxRateCacheTest {
             expectQuoteAs(USER_TOKEN, quoteJson("USD", "1381.20"));
 
             for (int i = 0; i < 5; i++) {
-                assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1381.20"));
+                assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1381.20"));
             }
             server.verify();
         }
@@ -258,9 +261,9 @@ class NamuFxRateCacheTest {
             // 다른 사용자의 시세 요청이 authHeaders(OTHER_USER) 로 만든 헤더를 달고 나가야만 맞는다.
             expectQuoteAs(OTHER_USER_TOKEN, quoteJson("USD", "1381.90"));
 
-            assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1381.20"));
+            assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1381.20"));
             // 남이 받아 둔 1381.20 이 아니라, 자기 키로 나간 시세 요청이 받은 값이다.
-            assertThat(sut.getFxRate(OTHER_USER, "USD")).isEqualByComparingTo(new BigDecimal("1381.90"));
+            assertThat(sut.fxRate(OTHER_USER, "USD")).isEqualByComparingTo(new BigDecimal("1381.90"));
             server.verify();
         }
 
@@ -273,8 +276,8 @@ class NamuFxRateCacheTest {
             given(tokenManager.authHeaders(OTHER_USER))
                 .willThrow(new ExternalServiceException(DeskErrorCode.SECURITIES_AUTH_ERROR));
 
-            assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1381.20"));
-            assertThat(sut.getFxRate(OTHER_USER, "USD")).isNull();
+            assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1381.20"));
+            assertThat(sut.fxRate(OTHER_USER, "USD")).isNull();
             server.verify();
         }
 
@@ -284,8 +287,8 @@ class NamuFxRateCacheTest {
             expectAccountLookup(ExpectedCount.times(2));
             expectBalance(ExpectedCount.times(2), BALANCE_WITH_USD);
 
-            assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
-            assertThat(sut.getFxRate(OTHER_USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
+            assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
+            assertThat(sut.fxRate(OTHER_USER, "USD")).isEqualByComparingTo(new BigDecimal("1383.50"));
             server.verify();
         }
     }
@@ -301,7 +304,7 @@ class NamuFxRateCacheTest {
             expectBalanceRateLimited(ExpectedCount.once());
             // 시세 기대를 일부러 걸지 않는다. 폴백이 나가면 기대에 없는 요청이라 여기서 터진다.
 
-            assertThat(sut.getFxRate(USER, "USD")).isNull();
+            assertThat(sut.fxRate(USER, "USD")).isNull();
             server.verify();
         }
 
@@ -312,7 +315,7 @@ class NamuFxRateCacheTest {
             expectBalanceRateLimited(ExpectedCount.once());
 
             for (int i = 0; i < 3; i++) {
-                assertThat(sut.getFxRate(USER, "USD")).isNull();
+                assertThat(sut.fxRate(USER, "USD")).isNull();
             }
             server.verify();
         }
@@ -321,16 +324,16 @@ class NamuFxRateCacheTest {
         @DisplayName("429 백오프는 일반 실패 캐시와 따로 논다 — 뜻이 다르니 쉬는 시간도 다르다")
         void rateLimitBackoffIsIndependentOfFailureTtl() throws InterruptedException {
             // 일반 실패는 1초 만에 풀리지만 429 백오프는 아직 안 풀린 상태를 만든다.
-            properties.setFxFailureCacheTtlSeconds(1);
-            properties.setFxRateLimitBackoffSeconds(600);
+            cacheProperties.setFxFailureTtlSeconds(1);
+            cacheProperties.setFxRateLimitTtlSeconds(600);
             expectAccountLookup(ExpectedCount.once());
             expectBalanceRateLimited(ExpectedCount.once());
 
-            assertThat(sut.getFxRate(USER, "USD")).isNull();
+            assertThat(sut.fxRate(USER, "USD")).isNull();
             Thread.sleep(1_100);
 
             // 일반 실패 TTL 이 지났어도 429 백오프가 살아 있어 다시 나가지 않는다.
-            assertThat(sut.getFxRate(USER, "USD")).isNull();
+            assertThat(sut.fxRate(USER, "USD")).isNull();
             server.verify();
         }
 
@@ -343,7 +346,7 @@ class NamuFxRateCacheTest {
                 .andRespond(withStatus(HttpStatus.BAD_GATEWAY));
             expectQuote(ExpectedCount.once(), quoteJson("USD", "1385.75"));
 
-            assertThat(sut.getFxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1385.75"));
+            assertThat(sut.fxRate(USER, "USD")).isEqualByComparingTo(new BigDecimal("1385.75"));
             server.verify();
         }
 
@@ -356,7 +359,7 @@ class NamuFxRateCacheTest {
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
 
             for (int i = 0; i < 3; i++) {
-                assertThat(sut.getFxRate(USER, "USD")).isNull();
+                assertThat(sut.fxRate(USER, "USD")).isNull();
             }
             server.verify();
         }
@@ -370,8 +373,8 @@ class NamuFxRateCacheTest {
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
             expectQuote(ExpectedCount.once(), quoteJson("USD", "1379.00"));
 
-            assertThat(sut.getFxRate(USER, "USD")).isNull();
-            assertThat(sut.getFxRate(OTHER_USER, "USD")).isEqualByComparingTo(new BigDecimal("1379.00"));
+            assertThat(sut.fxRate(USER, "USD")).isNull();
+            assertThat(sut.fxRate(OTHER_USER, "USD")).isEqualByComparingTo(new BigDecimal("1379.00"));
             server.verify();
         }
     }
@@ -384,7 +387,7 @@ class NamuFxRateCacheTest {
         @DisplayName("미국 외 통화는 캐시를 타기도 전에 접힌다 — 상류에 나가지 않는다")
         void nonUsdNeverTouchesUpstream() {
             for (int i = 0; i < 3; i++) {
-                assertThat(sut.getFxRate(USER, "JPY")).isNull();
+                assertThat(sut.fxRate(USER, "JPY")).isNull();
             }
             server.verify();
         }

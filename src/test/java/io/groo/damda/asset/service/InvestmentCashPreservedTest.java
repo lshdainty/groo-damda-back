@@ -17,7 +17,7 @@ import io.groo.damda.card.repository.CardCatalogRepository;
 import io.groo.damda.expense.repository.ExpenseRepository;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
-import io.groo.damda.securities.service.SecuritiesPriceProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.user.domain.User;
 import io.groo.damda.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -67,7 +67,7 @@ class InvestmentCashPreservedTest {
     @Mock private UserClock userClock;
     @Mock private SubscriptionEntitlementService entitlementService;
     @Mock private SecuritiesCredentialService securitiesCredentialService;
-    @Mock private SecuritiesPriceProviders priceProviders;
+    @Mock private SecuritiesMarketService marketService;
     // 시장코드 확정은 mock 기본값(null) — 확정 못 한 경우와 같다.
     @Mock private io.groo.damda.stock.service.StockMasterResolver stockMasterResolver;
     // 회차별 결제일(D5) — 이력이 비어 있으면 카드의 지금 결제일 하나로 센다. 닫힌 회차의 "오늘"은 서울 시계(D11).

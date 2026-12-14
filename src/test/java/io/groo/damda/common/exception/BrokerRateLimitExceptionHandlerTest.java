@@ -63,6 +63,7 @@ class BrokerRateLimitExceptionHandlerTest {
 
     @Autowired private MockMvc mockMvc;
     @MockitoBean private TossQueryService tossQueryService;
+    @MockitoBean private io.groo.damda.securities.service.SecuritiesMarketService marketService;
     @MockitoBean private MessageResolver messageResolver;
 
     private ListAppender<ILoggingEvent> ours;
@@ -110,11 +111,11 @@ class BrokerRateLimitExceptionHandlerTest {
     @Test
     @DisplayName("MVC — 컨트롤러까지 올라온 유량 제한을 이 처리기가 먼저 잡는다: 502 · SEC_003, WARN 한 줄, core ERROR 없음")
     void interceptsBeforeCoreAndLogsWarnOnly() throws Exception {
-        given(tossQueryService.getPrices(any(), any()))
+        given(tossQueryService.getTrades(any(), any(), any()))
             .willThrow(BrokerRateLimitException.rejectedUpstream(SecuritiesBroker.TOSS, new RuntimeException("429")));
         given(messageResolver.getMessage(DeskErrorCode.SECURITIES_API_ERROR)).willReturn("잠시 뒤 다시");
 
-        MvcResult res = mockMvc.perform(get("/api/v1/toss/prices").param("symbols", "005930")).andReturn();
+        MvcResult res = mockMvc.perform(get("/api/v1/toss/trades").param("symbol", "005930")).andReturn();
 
         assertThat(ours.list).singleElement().satisfies(e -> {
             assertThat(e.getLevel()).isEqualTo(Level.WARN);

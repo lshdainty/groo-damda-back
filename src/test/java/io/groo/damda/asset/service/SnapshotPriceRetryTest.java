@@ -1,5 +1,7 @@
 package io.groo.damda.asset.service;
 
+import io.groo.damda.securities.support.TestQuotes;
+import io.groo.damda.securities.type.SecuritiesBroker;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -19,8 +21,7 @@ import io.groo.damda.common.time.Sleeper;
 import io.groo.damda.expense.repository.ExpenseRepository;
 import io.groo.damda.securities.config.SecuritiesProperties;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
-import io.groo.damda.securities.service.SecuritiesPriceProvider;
-import io.groo.damda.securities.service.SecuritiesPriceProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.securities.service.dto.InstrumentRef;
 import io.groo.damda.securities.service.dto.PriceQuote;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
@@ -87,8 +88,7 @@ class SnapshotPriceRetryTest {
     @Mock private UserClock userClock;
     @Mock private SubscriptionEntitlementService entitlementService;
     @Mock private SecuritiesCredentialService securitiesCredentialService;
-    @Mock private SecuritiesPriceProviders priceProviders;
-    @Mock private SecuritiesPriceProvider provider;
+    @Mock private SecuritiesMarketService marketService;
     @Mock private io.groo.damda.stock.service.StockMasterResolver stockMasterResolver;
     private final io.groo.damda.asset.repository.AssetPaymentDayHistoryRepository paymentDayHistory =
         mock(io.groo.damda.asset.repository.AssetPaymentDayHistoryRepository.class);
@@ -119,7 +119,7 @@ class SnapshotPriceRetryTest {
         given(assetHoldingRepository.findActiveByAssets(any())).willAnswer(inv -> List.copyOf(holdings));
         given(entitlementService.hasFeature(USER_ID, "SECURITIES")).willReturn(true);
         given(securitiesCredentialService.hasAnyConnection(USER_ID)).willReturn(true);
-        given(priceProviders.forUser(USER_ID)).willReturn(provider);
+        given(marketService.valuationBroker(USER_ID)).willReturn(SecuritiesBroker.NAMU);
 
         given(transactionManager.getTransaction(any())).willAnswer(inv -> {
             TransactionDefinition def = inv.getArgument(0);
@@ -153,7 +153,7 @@ class SnapshotPriceRetryTest {
     }
 
     private static PriceQuote krw(String symbol, String price) {
-        return PriceQuote.of(symbol, new BigDecimal(price), "KRW");
+        return TestQuotes.quote(symbol, new BigDecimal(price), "KRW");
     }
 
     private List<String> warnings() {
@@ -167,7 +167,7 @@ class SnapshotPriceRetryTest {
         Asset a = account(11L);
         stock(a, "005930", "10");
         stock(a, "000660", "2");
-        given(provider.getFreshPrices(eq(USER_ID), anyList()))
+        given(marketService.getFreshPrices(eq(USER_ID), anyList(), any()))
             .willReturn(List.of(krw("005930", "70000")))          // 000660 은 유량 제한으로 빠짐
             .willReturn(List.of(krw("000660", "120000")));
 
@@ -175,7 +175,7 @@ class SnapshotPriceRetryTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<InstrumentRef>> asked = ArgumentCaptor.forClass(List.class);
-        verify(provider, times(2)).getFreshPrices(eq(USER_ID), asked.capture());
+        verify(marketService, times(2)).getFreshPrices(eq(USER_ID), asked.capture(), any());
         assertThat(asked.getAllValues().get(1)).extracting(InstrumentRef::symbol).containsExactly("000660");
         assertThat(events).filteredOn(e -> e.startsWith("sleep")).containsExactly("sleep:3000");
         // 70,000 × 10 + 120,000 × 2
@@ -189,11 +189,11 @@ class SnapshotPriceRetryTest {
         Asset a = account(11L);
         stock(a, "005930", "10");
         stock(a, "000660", "2");
-        given(provider.getFreshPrices(eq(USER_ID), anyList())).willReturn(List.of(krw("005930", "70000")));
+        given(marketService.getFreshPrices(eq(USER_ID), anyList(), any())).willReturn(List.of(krw("005930", "70000")));
 
         sut.snapshotSecuritiesValuations();
 
-        verify(provider, times(3)).getFreshPrices(eq(USER_ID), anyList());
+        verify(marketService, times(3)).getFreshPrices(eq(USER_ID), anyList(), any());
         assertThat(events).filteredOn(e -> e.startsWith("sleep")).hasSize(2);
         verify(balanceHistoryService, never()).recordValuation(any(), anyLong(), any());
         assertThat(warnings()).singleElement().satisfies(m -> assertThat(m)
@@ -206,12 +206,12 @@ class SnapshotPriceRetryTest {
     void neverUsesStalePath() {
         Asset a = account(11L);
         stock(a, "005930", "1");
-        given(provider.getFreshPrices(eq(USER_ID), anyList())).willReturn(List.of(krw("005930", "70000")));
-        given(provider.getPrices(eq(USER_ID), anyList())).willReturn(List.of(krw("005930", "1")));
+        given(marketService.getFreshPrices(eq(USER_ID), anyList(), any())).willReturn(List.of(krw("005930", "70000")));
+        given(marketService.getPrices(eq(USER_ID), anyList(), any())).willReturn(List.of(krw("005930", "1")));
 
         sut.snapshotSecuritiesValuations();
 
-        verify(provider, never()).getPrices(anyLong(), anyList());
+        verify(marketService, never()).getPrices(anyLong(), anyList(), any());
         verify(balanceHistoryService).recordValuation(eq(a), eq(70_000L), eq(NOW));
     }
 
@@ -220,7 +220,7 @@ class SnapshotPriceRetryTest {
     void sleepsOutsideTransactions() {
         Asset a = account(11L);
         stock(a, "005930", "1");
-        given(provider.getFreshPrices(eq(USER_ID), anyList()))
+        given(marketService.getFreshPrices(eq(USER_ID), anyList(), any()))
             .willReturn(List.of())
             .willReturn(List.of())
             .willReturn(List.of(krw("005930", "70000")));
@@ -242,7 +242,7 @@ class SnapshotPriceRetryTest {
     void toleratesExceptionOnAttempt() {
         Asset a = account(11L);
         stock(a, "005930", "1");
-        given(provider.getFreshPrices(eq(USER_ID), anyList()))
+        given(marketService.getFreshPrices(eq(USER_ID), anyList(), any()))
             .willThrow(new IllegalStateException("429"))
             .willReturn(List.of(krw("005930", "70000")));
 
@@ -257,11 +257,11 @@ class SnapshotPriceRetryTest {
         securitiesProperties.setSnapshotPriceRetries(0);
         Asset a = account(11L);
         stock(a, "005930", "1");
-        given(provider.getFreshPrices(eq(USER_ID), anyList())).willReturn(List.of());
+        given(marketService.getFreshPrices(eq(USER_ID), anyList(), any())).willReturn(List.of());
 
         sut.snapshotSecuritiesValuations();
 
-        verify(provider, times(1)).getFreshPrices(eq(USER_ID), anyList());
+        verify(marketService, times(1)).getFreshPrices(eq(USER_ID), anyList(), any());
         assertThat(events).noneMatch(e -> e.startsWith("sleep"));
     }
 

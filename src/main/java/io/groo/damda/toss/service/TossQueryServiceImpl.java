@@ -66,12 +66,6 @@ public class TossQueryServiceImpl implements TossQueryService {
     }
 
     @Override
-    public List<TossMarketDto.PriceResponse> getPrices(Long userRowId, String symbols) {
-        return mapList(marketApi.getPrices(userRowId, symbols),
-                p -> new TossMarketDto.PriceResponse(p.symbol(), p.timestamp(), p.lastPrice(), p.currency()));
-    }
-
-    @Override
     public List<TossMarketDto.Trade> getTrades(Long userRowId, String symbol, Integer count) {
         return mapList(marketApi.getTrades(userRowId, symbol, count),
                 t -> new TossMarketDto.Trade(t.price(), t.volume(), t.timestamp(), t.currency()));
@@ -82,28 +76,6 @@ public class TossQueryServiceImpl implements TossQueryService {
         TossMarketApiDto.PriceLimitResponse r = marketApi.getPriceLimit(userRowId, symbol);
         return r == null ? null
                 : new TossMarketDto.PriceLimitResponse(r.timestamp(), r.upperLimitPrice(), r.lowerLimitPrice(), r.currency());
-    }
-
-    @Override
-    public CursorResponse<TossMarketDto.Candle> getCandles(Long userRowId, String symbol, String interval, Integer size, String cursor, Boolean adjusted) {
-        // 주봉("1w")은 나무 전용(N1-가 "5년") — 토스 상류에 보내면 알 수 없는 오류가 되므로 먼저 거절한다.
-        if (interval != null && "1w".equalsIgnoreCase(interval.trim())) {
-            throw new InvalidValueException(DeskErrorCode.SECURITIES_INTERVAL_UNSUPPORTED);
-        }
-        int pageSize = (size == null || size <= 0) ? TOSS_CANDLE_MAX : Math.min(size, TOSS_CANDLE_MAX);
-        // 커서 = 직전 페이지의 nextBefore. 토스는 before 파라미터로 더 과거 페이지를 가리킨다.
-        String before = (cursor != null && !cursor.isBlank()) ? cursor : null;
-
-        TossMarketApiDto.CandlePageResponse page =
-                marketApi.getCandles(userRowId, symbol, interval, pageSize, before, adjusted);
-
-        List<TossMarketDto.Candle> candles = (page == null || page.candles() == null) ? List.of()
-                : page.candles().stream().map(c -> new TossMarketDto.Candle(c.timestamp(), c.openPrice(),
-                        c.highPrice(), c.lowPrice(), c.closePrice(), c.volume(), c.currency())).toList();
-        String nextBefore = page == null ? null : page.nextBefore();
-        boolean hasNext = nextBefore != null && !nextBefore.isBlank();
-        // 토스 nextBefore -> CursorResponse.meta.nextCursor (forward-only, 시간 역방향). 수동 of 로 트리밍 없이 그대로 매핑.
-        return CursorResponse.of(candles, pageSize, hasNext, nextBefore);
     }
 
     // === Stock Info ===

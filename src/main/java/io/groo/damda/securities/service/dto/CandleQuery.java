@@ -12,7 +12,7 @@ import io.groo.damda.securities.type.CandleInterval;
  * @param cursor   더 과거로 가는 커서. 첫 페이지면 null.
  *                 <b>값의 뜻은 증권사마다 다르다</b> — 토스는 자기가 준 불투명 문자열,
  *                 나무는 우리가 만든 {@code YYYYMMDD}(그 날짜까지 조회). 그래서 여기서는
- *                 해석하지 않고 제공자에게 그대로 넘긴다
+ *                 해석하지 않고 게이트웨이에 그대로 넘긴다
  * @param adjusted 수정주가 여부. <b>토스만 받는다</b> — 나무 기간별시세에는 대응 파라미터가
  *                 없어 무시된다. null 이면 증권사 기본값
  */

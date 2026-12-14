@@ -1,5 +1,7 @@
 package io.groo.damda.asset.service;
 
+import io.groo.damda.securities.support.TestQuotes;
+import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.core.time.UserClock;
 import io.groo.core.type.YNType;
 import io.groo.damda.asset.domain.Asset;
@@ -13,8 +15,7 @@ import io.groo.damda.card.repository.CardBillingRepository;
 import io.groo.damda.card.repository.CardCatalogRepository;
 import io.groo.damda.expense.repository.ExpenseRepository;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
-import io.groo.damda.securities.service.SecuritiesPriceProvider;
-import io.groo.damda.securities.service.SecuritiesPriceProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.securities.service.dto.PriceQuote;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
 import io.groo.damda.user.domain.User;
@@ -66,8 +67,7 @@ class SnapshotFxAndManualTest {
     @Mock private UserClock userClock;
     @Mock private SubscriptionEntitlementService entitlementService;
     @Mock private SecuritiesCredentialService securitiesCredentialService;
-    @Mock private SecuritiesPriceProviders priceProviders;
-    @Mock private SecuritiesPriceProvider provider;
+    @Mock private SecuritiesMarketService marketService;
     @Mock private io.groo.damda.stock.service.StockMasterResolver stockMasterResolver;
     private final io.groo.damda.asset.repository.AssetPaymentDayHistoryRepository paymentDayHistory =
         org.mockito.Mockito.mock(io.groo.damda.asset.repository.AssetPaymentDayHistoryRepository.class);
@@ -98,10 +98,10 @@ class SnapshotFxAndManualTest {
         given(assetHoldingRepository.findActiveByAssets(any())).willAnswer(inv -> List.copyOf(holdings));
         given(entitlementService.hasFeature(USER_ID, "SECURITIES")).willReturn(true);
         given(securitiesCredentialService.hasAnyConnection(USER_ID)).willReturn(true);
-        given(priceProviders.forUser(USER_ID)).willReturn(provider);
-        given(provider.getFreshPrices(eq(USER_ID), anyList())).willReturn(List.of(
-            PriceQuote.of("AAPL", new BigDecimal("100.005"), "USD")));
-        given(provider.getFxRate(USER_ID, "USD", "KRW")).willReturn(new BigDecimal("1400"));
+        given(marketService.valuationBroker(USER_ID)).willReturn(SecuritiesBroker.NAMU);
+        given(marketService.getFreshPrices(eq(USER_ID), anyList(), any())).willReturn(List.of(
+            TestQuotes.quote("AAPL", new BigDecimal("100.005"), "USD")));
+        given(marketService.getExchangeRate(USER_ID, "USD", "KRW", SecuritiesBroker.NAMU)).willReturn(TestQuotes.krwRate("USD", new java.math.BigDecimal("1400")));
     }
 
     private Asset account(long rowId) {
@@ -147,7 +147,7 @@ class SnapshotFxAndManualTest {
     }
 
     @Test
-    @DisplayName("구독자 — 외화 줄 환율을 provider 값으로 갈아 끼우고 그 평가를 앵커에 넣는다")
+    @DisplayName("구독자 — 외화 줄 환율을 증권사 환율로 갈아 끼우고 그 평가를 앵커에 넣는다")
     void subscriberRateRefresh() {
         Asset a = account(11L);
         AssetHolding line = usd(a, "-100.50", "1300");
@@ -157,7 +157,7 @@ class SnapshotFxAndManualTest {
         assertThat(line.getExchangeRate()).isEqualByComparingTo("1400");
         assertThat(line.getHoldingValue()).isEqualTo(-140_700L);
         verify(balanceHistoryService).recordValuation(eq(a), eq(-140_700L), eq(NOW));
-        verify(provider, never()).getFreshPrices(anyLong(), anyList()); // 연동 종목이 없으면 시세를 묻지 않는다
+        verify(marketService, never()).getFreshPrices(anyLong(), anyList(), any()); // 연동 종목이 없으면 시세를 묻지 않는다
     }
 
     @Test
@@ -171,7 +171,7 @@ class SnapshotFxAndManualTest {
 
         assertThat(line.getExchangeRate()).isEqualByComparingTo("1300");
         assertThat(line.getHoldingValue()).isEqualTo(130_000L);
-        verify(provider, never()).getFxRate(anyLong(), anyString(), anyString());
+        verify(marketService, never()).getExchangeRate(anyLong(), anyString(), anyString(), any());
         verify(balanceHistoryService, never()).recordValuation(any(), anyLong(), any());
     }
 
@@ -181,7 +181,7 @@ class SnapshotFxAndManualTest {
         Asset a = account(11L);
         AssetHolding line = usd(a, "100", "1300");
         gold(a, 1_000_000L, 0L);
-        given(provider.getFxRate(USER_ID, "USD", "KRW")).willThrow(new IllegalStateException("down"));
+        given(marketService.getExchangeRate(USER_ID, "USD", "KRW", SecuritiesBroker.NAMU)).willThrow(new IllegalStateException("down"));
 
         sut.snapshotSecuritiesValuations();
 
@@ -195,7 +195,7 @@ class SnapshotFxAndManualTest {
         Asset a = account(11L);
         aapl(a, "1");
         AssetHolding line = usd(a, "100", "1300");
-        given(provider.getFreshPrices(eq(USER_ID), anyList())).willReturn(List.of());
+        given(marketService.getFreshPrices(eq(USER_ID), anyList(), any())).willReturn(List.of());
 
         sut.snapshotSecuritiesValuations();
 
@@ -214,8 +214,8 @@ class SnapshotFxAndManualTest {
 
         sut.snapshotSecuritiesValuations();
 
-        verify(provider, times(1)).getFxRate(USER_ID, "USD", "KRW");
-        verify(provider, times(1)).getFreshPrices(eq(USER_ID), anyList());
+        verify(marketService, times(1)).getExchangeRate(USER_ID, "USD", "KRW", SecuritiesBroker.NAMU);
+        verify(marketService, times(1)).getFreshPrices(eq(USER_ID), anyList(), any());
         // round(100.005 × 1400) = 140,007 + 14,000
         verify(balanceHistoryService).recordValuation(eq(a), eq(154_007L), eq(NOW));
         verify(balanceHistoryService).recordValuation(eq(b), eq(28_000L), eq(NOW));
@@ -230,15 +230,15 @@ class SnapshotFxAndManualTest {
         sut.snapshotSecuritiesValuations();
 
         verify(balanceHistoryService, never()).recordValuation(any(), anyLong(), any());
-        verify(priceProviders, never()).forUser(anyLong());
+        verify(marketService, never()).valuationBroker(anyLong());
     }
 
     @Test
-    @DisplayName("provider 환율의 소수 7자리 이상은 컬럼(6자리)에 맞춰 반올림해 담는다")
+    @DisplayName("증권사 환율의 소수 7자리 이상은 컬럼(6자리)에 맞춰 반올림해 담는다")
     void rateScaledToColumn() {
         Asset a = account(11L);
         AssetHolding line = usd(a, "1000", "1300");
-        given(provider.getFxRate(USER_ID, "USD", "KRW")).willReturn(new BigDecimal("1400.1234565"));
+        given(marketService.getExchangeRate(USER_ID, "USD", "KRW", SecuritiesBroker.NAMU)).willReturn(TestQuotes.krwRate("USD", new java.math.BigDecimal("1400.1234565")));
 
         sut.snapshotSecuritiesValuations();
 

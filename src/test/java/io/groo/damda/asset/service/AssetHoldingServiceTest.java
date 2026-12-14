@@ -1,5 +1,7 @@
 package io.groo.damda.asset.service;
 
+import io.groo.damda.securities.support.TestQuotes;
+import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.common.patch.Patch;
 import io.groo.core.exception.InvalidValueException;
 import io.groo.core.type.YNType;
@@ -42,8 +44,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import io.groo.core.time.ServiceClock;
 import io.groo.core.time.UserClock;
-import io.groo.damda.securities.service.SecuritiesPriceProvider;
-import io.groo.damda.securities.service.SecuritiesPriceProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.securities.service.dto.PriceQuote;
 
 /**
@@ -61,8 +62,7 @@ class AssetHoldingServiceTest {
     @Mock private AssetBalanceHistoryService balanceHistoryService;
     @Mock private io.groo.damda.subscription.service.SubscriptionEntitlementService entitlementService;
     @Mock private io.groo.damda.securities.service.SecuritiesCredentialService securitiesCredentialService;
-    @Mock private SecuritiesPriceProviders priceProviders;
-    @Mock private SecuritiesPriceProvider priceProvider;
+    @Mock private SecuritiesMarketService marketService;
     // 날짜 판정용 — mock 이면 null 이 흘러 NPE. 실물을 주입하되 사용자 조회는 비어
     // 서비스 기준(Asia/Seoul)으로 폴백한다.
     @Spy private UserClock userClock = new UserClock(rowId -> null, new ServiceClock("Asia/Seoul"));
@@ -348,9 +348,9 @@ class AssetHoldingServiceTest {
     void serverComputesInvestmentBalance() {
         given(userRepository.findById(USER_ID)).willReturn(Optional.of(user(USER_ID)));
         // 시세 72,000 × 30주 = 2,160,000 + 미연동 1,870,000 = 4,030,000 (클라 balance 0 은 무시)
-        given(priceProviders.forUser(USER_ID)).willReturn(priceProvider);
-        given(priceProvider.getPrices(eq(USER_ID), anyList())).willReturn(List.of(
-            PriceQuote.of("005930", new java.math.BigDecimal("72000"), "KRW")));
+        given(marketService.valuationBroker(USER_ID)).willReturn(SecuritiesBroker.NAMU);
+        given(marketService.getPrices(eq(USER_ID), anyList(), any())).willReturn(List.of(
+            TestQuotes.quote("005930", new java.math.BigDecimal("72000"), "KRW")));
 
         AssetServiceDto.AssetInfo info = sut.createAsset(createCommand(AssetType.INVESTMENT, List.of(
             linkedHolding("005930", 30L),
@@ -367,11 +367,11 @@ class AssetHoldingServiceTest {
     @DisplayName("소수 수량·외화도 BigDecimal 로 정확히 — 0.1주 × $185.7 × 1383.5원")
     void serverComputesFractionalForeignBalance() {
         given(userRepository.findById(USER_ID)).willReturn(Optional.of(user(USER_ID)));
-        given(priceProviders.forUser(USER_ID)).willReturn(priceProvider);
-        given(priceProvider.getPrices(eq(USER_ID), anyList())).willReturn(List.of(
-            PriceQuote.of("AAPL", new java.math.BigDecimal("185.7"), "USD")));
-        given(priceProvider.getFxRate(eq(USER_ID), anyString(), anyString()))
-            .willReturn(new java.math.BigDecimal("1383.5"));
+        given(marketService.valuationBroker(USER_ID)).willReturn(SecuritiesBroker.NAMU);
+        given(marketService.getPrices(eq(USER_ID), anyList(), any())).willReturn(List.of(
+            TestQuotes.quote("AAPL", new java.math.BigDecimal("185.7"), "USD")));
+        given(marketService.getExchangeRate(eq(USER_ID), anyString(), anyString(), any()))
+            .willReturn(TestQuotes.krwRate("USD", new java.math.BigDecimal("1383.5")));
 
         AssetServiceDto.AssetInfo info = sut.createAsset(createCommand(AssetType.INVESTMENT, List.of(
             new AssetServiceDto.HoldingCommand(
@@ -387,8 +387,8 @@ class AssetHoldingServiceTest {
     @DisplayName("연동 시세를 못 구하면 생성 시 미연동 합만 잡는다 — 부분합으로 왜곡하지 않는다")
     void fallsBackToManualSumWhenPriceUnavailable() {
         given(userRepository.findById(USER_ID)).willReturn(Optional.of(user(USER_ID)));
-        given(priceProviders.forUser(USER_ID)).willReturn(priceProvider);
-        given(priceProvider.getPrices(eq(USER_ID), anyList())).willReturn(List.of());
+        given(marketService.valuationBroker(USER_ID)).willReturn(SecuritiesBroker.NAMU);
+        given(marketService.getPrices(eq(USER_ID), anyList(), any())).willReturn(List.of());
 
         AssetServiceDto.AssetInfo info = sut.createAsset(createCommand(AssetType.INVESTMENT, List.of(
             linkedHolding("005930", 30L),
@@ -448,9 +448,9 @@ class AssetHoldingServiceTest {
     @DisplayName("한 계좌에 주식·금·코인이 섞여도 평가액은 하나의 HOLDING 앵커로 합산된다")
     void mixedHoldingTypesShareOneAnchor() {
         given(userRepository.findById(USER_ID)).willReturn(Optional.of(user(USER_ID)));
-        given(priceProviders.forUser(USER_ID)).willReturn(priceProvider);
-        given(priceProvider.getPrices(eq(USER_ID), anyList())).willReturn(List.of(
-            PriceQuote.of("005930", new java.math.BigDecimal("72000"), "KRW")));
+        given(marketService.valuationBroker(USER_ID)).willReturn(SecuritiesBroker.NAMU);
+        given(marketService.getPrices(eq(USER_ID), anyList(), any())).willReturn(List.of(
+            TestQuotes.quote("005930", new java.math.BigDecimal("72000"), "KRW")));
 
         sut.createAsset(createCommand(AssetType.INVESTMENT, List.of(
             linkedHolding("005930", 10L),                                  // 720,000

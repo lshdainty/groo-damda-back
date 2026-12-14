@@ -14,7 +14,7 @@ import io.groo.damda.card.repository.CardCatalogRepository;
 import io.groo.damda.common.patch.Patch;
 import io.groo.damda.expense.repository.ExpenseRepository;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
-import io.groo.damda.securities.service.SecuritiesPriceProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
 import io.groo.damda.user.domain.User;
 import io.groo.damda.user.repository.UserRepository;
@@ -67,7 +67,7 @@ class InvestmentCashBalanceKeyTest {
     @Mock private UserClock userClock;
     @Mock private SubscriptionEntitlementService entitlementService;
     @Mock private SecuritiesCredentialService securitiesCredentialService;
-    @Mock private SecuritiesPriceProviders priceProviders;
+    @Mock private SecuritiesMarketService marketService;
     @Mock private io.groo.damda.stock.service.StockMasterResolver stockMasterResolver;
     private final io.groo.damda.asset.repository.AssetPaymentDayHistoryRepository paymentDayHistory =
         org.mockito.Mockito.mock(io.groo.damda.asset.repository.AssetPaymentDayHistoryRepository.class);

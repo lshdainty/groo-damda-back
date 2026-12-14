@@ -12,27 +12,30 @@ import io.groo.damda.namu.service.NamuMarketQueryService;
 import io.groo.damda.namu.service.NamuQueryService;
 import io.groo.core.security.LoginUser;
 import io.groo.damda.security.principal.UserPrincipal;
+import io.groo.damda.securities.controller.SecuritiesApiController.SecuritiesRequests;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.securities.service.dto.CandlePage;
+import io.groo.damda.securities.service.dto.ExchangeRate;
 import io.groo.damda.securities.service.dto.CandleQuery;
 import io.groo.damda.securities.service.dto.InstrumentRef;
 import io.groo.damda.securities.service.dto.InvestorTradingDay;
 import io.groo.damda.securities.service.dto.PriceQuote;
 import io.groo.damda.securities.service.dto.SecuritiesCandle;
 import io.groo.damda.securities.type.CandleInterval;
+import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.toss.dto.TossMarketDto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * 나무증권 Open API 조회 프록시.
@@ -48,7 +51,6 @@ import java.util.List;
  * 1차 범위는 읽기 전용이다. 운영 환경에서는 실제 체결이 나가는 도메인을 그대로 쓰므로
  * 주문 계열은 붙이지 않는다.
  */
-@Slf4j
 @RestController
 @RequestMapping("/api/v1/namu")
 @RequiredArgsConstructor
@@ -58,18 +60,22 @@ public class NamuApiController {
     private static final int MAX_SYMBOLS = 50;
     private static final int MAX_CANDLE_SIZE = 200;
 
+    /** 나무 국내 시세의 거래소 코드 — 나무 어휘다({@code StockMarket.marketCode} 와 다른 어휘). */
+    private static final Set<String> KR_EXCHANGES = Set.of("KRX", "NXT", "UNT");
+
+    private final SecuritiesMarketService marketService;
     private final NamuQueryService namuQueryService;
     private final NamuMarketQueryService namuMarketQueryService;
     private final NamuAccountDetailQueryService namuAccountDetailQueryService;
 
     /**
-     * 국내주식 현재가. (옛 클라이언트용 — 그대로 둔다. 화면은 {@code /kr/quote}.)
+     * 국내주식 현재가. (옛 클라이언트용 — 경로는 PR5 에서 지운다. 화면은 {@code /kr/quote}.) 공통 캐시를 지난다.
      *
      * @param marketCode 나무 <b>거래소</b> 코드 — {@code KRX}(기본) · {@code NXT} · {@code UNT}.
-     *                   <b>{@code StockMarket.marketCode}({@code KOSPI}·{@code NAS} …)와 이름은 같지만
-     *                   다른 어휘다.</b> 여기에 {@code KOSPI} 를 태우면 나무가 모르는 값이라
-     *                   400 으로 거절한다 — 예전에는 그 종목만 조용히 빈 응답이 됐다.
-     *                   이름을 안 바꾼 이유는 이미 나간 클라이언트가 이 파라미터로 부르고 있어서다
+     *                   <b>{@code StockMarket.marketCode}({@code KOSPI}·{@code NAS} …)와 이름은 같지만 다른 어휘다.</b>
+     *                   모르는 값은 예전처럼 400 으로 거절한다. 시세는 <b>늘 KRX(정규시장)</b>로 받는다 — 공통 시세
+     *                   캐시는 거래소를 나누지 않고, 이 값을 보내는 클라이언트가 없다(앱 저장소 메서드에만 인자가 있고
+     *                   부르는 곳이 없다). 거래소별 시세가 필요해지면 그때 공통 DTO 에 거래소 칸을 더한다
      */
     @GetMapping("/kr/price")
     public ApiResponse<PriceQuote> getKrPrice(
@@ -77,15 +83,26 @@ public class NamuApiController {
             @RequestParam String symbol,
             @RequestParam(required = false)
             @Schema(allowableValues = {"KRX", "NXT", "UNT"}, defaultValue = "KRX") String marketCode) {
-        return ApiResponse.success(namuQueryService.getKrPrice(loginUser.getRowId(), symbol, marketCode));
+        if (marketCode != null && !marketCode.isBlank()
+                && !KR_EXCHANGES.contains(marketCode.trim().toUpperCase(Locale.ROOT))) {
+            throw new InvalidValueException(DeskErrorCode.SECURITIES_MARKET_UNSUPPORTED);
+        }
+        return ApiResponse.success(onePrice(loginUser.getRowId(), symbol));
     }
 
-    /** 해외주식 현재가. (옛 클라이언트용 — 그대로 둔다. 화면은 {@code /gb/quote}.) */
+    /** 해외주식 현재가. (옛 클라이언트용 — 경로는 PR5 에서 지운다. 화면은 {@code /gb/quote}.) 공통 캐시를 지난다. */
     @GetMapping("/gb/price")
     public ApiResponse<PriceQuote> getGbPrice(
             @LoginUser UserPrincipal loginUser,
             @RequestParam String symbol) {
-        return ApiResponse.success(namuQueryService.getGbPrice(loginUser.getRowId(), symbol));
+        return ApiResponse.success(onePrice(loginUser.getRowId(), symbol));
+    }
+
+    /** 한 종목 시세 — 못 구하면 null(예전과 같다). */
+    private PriceQuote onePrice(Long userRowId, String symbol) {
+        List<PriceQuote> quotes = marketService.getPrices(userRowId,
+            List.of(InstrumentRef.of(SecuritiesRequests.symbol(symbol))), SecuritiesBroker.NAMU);
+        return quotes.isEmpty() ? null : quotes.get(0);
     }
 
     /**
@@ -191,35 +208,20 @@ public class NamuApiController {
     // === 13b-0 · 그 탭 증권사 경로 ===
 
     /**
-     * 관심 시세 + 장 상태 — {@code /securities/prices} 와 같은 상한(50) · 캐시(20초) · 예산이고
-     * 항상 나무 키로 부른다. 응답은 나무 전용 {@code ListQuote}(공개 {@code PriceQuote} 에 칸을 더하지 않는다).
+     * 관심 시세 + 장 상태 — 늘 나무 키로 부른다. {@code /securities/prices} 와 같은 상한(50) · 같은 공통 캐시다.
+     * 응답은 공통 {@code PriceQuote} — 예전 나무 목록 모양({@code symbol · price · currency · previousClose ·
+     * marketState})의 상위집합이다.
      */
     @GetMapping("/prices")
-    public ApiResponse<List<NamuQuoteDto.ListQuote>> getPrices(
+    public ApiResponse<List<PriceQuote>> getPrices(
             @LoginUser UserPrincipal loginUser,
             @RequestParam String symbols) {
-        List<String> requested = Arrays.stream(symbols.split(","))
-            .map(String::trim)
-            .filter(s -> !s.isEmpty())
-            .distinct()
-            .toList();
-        if (requested.isEmpty()) {
-            return ApiResponse.success(List.of());
-        }
-        // 자른 사실을 로그에 남긴다 — 조용히 limit 하면 클라이언트가 "시세 미확보" 로 읽는다.
-        List<String> capped = requested.size() > MAX_SYMBOLS ? requested.subList(0, MAX_SYMBOLS) : requested;
-        if (capped.size() < requested.size()) {
-            log.warn("나무 시세 조회 상한 초과 - 뒤쪽 종목이 잘린다: userRowId={}, 요청={}, 조회={}, 버림={}",
-                loginUser.getRowId(), requested.size(), capped.size(),
-                requested.subList(MAX_SYMBOLS, requested.size()));
-        }
-        List<InstrumentRef> instruments = capped.stream().map(InstrumentRef::of).toList();
-        return ApiResponse.success(namuQueryService.getListQuotes(loginUser.getRowId(), instruments));
+        List<InstrumentRef> instruments = SecuritiesRequests.symbols(symbols, MAX_SYMBOLS, loginUser.getRowId());
+        return ApiResponse.success(marketService.getPrices(loginUser.getRowId(), instruments, SecuritiesBroker.NAMU));
     }
 
     /**
-     * 캔들 — {@code /securities/candles} 와 같은 모양이지만 기본 증권사를 따르지 않고 나무를 바로 부른다.
-     * 주봉({@code interval=1w})은 여기서만 받는다(N1-가 "5년").
+     * 캔들 — {@code /securities/candles} 와 같은 모양이고 늘 나무로 부른다. 주봉({@code interval=1w})도 받는다.
      */
     @GetMapping("/candles")
     public ApiResponse<CursorResponse<SecuritiesCandle>> getCandles(
@@ -228,25 +230,21 @@ public class NamuApiController {
             @RequestParam String interval,
             @RequestParam(required = false) Integer size,
             @RequestParam(required = false) String cursor) {
-        String requested = symbol == null ? "" : symbol.trim();
-        if (requested.isEmpty()) {
-            throw new InvalidValueException(DeskErrorCode.SECURITIES_SYMBOL_INVALID);
-        }
-        int pageSize = (size == null || size <= 0) ? MAX_CANDLE_SIZE : Math.min(size, MAX_CANDLE_SIZE);
-        CandleQuery query = new CandleQuery(requested, CandleInterval.from(interval), pageSize,
+        int pageSize = SecuritiesRequests.pageSize(size, MAX_CANDLE_SIZE);
+        CandleQuery query = new CandleQuery(SecuritiesRequests.symbol(symbol), CandleInterval.from(interval), pageSize,
             cursor == null || cursor.isBlank() ? null : cursor.trim(), null);
-        CandlePage page = namuQueryService.getCandles(loginUser.getRowId(), query);
+        CandlePage page = marketService.getCandles(loginUser.getRowId(), query, SecuritiesBroker.NAMU);
         return ApiResponse.success(
             CursorResponse.of(page.candles(), pageSize, page.hasNext(), page.nextCursor()));
     }
 
-    /** 원화 환산 환율(USD) — 잔고 → 현재가 순, 사용자별 10분 캐시(지금 그대로). */
+    /** 원화 환산 환율(USD) — 잔고 → 현재가 순, 공통 환율 캐시(사용자별 10분). 모양은 {@code /securities/exchange-rate} 와 같다. */
     @GetMapping("/exchange-rate")
-    public ApiResponse<NamuQuoteDto.ExchangeRate> getExchangeRate(
+    public ApiResponse<ExchangeRate> getExchangeRate(
             @LoginUser UserPrincipal loginUser,
             @RequestParam(defaultValue = "USD") String base) {
-        BigDecimal rate = namuQueryService.getFxRate(loginUser.getRowId(), base);
-        return ApiResponse.success(new NamuQuoteDto.ExchangeRate(base, "KRW", rate));
+        return ApiResponse.success(
+            marketService.getExchangeRate(loginUser.getRowId(), base, "KRW", SecuritiesBroker.NAMU));
     }
 
     // === 13b-0 · 계좌 자세히 (열 때만 부른다) ===

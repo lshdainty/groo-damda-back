@@ -2,16 +2,20 @@ package io.groo.damda.namu.controller;
 
 import io.groo.core.util.MessageResolver;
 import io.groo.damda.common.config.web.WebConfig;
-import io.groo.damda.namu.dto.NamuQuoteDto;
 import io.groo.damda.namu.service.NamuAccountDetailQueryService;
 import io.groo.damda.namu.service.NamuMarketQueryService;
 import io.groo.damda.namu.service.NamuQueryService;
 import io.groo.damda.security.filter.JwtAuthenticationFilter;
 import io.groo.damda.security.resolver.LoginUserArgumentResolver;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.securities.service.dto.CandlePage;
+import io.groo.damda.securities.service.dto.ExchangeRate;
+import io.groo.damda.securities.service.dto.PriceQuote;
 import io.groo.damda.securities.service.dto.CandleQuery;
 import io.groo.damda.securities.service.dto.InstrumentRef;
 import io.groo.damda.securities.type.CandleInterval;
+import io.groo.damda.securities.type.SecuritiesBroker;
+import io.groo.damda.securities.type.SecuritiesMarketState;
 import io.groo.damda.support.security.WithLoginUser;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -58,6 +62,7 @@ class NamuApiControllerTest {
 
     @Autowired private MockMvc mockMvc;
     @MockitoBean private NamuQueryService namuQueryService;
+    @MockitoBean private SecuritiesMarketService marketService;
     @MockitoBean private NamuMarketQueryService namuMarketQueryService;
     @MockitoBean private NamuAccountDetailQueryService namuAccountDetailQueryService;
     // groo-core GlobalExceptionHandler(@ControllerAdvice) 의존 — 슬라이스 로드용 mock.
@@ -104,8 +109,9 @@ class NamuApiControllerTest {
     void pricesCapsAtFifty() throws Exception {
         String symbols = IntStream.rangeClosed(1, 60).mapToObj(i -> "S" + i).collect(Collectors.joining(", "))
                 + ",S1,,";
-        given(namuQueryService.getListQuotes(anyLong(), any())).willReturn(List.of(
-                new NamuQuoteDto.ListQuote("S1", new BigDecimal("100"), "KRW", new BigDecimal("99"), "REGULAR")));
+        given(marketService.getPrices(anyLong(), any(), any())).willReturn(List.of(
+                new PriceQuote("S1", new BigDecimal("100"), "KRW", new BigDecimal("99"), "KOSPI",
+                    SecuritiesMarketState.REGULAR, "2026-12-14T10:00:00+09:00", false)));
 
         mockMvc.perform(get("/api/v1/namu/prices").param("symbols", symbols))
                 .andExpect(status().isOk())
@@ -113,33 +119,33 @@ class NamuApiControllerTest {
                 .andExpect(jsonPath("$.data[0].marketState").value("REGULAR"));
 
         ArgumentCaptor<List<InstrumentRef>> captor = ArgumentCaptor.forClass(List.class);
-        verify(namuQueryService).getListQuotes(eq(1L), captor.capture());
+        verify(marketService).getPrices(eq(1L), captor.capture(), eq(SecuritiesBroker.NAMU));
         assertThat(captor.getValue()).hasSize(50);
         assertThat(captor.getValue().get(0)).isEqualTo(InstrumentRef.of("S1"));
         assertThat(captor.getValue().get(49)).isEqualTo(InstrumentRef.of("S50"));
     }
 
     @Test
-    @DisplayName("GET /namu/prices — 종목이 비면 빈 목록 · 상류를 부르지 않는다")
+    @DisplayName("GET /namu/prices — 종목이 비면 빈 목록을 넘긴다(파사드가 증권사를 고르지도 않고 빈 목록을 낸다)")
     void pricesEmpty() throws Exception {
         mockMvc.perform(get("/api/v1/namu/prices").param("symbols", " , "))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isEmpty());
 
-        verify(namuQueryService, never()).getListQuotes(anyLong(), any());
+        verify(marketService).getPrices(1L, List.of(), SecuritiesBroker.NAMU);
     }
 
     @Test
-    @DisplayName("GET /namu/candles — 주봉 1w 를 받는다 (나무 제공자를 바로 부른다)")
+    @DisplayName("GET /namu/candles — 주봉 1w 를 받는다 (늘 나무로 부른다)")
     void candlesWeekly() throws Exception {
-        given(namuQueryService.getCandles(anyLong(), any())).willReturn(new CandlePage(List.of(), null));
+        given(marketService.getCandles(anyLong(), any(), any())).willReturn(new CandlePage(List.of(), null));
 
         mockMvc.perform(get("/api/v1/namu/candles")
                         .param("symbol", " 005930 ").param("interval", "1w").param("size", "1000"))
                 .andExpect(status().isOk());
 
         ArgumentCaptor<CandleQuery> captor = ArgumentCaptor.forClass(CandleQuery.class);
-        verify(namuQueryService).getCandles(eq(1L), captor.capture());
+        verify(marketService).getCandles(eq(1L), captor.capture(), eq(SecuritiesBroker.NAMU));
         assertThat(captor.getValue()).isEqualTo(new CandleQuery("005930", CandleInterval.WEEK_1, 200, null, null));
     }
 
@@ -151,19 +157,46 @@ class NamuApiControllerTest {
         mockMvc.perform(get("/api/v1/namu/candles").param("symbol", " ").param("interval", "1d"))
                 .andExpect(status().isBadRequest());
 
-        verify(namuQueryService, never()).getCandles(anyLong(), any());
+        verify(marketService, never()).getCandles(anyLong(), any(), any());
     }
 
     @Test
     @DisplayName("GET /namu/exchange-rate — {base, quote, rate} 는 /securities/exchange-rate 와 같은 모양")
     void exchangeRate() throws Exception {
-        given(namuQueryService.getFxRate(1L, "USD")).willReturn(new BigDecimal("1383.5"));
+        given(marketService.getExchangeRate(1L, "USD", "KRW", SecuritiesBroker.NAMU))
+                .willReturn(new ExchangeRate("USD", "KRW", new BigDecimal("1383.5"), "2026-12-14T10:00:00+09:00"));
 
         mockMvc.perform(get("/api/v1/namu/exchange-rate"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.base").value("USD"))
                 .andExpect(jsonPath("$.data.quote").value("KRW"))
                 .andExpect(jsonPath("$.data.rate").value(1383.5));
+    }
+
+    @Test
+    @DisplayName("GET /namu/kr/price · /namu/gb/price — 공통 파사드를 나무로 부르고 한 종목을 낸다(없으면 null)")
+    void singlePrices() throws Exception {
+        given(marketService.getPrices(eq(1L), eq(List.of(InstrumentRef.of("005930"))), eq(SecuritiesBroker.NAMU)))
+                .willReturn(List.of(new PriceQuote("005930", new BigDecimal("70000"), "KRW", new BigDecimal("69500"),
+                    "KOSPI", null, "2026-12-14T10:00:00+09:00", false)));
+
+        mockMvc.perform(get("/api/v1/namu/kr/price").param("symbol", "005930").param("marketCode", "nxt"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.price").value(70000))
+                .andExpect(jsonPath("$.data.previousClose").value(69500));
+        mockMvc.perform(get("/api/v1/namu/gb/price").param("symbol", "AAPL"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /namu/kr/price — StockMarket 어휘(KOSPI)를 거래소 코드로 태우면 400. 이름이 같아 헷갈리는 값이다")
+    void krPriceRejectsStockMarketVocabulary() throws Exception {
+        mockMvc.perform(get("/api/v1/namu/kr/price").param("symbol", "005930").param("marketCode", "KOSPI"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("SEC_008"));
+
+        verify(marketService, never()).getPrices(anyLong(), any(), any());
     }
 
     @Test

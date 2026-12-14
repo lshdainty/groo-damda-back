@@ -303,13 +303,13 @@ public enum DeskErrorCode implements ErrorCodeProvider {
     SECURITIES_CURRENCY_UNSUPPORTED("SEC_012", "error.securities.currency.unsupported", HttpStatus.BAD_REQUEST),
 
     /**
-     * 연결한 증권사 중 캔들(기간별시세)을 주는 곳이 없다.
+     * 연결한 증권사가 이 기능(캔들 · 장 상태 · 계좌 …)을 주지 않는다 — 게이트웨이 기본 구현이 던진다.
      * <b>{@code SECURITIES_CREDENTIAL_REQUIRED}(연결이 없다)와 뜻이 다르다</b> — 이쪽은 이미
      * 연결한 사용자라, "연결하세요" 를 띄우면 고칠 방법 없는 안내가 된다.
      */
-    SECURITIES_CANDLE_UNSUPPORTED("SEC_013", "error.securities.candle.unsupported", HttpStatus.CONFLICT),
+    SECURITIES_FEATURE_UNSUPPORTED("SEC_013", "error.securities.feature.unsupported", HttpStatus.CONFLICT),
 
-    /** 모르는 캔들 주기. 지금은 {@code 1m}·{@code 1d} 만 있다. */
+    /** 모르는 캔들 주기 · 그 증권사가 못 그리는 주기. 지금은 {@code 1m}·{@code 1d}·{@code 1w}(나무만) 가 있다. */
     SECURITIES_INTERVAL_UNSUPPORTED("SEC_014", "error.securities.interval.unsupported", HttpStatus.BAD_REQUEST),
 
     /**

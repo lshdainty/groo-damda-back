@@ -90,14 +90,10 @@ class TossQueryResponseShapeTest {
         return List.of(
             new Case("orderbook", "getOrderbook", s -> s.getOrderbook(USER, "005930"),
                 parse(new TypeReference<TossMarketDto.OrderbookResponse>() {})),
-            new Case("prices", "getPrices", s -> s.getPrices(USER, "005930"),
-                parse(new TypeReference<List<TossMarketDto.PriceResponse>>() {})),
             new Case("trades", "getTrades", s -> s.getTrades(USER, "005930", null),
                 parse(new TypeReference<List<TossMarketDto.Trade>>() {})),
             new Case("price-limits", "getPriceLimit", s -> s.getPriceLimits(USER, "005930"),
                 parse(new TypeReference<TossMarketDto.PriceLimitResponse>() {})),
-            new Case("candles", "getCandles", s -> s.getCandles(USER, "005930", "1d", 50, null, null),
-                cursorPage(TossMarketDto.Candle.class, 50)),
             new Case("stocks", "getStocks", s -> s.getStocks(USER, "005930"),
                 parse(new TypeReference<List<TossStockDto.StockInfo>>() {})),
             new Case("warnings", "getStockWarnings", s -> s.getStockWarnings(USER, "005930"),
@@ -129,7 +125,7 @@ class TossQueryResponseShapeTest {
     }
 
     @TestFactory
-    @DisplayName("서비스 메서드 18개 × 문서 예시 — 예전 파싱 결과와 JSON 이 같다")
+    @DisplayName("서비스 메서드 16개 × 문서 예시 — 예전 파싱 결과와 JSON 이 같다")
     Stream<DynamicContainer> sameShapeAsBefore() {
         return cases().stream().map(c -> {
             JsonNode examples = MAPPER.readTree(TossUpstreamFixture.fixture(c.operationId()));

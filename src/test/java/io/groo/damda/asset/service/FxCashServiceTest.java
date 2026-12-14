@@ -18,7 +18,7 @@ import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.damda.common.patch.Patch;
 import io.groo.damda.expense.repository.ExpenseRepository;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
-import io.groo.damda.securities.service.SecuritiesPriceProviders;
+import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
 import io.groo.damda.user.domain.User;
 import io.groo.damda.user.repository.UserRepository;
@@ -70,7 +70,7 @@ class FxCashServiceTest {
     @Mock private UserClock userClock;
     @Mock private SubscriptionEntitlementService entitlementService;
     @Mock private SecuritiesCredentialService securitiesCredentialService;
-    @Mock private SecuritiesPriceProviders priceProviders;
+    @Mock private SecuritiesMarketService marketService;
     @Mock private io.groo.damda.stock.service.StockMasterResolver stockMasterResolver;
     private final io.groo.damda.asset.repository.AssetPaymentDayHistoryRepository paymentDayHistory =
         org.mockito.Mockito.mock(io.groo.damda.asset.repository.AssetPaymentDayHistoryRepository.class);
@@ -327,7 +327,7 @@ class FxCashServiceTest {
         void priceFailureCorrection() {
             Asset a = brokerage("KRW", AssetType.INVESTMENT, 0L, 5_130_000L);
             existingFx(a, "100", RATE);
-            given(priceProviders.forUser(USER_ID)).willThrow(new IllegalStateException("down"));
+            given(marketService.valuationBroker(USER_ID)).willThrow(new IllegalStateException("down"));
             AssetServiceDto.HoldingCommand aapl = new AssetServiceDto.HoldingCommand(null, HoldingType.STOCK,
                 true, null, "AAPL", BigDecimal.ONE, null, null, null, null);
 

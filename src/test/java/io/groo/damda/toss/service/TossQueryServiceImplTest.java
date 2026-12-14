@@ -12,7 +12,6 @@ import io.groo.damda.toss.api.TossStockApi;
 import io.groo.damda.toss.api.TossTradingTrendApi;
 import io.groo.damda.toss.api.dto.TossAccountApiDto;
 import io.groo.damda.toss.api.dto.TossIndicatorApiDto;
-import io.groo.damda.toss.api.dto.TossMarketApiDto;
 import io.groo.damda.toss.api.dto.TossRankingApiDto;
 import io.groo.damda.toss.api.dto.TossTradingTrendApiDto;
 import io.groo.damda.toss.dto.TossAccountDto;
@@ -40,8 +39,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
- * 서비스 규칙 — 캔들 커서 프록시(토스 nextBefore → CursorResponse.meta.nextCursor), size cap(≤200),
- * cursor→before, 선택 파라미터 생략, 국내 종목 판정, 통화 검사. L1 API 는 목으로 두고 <b>무엇을 넘겼는지</b>를 본다.
+ * 서비스 규칙 — 지표 캔들 커서 프록시(토스 nextBefore → CursorResponse.meta.nextCursor), 선택 파라미터 생략, 국내 종목
+ * 판정, 통화 검사. 종목 현재가 · 캔들은 게이트웨이로 옮겼다({@code TossSecuritiesGatewayTest}). L1 API 는 목으로 두고 <b>무엇을 넘겼는지</b>를 본다.
  *
  * <p>L1 로 옮기면서 목 대상만 바꿨다(예전 {@code client.get(path, query)} → L1 메서드의 인자). 검증 내용은 같다.
  * 응답 JSON 모양이 예전과 같은지는 {@code TossQueryResponseShapeTest} 가 실제 문서 예시로 본다.
@@ -61,56 +60,9 @@ class TossQueryServiceImplTest {
 
     private static final long USER = 1L;
 
-    private static TossMarketApiDto.Candle candle(String ts) {
-        return new TossMarketApiDto.Candle(ts, "100", "110", "90", "105", "1000", "KRW");
-    }
 
-    @Test
-    @DisplayName("토스 candles/nextBefore 를 CursorResponse content/nextCursor 로 매핑(nextBefore 있으면 hasNext)")
-    void getCandles_mapsToCursorResponse_withNextCursor() {
-        given(marketApi.getCandles(USER, "005930", "1d", 200, null, null))
-                .willReturn(new TossMarketApiDto.CandlePageResponse(List.of(candle("t1"), candle("t2")), "c123"));
 
-        CursorResponse<TossMarketDto.Candle> result = sut.getCandles(USER, "005930", "1d", 200, null, null);
 
-        assertThat(result.getContent()).hasSize(2);
-        assertThat(result.getContent().get(0)).isEqualTo(new TossMarketDto.Candle("t1", "100", "110", "90", "105", "1000", "KRW"));
-        assertThat(result.getMeta().isHasNext()).isTrue();
-        assertThat(result.getMeta().getNextCursor()).isEqualTo("c123");
-        assertThat(result.getMeta().getSize()).isEqualTo(200);
-    }
-
-    @Test
-    @DisplayName("nextBefore 가 null 이면 마지막 페이지 — hasNext=false, nextCursor=null")
-    void getCandles_lastPage_noNextCursor() {
-        given(marketApi.getCandles(USER, "005930", "1d", 100, null, null))
-                .willReturn(new TossMarketApiDto.CandlePageResponse(List.of(candle("t1")), null));
-
-        CursorResponse<TossMarketDto.Candle> result = sut.getCandles(USER, "005930", "1d", 100, null, null);
-
-        assertThat(result.getMeta().isHasNext()).isFalse();
-        assertThat(result.getMeta().getNextCursor()).isNull();
-    }
-
-    @Test
-    @DisplayName("size 200 초과/미지정은 토스 상한 200 으로 cap · 상류가 비면 빈 페이지")
-    void getCandles_capsSizeTo200() {
-        CursorResponse<TossMarketDto.Candle> result = sut.getCandles(USER, "005930", "1m", 390, null, null);
-
-        verify(marketApi).getCandles(USER, "005930", "1m", 200, null, null);
-        assertThat(result.getContent()).isEmpty();
-        assertThat(result.getMeta().isHasNext()).isFalse();
-    }
-
-    @Test
-    @DisplayName("cursor 는 토스 before 파라미터로 전달(시간 역방향 다음 페이지) · 빈 커서는 싣지 않는다")
-    void getCandles_passesCursorAsBefore() {
-        sut.getCandles(USER, "005930", "1d", 200, "c999", true);
-        verify(marketApi).getCandles(USER, "005930", "1d", 200, "c999", true);
-
-        sut.getCandles(USER, "005930", "1d", 200, " ", null);
-        verify(marketApi).getCandles(USER, "005930", "1d", 200, null, null);
-    }
 
     @Test
     @DisplayName("랭킹 조회 — 파라미터를 그대로 넘기고 원본을 응답 DTO 로 옮긴다")
@@ -165,14 +117,6 @@ class TossQueryServiceImplTest {
 
     // === 13b-0 ===
 
-    @Test
-    @DisplayName("[13b-0 줄 7] 주봉 1w 는 토스가 거절한다 — 상류에 보내지 않는다 (나무 전용)")
-    void getCandles_rejectsWeekly() {
-        assertThatThrownBy(() -> sut.getCandles(USER, "005930", "1w", 100, null, null))
-                .isInstanceOf(InvalidValueException.class);
-
-        verifyNoInteractions(marketApi);
-    }
 
     private static TossTradingTrendApiDto.InvestorTradingVolume vol(String net) {
         return new TossTradingTrendApiDto.InvestorTradingVolume(null, null, net);
@@ -253,11 +197,9 @@ class TossQueryServiceImplTest {
     @Test
     @DisplayName("상류가 result 를 비워 보내면(null) 예전처럼 null 을 그대로 돌려준다")
     void nullResultStaysNull() {
-        given(marketApi.getPrices(USER, "005930")).willReturn(null);   // 목 기본값은 빈 목록이라 null 을 직접 준다
         given(accountApi.getCommissions(USER, 1L)).willReturn(null);
 
         assertThat(sut.getOrderbook(USER, "005930")).isNull();
-        assertThat(sut.getPrices(USER, "005930")).isNull();
         assertThat(sut.getHoldings(USER, 1L, null)).isNull();
         assertThat(sut.getKrMarketCalendar(USER, null)).isNull();
         assertThat(sut.getCommissions(USER, 1L)).isNull();
