@@ -29,7 +29,9 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.DateTimeException;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
@@ -222,18 +224,26 @@ public class NamuQueryServiceImpl implements NamuQueryService {
     private final NamuApiClient namuApiClient;
     private final StockMasterResolver stockMasterResolver;
     private final NamuProperties namuProperties;
+    private final Clock clock;
 
     /**
      * 시세 캐시. 나무엔 다건 시세 API 가 없어 종목마다 1콜이 나가는데, 자산 화면은 10초마다
      * 폴링하고 목록·상세가 각각 조회한다 — 캐시가 없으면 한 사용자가 초당 몇 콜씩 지속적으로
      * 낸다. 인스턴스별 메모리 캐시로 충분하다(읽기 전용이고 TTL 이 짧다).
+     *
+     * <p><b>한 항목이 두 몫을 한다.</b> 받은 지 {@code quote-cache-ttl-seconds}(20초) 안이면 <b>신선</b> —
+     * 상류를 안 부르고 그대로 낸다. 그보다 오래됐어도 {@code quote-stale-max-seconds}(10분) 안이면
+     * <b>지난 값</b> — 상류를 못 불렀거나(유량 제한) 실패했을 때만 대신 낸다. 그래서 항목을 20초가 아니라
+     * 10분까지 들고 있고, 사용자가 종목을 훑으면 늘기만 하므로 상세 캐시와 같은 상한({@link #QUOTE_CACHE_MAX_ENTRIES})을 둔다.
      */
     private final Map<String, CachedQuote> quoteCache = new ConcurrentHashMap<>();
 
+    private static final int QUOTE_CACHE_MAX_ENTRIES = 2_000;
+
     /** 캐시 값은 장 상태까지 담는다(목록 시세의 시장 띠). 공용 {@code PriceQuote} 에는 칸을 더하지 않는다. */
-    private record CachedQuote(NamuQuoteDto.ListQuote quote, long expiresAtMillis) {
-        boolean isFresh(long now) {
-            return now < expiresAtMillis;
+    private record CachedQuote(NamuQuoteDto.ListQuote quote, long fetchedAtMillis) {
+        boolean isYoungerThan(long now, long ageMillis) {
+            return now - fetchedAtMillis < ageMillis;
         }
     }
 
@@ -315,14 +325,16 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
     @Override
     public PriceQuote getKrPrice(Long userRowId, String symbol, String marketCode) {
-        return toPriceQuote(krListQuote(userRowId, symbol, marketCode));
+        NamuMarketDto.KrPrice p = namuApiClient.postObject(userRowId, KR_PRICE_PATH,
+            krPriceInput(symbol, marketCode), KR_TYPE);
+        return toPriceQuote(krListQuote(symbol, p));
     }
 
-    private NamuQuoteDto.ListQuote krListQuote(Long userRowId, String symbol, String marketCode) {
-        NamuMarketDto.KrPrice p = namuApiClient.postObject(userRowId, KR_PRICE_PATH,
-            Map.of("market_cd", krMarket(marketCode),
-                   "iem_cd", symbol),
-            KR_TYPE);
+    private Map<String, String> krPriceInput(String symbol, String marketCode) {
+        return Map.of("market_cd", krMarket(marketCode), "iem_cd", symbol);
+    }
+
+    private static NamuQuoteDto.ListQuote krListQuote(String symbol, NamuMarketDto.KrPrice p) {
         PriceQuote q = p == null ? null
             : quote(symbol, p.price(), KRW, p.previousClose(), p.change(), p.changeSign());
         return listQuote(q, NamuMarketCodes.krMarketState(p == null ? null : p.marketState()));
@@ -351,12 +363,11 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
     @Override
     public PriceQuote getGbPrice(Long userRowId, String symbol) {
-        return toPriceQuote(gbListQuote(userRowId, symbol));
+        NamuMarketDto.GbPrice p = namuApiClient.postObject(userRowId, GB_PRICE_PATH, Map.of("iem_cd", symbol), GB_TYPE);
+        return toPriceQuote(gbListQuote(symbol, p));
     }
 
-    private NamuQuoteDto.ListQuote gbListQuote(Long userRowId, String symbol) {
-        NamuMarketDto.GbPrice p = namuApiClient.postObject(userRowId, GB_PRICE_PATH,
-            Map.of("iem_cd", symbol), GB_TYPE);
+    private static NamuQuoteDto.ListQuote gbListQuote(String symbol, NamuMarketDto.GbPrice p) {
         PriceQuote q = p == null ? null
             : quote(symbol, p.price(), p.currency(), p.previousClose(), p.change(), p.changeSign());
         return listQuote(q, NamuMarketCodes.gbMarketState(p == null ? null : p.marketState()));
@@ -382,15 +393,72 @@ public class NamuQueryServiceImpl implements NamuQueryService {
     /**
      * 목록 시세 + 장 상태({@code GET /namu/prices}). {@link #getPrices} 와 같은 규칙(캐시 20초 ·
      * 예산 · 한 종목 실패는 건너뜀)이고, 결과에 종목마다 {@code marketState} 가 붙는다.
+     *
+     * <h2>유량 제한을 맞으면</h2>
+     * 예전엔 429 를 받아도 남은 종목을 계속 쳐서 종목마다 429 를 또 맞았다(보유 12종목이면 6번째쯤부터
+     * 끝까지 · 운영 ERROR 로그의 97%). 429 는 "지금 너무 많이 부른다" 라 계속 치는 게 원인을 키운다.
+     * 이제는 한 번 걸리면(상류 429 든 · 조절기가 자리를 못 줬든) <b>그 묶음의 남은 종목은 상류를 부르지 않고</b>,
+     * 못 받은 종목은 마지막 성공 값이 {@code quote-stale-max-seconds} 안이면 그 값을 낸다 — 화면 합계가
+     * 출렁이지 않는다. 그보다 오래됐으면 예전처럼 결과에서 뺀다. 응답 모양은 그대로다.
      */
     @Override
     public List<NamuQuoteDto.ListQuote> getListQuotes(Long userRowId, List<InstrumentRef> instruments) {
-        long now = System.currentTimeMillis();
-        long deadline = now + namuProperties.getPriceBatchBudgetMs();
+        return listQuotes(userRowId, instruments, true);
+    }
+
+    /**
+     * {@link #getPrices} 와 같지만 <b>지난 값을 쓰지 않는다</b> — 16시 스냅샷(종가 기록)용.
+     * 신선 캐시(20초)와 이번에 새로 받은 값만 낸다.
+     */
+    @Override
+    public List<PriceQuote> getFreshPrices(Long userRowId, List<InstrumentRef> instruments) {
+        return listQuotes(userRowId, instruments, false).stream().map(NamuQueryServiceImpl::toPriceQuote).toList();
+    }
+
+    /** 묶음 하나의 집계 — 끝에 WARN 요약 한 줄로 남긴다. */
+    private static final class BatchTally {
+        final int requested;
+        int fresh;
+        int fetched;
+        int stale;
+        int failed;
+        boolean rateLimited;
+        boolean overBudget;
+
+        BatchTally(int requested) {
+            this.requested = requested;
+        }
+
+        boolean troubled() {
+            return rateLimited || overBudget || failed > 0;
+        }
+
+        int dropped() {
+            return requested - fresh - fetched - stale;
+        }
+
+        String reason() {
+            List<String> r = new ArrayList<>();
+            if (rateLimited) {
+                r.add("유량제한");
+            }
+            if (overBudget) {
+                r.add("시간예산");
+            }
+            if (failed > 0) {
+                r.add("실패" + failed);
+            }
+            return String.join(",", r);
+        }
+    }
+
+    private List<NamuQuoteDto.ListQuote> listQuotes(Long userRowId, List<InstrumentRef> instruments,
+                                                    boolean allowStale) {
+        long deadline = clock.millis() + namuProperties.getPriceBatchBudgetMs();
+        long freshMillis = namuProperties.getQuoteCacheTtlSeconds() * 1000L;
+        long staleMillis = namuProperties.getQuoteStaleMaxSeconds() * 1000L;
         List<NamuQuoteDto.ListQuote> quotes = new ArrayList<>();
-        int fetched = 0;
-        int cached = 0;
-        int skipped = 0;
+        BatchTally tally = new BatchTally(instruments.size());
 
         for (InstrumentRef ref : instruments) {
             StockMaster stock = stockMasterResolver.resolve(ref.marketCode(), ref.symbol()).orElse(null);
@@ -402,40 +470,85 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
             String key = cacheKey(userRowId, stock);
             CachedQuote hit = quoteCache.get(key);
-            if (hit != null && hit.isFresh(System.currentTimeMillis())) {
+            long now = clock.millis();
+            if (hit != null && hit.isYoungerThan(now, freshMillis)) {
                 quotes.add(hit.quote());
-                cached++;
+                tally.fresh++;
                 continue;
             }
 
-            // 예산을 넘기면 여기서 멈춘다. 지금까지 받은 건 캐시에 남으므로 다음 폴링이
-            // 나머지를 이어 받아 몇 번 안에 다 찬다 — 매번 처음부터 다시 긁지 않는다.
-            if (System.currentTimeMillis() >= deadline) {
-                skipped++;
-                continue;
+            NamuQuoteDto.ListQuote quote = null;
+            if (tally.rateLimited) {
+                // 이 묶음은 이미 유량 제한에 걸렸다 — 남은 종목으로 상류를 더 치지 않는다.
+                log.debug("나무 시세 - 유량 제한 뒤라 상류를 부르지 않는다: symbol={}", ref.symbol());
+            } else if (now >= deadline) {
+                // 예산을 넘기면 여기서 멈춘다. 지금까지 받은 건 캐시에 남으므로 다음 폴링이
+                // 나머지를 이어 받아 몇 번 안에 다 찬다 — 매번 처음부터 다시 긁지 않는다.
+                tally.overBudget = true;
+            } else {
+                quote = fetchListQuote(userRowId, stock, Duration.ofMillis(deadline - now), tally);
             }
 
-            try {
-                NamuQuoteDto.ListQuote quote = "KR".equals(stock.getCountryCode())
-                    ? krListQuote(userRowId, stock.getSymbol(), MARKET_KRX)
-                    : gbListQuote(userRowId, stock.getSymbol());
-                fetched++;
-                if (quote != null) {
-                    quotes.add(quote);
-                    quoteCache.put(key, new CachedQuote(quote,
-                        System.currentTimeMillis() + namuProperties.getQuoteCacheTtlSeconds() * 1000L));
-                }
-            } catch (RuntimeException e) {
-                log.warn("나무 시세 조회 실패 - symbol={}: {}", ref.symbol(), e.getMessage());
+            if (quote != null) {
+                quotes.add(quote);
+                cacheQuote(key, quote, Math.max(freshMillis, staleMillis));
+                tally.fetched++;
+            } else if (allowStale && hit != null && hit.isYoungerThan(now, staleMillis)) {
+                quotes.add(hit.quote());
+                tally.stale++;
             }
         }
 
-        if (skipped > 0) {
-            log.warn("나무 시세 시간 예산 초과 - 나머지는 다음 조회로 미룬다: userRowId={}, 요청={}, "
-                    + "캐시={}, 조회={}, 미룸={}",
-                userRowId, instruments.size(), cached, fetched, skipped);
+        if (tally.troubled()) {
+            log.warn("나무 시세 묶음 - 일부를 새로 못 받았다({}): userRowId={}, 요청={}, 신선캐시={}, 새로받음={}, "
+                    + "지난값={}, 빠짐={}",
+                tally.reason(), userRowId, tally.requested, tally.fresh, tally.fetched, tally.stale,
+                tally.dropped());
         }
         return quotes;
+    }
+
+    /**
+     * 종목 하나를 상류에서 받는다. 못 받으면 null — 유량 제한이면 {@code tally.rateLimited} 를 세워
+     * 묶음의 남은 종목이 상류를 안 부르게 한다.
+     *
+     * @param budget 남은 시간 예산. 유량 자리 대기는 이것과 설정값 중 짧은 쪽만 한다
+     */
+    private NamuQuoteDto.ListQuote fetchListQuote(Long userRowId, StockMaster stock, Duration budget,
+                                                  BatchTally tally) {
+        String symbol = stock.getSymbol();
+        try {
+            NamuQuoteDto.ListQuote quote = COUNTRY_KR.equals(stock.getCountryCode())
+                ? krListQuote(symbol, namuApiClient.postObject(userRowId, KR_PRICE_PATH,
+                    krPriceInput(symbol, MARKET_KRX), KR_TYPE, budget))
+                : gbListQuote(symbol, namuApiClient.postObject(userRowId, GB_PRICE_PATH,
+                    Map.of("iem_cd", symbol), GB_TYPE, budget));
+            if (quote == null) {
+                tally.failed++;
+            }
+            return quote;
+        } catch (NamuRateLimitException e) {
+            // 클라이언트가 이미 WARN 을 남겼다(상류 429 든 · 자리를 못 얻었든). 여기선 묶음을 멈추기만 한다.
+            tally.rateLimited = true;
+            return null;
+        } catch (RuntimeException e) {
+            tally.failed++;
+            log.warn("나무 시세 조회 실패 - symbol={}: {}", symbol, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 시세를 캐시에 담는다. 상한을 넘으면 지난 값으로도 못 쓸 만큼 오래된 것을 걷는다 — 상세 캐시와 같은 방식.
+     *
+     * @param keepMillis 이보다 오래된 항목은 걷어도 된다(신선 · 지난 값 둘 중 긴 쪽)
+     */
+    private void cacheQuote(String key, NamuQuoteDto.ListQuote quote, long keepMillis) {
+        long now = clock.millis();
+        if (quoteCache.size() >= QUOTE_CACHE_MAX_ENTRIES) {
+            quoteCache.entrySet().removeIf(e -> !e.getValue().isYoungerThan(now, keepMillis));
+        }
+        quoteCache.put(key, new CachedQuote(quote, now));
     }
 
     private static String cacheKey(Long userRowId, StockMaster stock) {
@@ -454,7 +567,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
         String key = candleCacheKey(userRowId, stock, query);
         CachedCandles hit = candleCache.get(key);
-        if (hit != null && hit.isFresh(System.currentTimeMillis())) {
+        if (hit != null && hit.isFresh(clock.millis())) {
             return hit.page();
         }
 
@@ -658,14 +771,14 @@ public class NamuQueryServiceImpl implements NamuQueryService {
             return;
         }
         if (candleCache.size() >= CANDLE_CACHE_MAX_ENTRIES) {
-            long now = System.currentTimeMillis();
+            long now = clock.millis();
             candleCache.entrySet().removeIf(e -> !e.getValue().isFresh(now));
             if (candleCache.size() >= CANDLE_CACHE_MAX_ENTRIES) {
                 log.warn("나무 캔들 캐시 상한 초과 - 비운다: {}건", candleCache.size());
                 candleCache.clear();
             }
         }
-        candleCache.put(key, new CachedCandles(page, System.currentTimeMillis() + ttlMillis));
+        candleCache.put(key, new CachedCandles(page, clock.millis() + ttlMillis));
     }
 
     // === 계좌·잔고 ===
@@ -756,7 +869,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
 
         String key = userRowId + ":" + want;
         CachedFx hit = fxCache.get(key);
-        if (hit != null && hit.isFresh(System.currentTimeMillis())) {
+        if (hit != null && hit.isFresh(clock.millis())) {
             return hit.rate();
         }
 
@@ -789,7 +902,7 @@ public class NamuQueryServiceImpl implements NamuQueryService {
      */
     private BigDecimal cacheFxRate(String key, BigDecimal rate, int ttlSeconds) {
         if (ttlSeconds > 0) {
-            fxCache.put(key, new CachedFx(rate, System.currentTimeMillis() + ttlSeconds * 1000L));
+            fxCache.put(key, new CachedFx(rate, clock.millis() + ttlSeconds * 1000L));
         }
         return rate;
     }

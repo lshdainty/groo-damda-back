@@ -118,7 +118,9 @@ class HoldingSymbolAliasTest {
             mock(SubscriptionEntitlementService.class), mock(SecuritiesCredentialService.class),
             mock(SecuritiesPriceProviders.class), resolver,
             new PaymentScheduleService(mock(AssetPaymentDayHistoryRepository.class)),
-            new ServiceClock("Asia/Seoul"), tradeRepository);
+            new ServiceClock("Asia/Seoul"), tradeRepository,
+            mock(org.springframework.transaction.PlatformTransactionManager.class),
+            new io.groo.damda.securities.config.SecuritiesProperties(), ms -> { });
         trades = new AssetTradeServiceImpl(tradeRepository, holdingRepository, assetRepository, users,
             mock(ExpenseRepository.class), balances, userClock, mock(AssetService.class), resolver,
             mock(io.groo.core.util.MessageResolver.class));

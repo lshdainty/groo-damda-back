@@ -8,6 +8,8 @@ import io.groo.damda.namu.client.dto.NamuListEnvelope;
 import io.groo.damda.namu.client.dto.NamuResponse;
 import io.groo.damda.securities.client.BrokerTokenManager;
 import io.groo.damda.securities.client.BrokerTokenManagers;
+import io.groo.damda.securities.client.ratelimit.RateLimitKey;
+import io.groo.damda.securities.client.ratelimit.SlidingWindowRateLimiter;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import lombok.extern.slf4j.Slf4j;
@@ -25,6 +27,7 @@ import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.Duration;
 import java.util.Map;
 
 /**
@@ -45,6 +48,23 @@ import java.util.Map;
  * <p>업스트림 에러 본문({@code rsp_msg})은 <b>로그에만</b> 남긴다. 사용자에게는 i18n 메시지만 나간다.
  * 그 로그도 {@link UpstreamErrorLog} 를 지나야 한다 — 나무 응답에는 {@code cust_no}·{@code acct_no} 가
  * 섞이고, 이 자리는 {@code RequestResponseLoggingFilter} 의 마스킹을 안 거친다.
+ *
+ * <h2>유량 — 모든 조회가 조절기를 지난다</h2>
+ * 나무 한도는 AppKey(= 우리 사용자 한 명) 기준 <b>모든 API 합산 초당 5건</b>이다. 그래서 시세 · 계좌 · 잔고 ·
+ * 캔들 · 연속조회가 전부 이 클래스의 한 자리({@code executeEntity})에서 {@link SlidingWindowRateLimiter} 의
+ * 자리를 얻은 뒤에만 나간다 — 호출부마다 따로 간격을 두면 서로를 모르고 합쳐서 한도를 넘는다.
+ * <ul>
+ *   <li>자리를 대기 예산 안에 못 얻으면 <b>부르지 않고</b> {@link NamuRateLimitException} 을 낸다 —
+ *       호출부는 429 와 같은 길로 처리한다.</li>
+ *   <li>상류가 429 를 주면 그 사용자를 {@code app.namu.rate-limit-backoff-ms} 동안 막는다(공식 안내: 즉시
+ *       재시도 금지). 토큰은 건드리지 않는다(공식 안내: 429 에 재발급 금지).</li>
+ *   <li>429 는 ERROR 가 아니라 WARN 한 줄이다 — 조절이 도는 한 "예상된 거절" 이고, ERROR 로 두면 진짜
+ *       장애(5xx · 인증 실패)가 묻힌다.</li>
+ * </ul>
+ *
+ * <p><b>토큰 발급은 조절기를 지나지 않는다.</b> 별도 템플릿({@code namuAuthRestTemplate})으로 나가고, 토큰은
+ * 24시간 캐시돼 하루 한 번꼴이며, 발급 경로가 막히면 모든 조회가 401 로 죽는다 — 시세 몇 건 때문에 발급을
+ * 미루는 편이 더 위험하다. 발급 1건이 한도 칸을 하나 먹을 수는 있는데, 그땐 조절기의 여유 한 칸(5 중 4)이 받는다.
  */
 @Slf4j
 @Component
@@ -57,13 +77,16 @@ public class NamuApiClient {
     private final RestTemplate namuRestTemplate;
     private final BrokerTokenManager tokenManager;
     private final NamuProperties namuProperties;
+    private final SlidingWindowRateLimiter rateLimiter;
 
     public NamuApiClient(@Qualifier("namuRestTemplate") RestTemplate namuRestTemplate,
                          BrokerTokenManagers tokenManagers,
-                         NamuProperties namuProperties) {
+                         NamuProperties namuProperties,
+                         @Qualifier("namuRateLimiter") SlidingWindowRateLimiter rateLimiter) {
         this.namuRestTemplate = namuRestTemplate;
         this.tokenManager = tokenManagers.of(SecuritiesBroker.NAMU);
         this.namuProperties = namuProperties;
+        this.rateLimiter = rateLimiter;
     }
 
     /**
@@ -74,6 +97,19 @@ public class NamuApiClient {
     public <T> T postObject(Long userRowId, String path, Map<String, ?> input,
                             ParameterizedTypeReference<NamuEnvelope<T>> typeRef) {
         return exchange(userRowId, path, input, typeRef).output0();
+    }
+
+    /**
+     * {@link #postObject(Long, String, Map, ParameterizedTypeReference)} 인데 유량 자리를 기다릴 시간을
+     * 호출부가 정한다 — 시세 묶음처럼 <b>전체 시간 예산</b>이 있는 자리가 남은 예산만큼만 기다리게.
+     *
+     * @param maxWait 자리 대기 상한. 설정값({@code app.namu.rate-limit-max-wait-ms})보다 길게 줘도 그 값을 넘지 않는다
+     */
+    public <T> T postObject(Long userRowId, String path, Map<String, ?> input,
+                            ParameterizedTypeReference<NamuEnvelope<T>> typeRef, Duration maxWait) {
+        ensureConfigured();
+        return executeEntity(userRowId, path, input, typeRef, true, null, null, capWait(maxWait))
+            .getBody().output0();
     }
 
     /**
@@ -93,7 +129,7 @@ public class NamuApiClient {
     public <R extends NamuResponse> R exchange(Long userRowId, String path, Map<String, ?> input,
                                                ParameterizedTypeReference<R> typeRef) {
         ensureConfigured();
-        return execute(userRowId, path, input, typeRef, true);
+        return executeEntity(userRowId, path, input, typeRef, true, null, null, defaultWait()).getBody();
     }
 
     /**
@@ -105,7 +141,7 @@ public class NamuApiClient {
                                                              ParameterizedTypeReference<R> typeRef,
                                                              String cts, String ctsFlag) {
         ensureConfigured();
-        ResponseEntity<R> res = executeEntity(userRowId, path, input, typeRef, true, cts, ctsFlag);
+        ResponseEntity<R> res = executeEntity(userRowId, path, input, typeRef, true, cts, ctsFlag, defaultWait());
         HttpHeaders h = res.getHeaders();
         return new NamuPage<>(res.getBody(), h.getFirst(HEADER_CTS), h.getFirst(HEADER_CTS_FLAG));
     }
@@ -121,15 +157,41 @@ public class NamuApiClient {
         }
     }
 
-    private <R extends NamuResponse> R execute(Long userRowId, String path, Map<String, ?> input,
-                                               ParameterizedTypeReference<R> typeRef,
-                                               boolean retryOnUnauthorized) {
-        return executeEntity(userRowId, path, input, typeRef, retryOnUnauthorized, null, null).getBody();
+    private Duration defaultWait() {
+        return Duration.ofMillis(Math.max(0, namuProperties.getRateLimitMaxWaitMs()));
+    }
+
+    private Duration capWait(Duration requested) {
+        Duration cap = defaultWait();
+        if (requested == null || requested.isNegative()) {
+            return Duration.ZERO;
+        }
+        return requested.compareTo(cap) < 0 ? requested : cap;
+    }
+
+    private static RateLimitKey limitKey(Long userRowId) {
+        return RateLimitKey.of(SecuritiesBroker.NAMU, userRowId);
+    }
+
+    /**
+     * 유량 자리를 얻는다. 못 얻으면 <b>부르지 않고</b> 던진다 — 호출부는 상류 429 와 같은 길로 처리한다.
+     * 이 경고는 조절이 제 일을 한 기록이라 ERROR 가 아니다.
+     */
+    private void acquireSlot(Long userRowId, String path, Duration maxWait) {
+        if (!rateLimiter.acquire(limitKey(userRowId), maxWait)) {
+            log.warn("나무증권 호출 보류 - 초당 {}건 자리를 {}ms 안에 못 얻어 부르지 않았다: path={}, userRowId={}",
+                rateLimiter.permitsPerWindow(), maxWait.toMillis(), path, userRowId);
+            throw NamuRateLimitException.selfThrottled();
+        }
     }
 
     private <R extends NamuResponse> ResponseEntity<R> executeEntity(Long userRowId, String path,
                                                Map<String, ?> input, ParameterizedTypeReference<R> typeRef,
-                                               boolean retryOnUnauthorized, String cts, String ctsFlag) {
+                                               boolean retryOnUnauthorized, String cts, String ctsFlag,
+                                               Duration maxWait) {
+        // 401 재시도도 한 건이다 — 재귀로 다시 들어와 자리를 또 얻는다.
+        acquireSlot(userRowId, path, maxWait);
+
         HttpHeaders headers = new HttpHeaders();
         headers.addAll(tokenManager.authHeaders(userRowId));
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -163,12 +225,12 @@ public class NamuApiClient {
             // 알림톡만 쌓인다(시세는 종목마다 한 콜이라 폴링 한 바퀴에 종목 수만큼).
             if (retryOnUnauthorized && tokenManager.invalidateOnUnauthorized(userRowId)) {
                 log.info("나무증권 401 - 토큰 재발급 후 1회 재시도: path={}, userRowId={}", path, userRowId);
-                return executeEntity(userRowId, path, input, typeRef, false, cts, ctsFlag);
+                return executeEntity(userRowId, path, input, typeRef, false, cts, ctsFlag, maxWait);
             }
-            throw toExternalException(e, path);
+            throw toExternalException(e, path, userRowId);
         } catch (HttpStatusCodeException e) {
             // 429(한도 초과)·5xx·기타 4xx 는 토큰 문제가 아니다. 캐시를 그대로 둔다.
-            throw toExternalException(e, path);
+            throw toExternalException(e, path, userRowId);
         } catch (RestClientException e) {
             // 타임아웃·연결 실패도 토큰 문제가 아니다 — 여기서 무효화하면 멀쩡한 토큰을 버린다.
             RestClientException safe = UpstreamErrorLog.redact(e);
@@ -189,15 +251,20 @@ public class NamuApiClient {
      * <p><b>401·403 은 {@code SECURITIES_AUTH_EXPIRED}</b> 로 구분해 클라이언트가 "다시 연결" 을 안내할 수 있게 한다. <b>429 만 타입을 나눈다</b>({@link NamuRateLimitException}). 다른 실패는 "이번
      * 호출이 실패했다" 지만 429 는 "지금 너무 많이 부르고 있다" 라, 호출부가 <b>다시 치지
      * 않기로</b> 결정할 수 있어야 한다. 에러코드는 같으므로 클라이언트에 나가는 응답은 그대로다.
+     *
+     * <p><b>429 는 WARN 한 줄 + 그 사용자 벌점.</b> 본문({@code IGW42902})은 늘 같은 말이라 싣지 않는다.
      */
-    private ExternalServiceException toExternalException(HttpStatusCodeException e, String path) {
+    private ExternalServiceException toExternalException(HttpStatusCodeException e, String path, Long userRowId) {
         RestClientException safe = UpstreamErrorLog.redact(e);
-        log.error("나무증권 API 오류: path={}, status={}, 원인={}",
-            path, e.getStatusCode().value(), safe.getMessage());
         int status = e.getStatusCode().value();
         if (status == HttpStatus.TOO_MANY_REQUESTS.value()) {
+            long backoffMs = Math.max(0, namuProperties.getRateLimitBackoffMs());
+            rateLimiter.penalize(limitKey(userRowId), Duration.ofMillis(backoffMs));
+            log.warn("나무증권 유량 초과(429) - 이 사용자 호출을 {}ms 막는다: path={}, userRowId={}",
+                backoffMs, path, userRowId);
             return new NamuRateLimitException(safe);
         }
+        log.error("나무증권 API 오류: path={}, status={}, 원인={}", path, status, safe.getMessage());
         // 401(재시도 후에도)·403 은 토큰 만료 · 키 무효 · 권한 회수라 다시 연결해야 한다.
         boolean authFailure = status == HttpStatus.UNAUTHORIZED.value() || status == HttpStatus.FORBIDDEN.value();
         return new ExternalServiceException(

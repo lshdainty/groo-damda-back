@@ -101,7 +101,9 @@ class HoldingMasterNamesQueryTest {
             new StockMasterResolver(stockMasterRepository),
             new PaymentScheduleService(mock(AssetPaymentDayHistoryRepository.class)),
             new ServiceClock("Asia/Seoul"),
-            mock(io.groo.damda.asset.repository.AssetTradeRepository.class));
+            mock(io.groo.damda.asset.repository.AssetTradeRepository.class),
+            mock(org.springframework.transaction.PlatformTransactionManager.class),
+            new io.groo.damda.securities.config.SecuritiesProperties(), ms -> { });
         user = em.persist(User.createUser(null, "names-user", "테스터", "names@hangroo.io"));
     }
 

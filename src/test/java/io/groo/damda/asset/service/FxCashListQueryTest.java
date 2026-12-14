@@ -100,7 +100,9 @@ class FxCashListQueryTest {
             new StockMasterResolver(stockMasterRepository),
             new PaymentScheduleService(mock(AssetPaymentDayHistoryRepository.class)),
             new ServiceClock("Asia/Seoul"),
-            mock(io.groo.damda.asset.repository.AssetTradeRepository.class));
+            mock(io.groo.damda.asset.repository.AssetTradeRepository.class),
+            mock(org.springframework.transaction.PlatformTransactionManager.class),
+            new io.groo.damda.securities.config.SecuritiesProperties(), ms -> { });
         user = em.persist(User.createUser(null, "fx-user", "테스터", "fx@hangroo.io"));
     }
 

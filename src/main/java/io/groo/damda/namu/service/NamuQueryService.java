@@ -35,8 +35,16 @@ public interface NamuQueryService {
     /** 해외주식 현재가. 티커. */
     PriceQuote getGbPrice(Long userRowId, String symbol);
 
-    /** 국내·해외를 섞어 다건 조회. 못 구한 종목은 결과에서 빠진다. */
+    /**
+     * 국내·해외를 섞어 다건 조회. 못 구한 종목은 결과에서 빠진다.
+     *
+     * <p>유량 제한 · 일시 실패로 새로 못 받은 종목은 <b>마지막 성공 값</b>이 {@code app.namu.quote-stale-max-seconds}
+     * 안이면 그 값으로 채운다(화면용). 지난 값이 안 되는 자리는 {@link #getFreshPrices} 를 쓴다.
+     */
     List<PriceQuote> getPrices(Long userRowId, List<InstrumentRef> instruments);
+
+    /** {@link #getPrices} 와 같은 규칙이되 지난 값을 쓰지 않는다 — 신선 캐시와 새로 받은 값만(종가 스냅샷용). */
+    List<PriceQuote> getFreshPrices(Long userRowId, List<InstrumentRef> instruments);
 
     /**
      * {@link #getPrices} 와 같은 규칙의 다건 조회 + 종목마다 장 상태({@code marketState}) —

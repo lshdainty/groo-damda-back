@@ -73,8 +73,9 @@ class NamuFxRateFallbackTest {
         // 운영과 같은 RestTemplate 을 쓴다 — 컨버터 설정 차이로 테스트만 통과하는 일이 없게.
         RestTemplate restTemplate = new NamuApiClientConfig().namuRestTemplate(properties);
         server = MockRestServiceServer.createServer(restTemplate);
-        sut = new NamuQueryServiceImpl(new NamuApiClient(restTemplate, tokenManagers, properties),
-            new StockMasterResolver(stockMasterRepository), properties);
+        sut = new NamuQueryServiceImpl(new NamuApiClient(restTemplate, tokenManagers, properties,
+                io.groo.damda.securities.client.ratelimit.TestRateLimiters.unlimited()),
+            new StockMasterResolver(stockMasterRepository), properties, java.time.Clock.systemUTC());
     }
 
     private void stubToken() {

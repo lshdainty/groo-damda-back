@@ -18,6 +18,7 @@ import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
+import io.groo.damda.securities.client.ratelimit.ManualClock;
 import io.groo.damda.securities.config.NamuProperties;
 import io.groo.damda.securities.type.NamuEnvironment;
 import io.groo.damda.stock.repository.StockMasterRepository;
@@ -69,6 +70,7 @@ class NamuQueryServiceImplTest {
 
     @Mock private NamuApiClient namuApiClient;
     @Mock private StockMasterRepository stockMasterRepository;
+    private final ManualClock clock = new ManualClock(1_000_000L);
     private NamuQueryServiceImpl sut;
 
     // 설정은 목이 아니라 진짜를 쓴다 — 목이면 TTL·예산이 0 이라 캐시가 죽은 채로 통과한다.
@@ -81,7 +83,7 @@ class NamuQueryServiceImplTest {
         NamuProperties properties = new NamuProperties();
         properties.setEnvironment(environment);
         return new NamuQueryServiceImpl(namuApiClient,
-            new StockMasterResolver(stockMasterRepository), properties);
+            new StockMasterResolver(stockMasterRepository), properties, clock);
     }
 
     private void givenAccounts(NamuAccountDto.Account... accounts) {
@@ -118,7 +120,7 @@ class NamuQueryServiceImplTest {
         void secondCallHitsCache() {
             givenMaster("005930", "KR");
             given(namuApiClient.<NamuMarketDto.KrPrice>postObject(
-                    eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any()))
+                    eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
                 .willReturn(new NamuMarketDto.KrPrice("70000", "69500", "2", "500", "0.72", null));
 
             List<InstrumentRef> refs = List.of(InstrumentRef.of("005930"));
@@ -127,7 +129,7 @@ class NamuQueryServiceImplTest {
 
             // 업스트림은 한 번만 갔다 — 나무엔 다건 시세 API 가 없어 이게 중요하다.
             verify(namuApiClient, times(1)).postObject(
-                eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any());
+                eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any());
         }
 
         @Test
@@ -135,7 +137,7 @@ class NamuQueryServiceImplTest {
         void cacheIsPerUser() {
             givenMaster("005930", "KR");
             given(namuApiClient.<NamuMarketDto.KrPrice>postObject(
-                    any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any()))
+                    any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
                 .willReturn(new NamuMarketDto.KrPrice("70000", "69500", "2", "500", "0.72", null));
 
             List<InstrumentRef> refs = List.of(InstrumentRef.of("005930"));
@@ -143,7 +145,7 @@ class NamuQueryServiceImplTest {
             sut.getPrices(USER + 1, refs);
 
             verify(namuApiClient, times(2)).postObject(
-                any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any());
+                any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any(), any());
         }
 
         @Test
@@ -152,7 +154,7 @@ class NamuQueryServiceImplTest {
             givenMaster("005930", "KR");
             givenMaster("000660", "KR");
             given(namuApiClient.<NamuMarketDto.KrPrice>postObject(
-                    eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any()))
+                    eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
                 .willThrow(new IllegalStateException("boom"))
                 .willReturn(new NamuMarketDto.KrPrice("120000", "119000", "2", "1000", "0.84", null));
 
@@ -166,7 +168,174 @@ class NamuQueryServiceImplTest {
             given(stockMasterRepository.findAllActiveBySymbol("NOPE")).willReturn(List.of());
 
             assertThat(sut.getPrices(USER, List.of(InstrumentRef.of("NOPE")))).isEmpty();
-            verify(namuApiClient, never()).postObject(any(Long.class), any(), any(), any());
+            verify(namuApiClient, never()).postObject(any(Long.class), any(), any(), any(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("시세 묶음 — 유량 제한을 맞으면 멈추고 지난 값으로 버틴다")
+    class RateLimitedBatch {
+
+        private static final String KR_PATH = "/krstock/quote/v1/currentPrice";
+
+        /** 종목별 상류 응답 대본 — 값이 null 이면 429 를 던진다. */
+        private final Map<String, Object> script = new java.util.HashMap<>();
+        private final List<String> called = new java.util.ArrayList<>();
+        private ListAppender<ILoggingEvent> appender;
+
+        @BeforeEach
+        void setUp() {
+            for (String sym : List.of("A", "B", "C", "D")) {
+                StockMaster stock = StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
+                    StockMarket.KOSPI, sym, null, null, sym, sym, StockSecurityType.STOCK, "KRW"));
+                given(stockMasterRepository.findAllActiveBySymbol(sym)).willReturn(List.of(stock));
+            }
+            given(namuApiClient.<NamuMarketDto.KrPrice>postObject(eq(USER), eq(KR_PATH), any(), any(), any()))
+                .willAnswer(inv -> {
+                    Map<String, ?> input = inv.getArgument(2);
+                    String sym = (String) input.get("iem_cd");
+                    called.add(sym);
+                    Object r = script.get(sym);
+                    if (r instanceof RuntimeException e) {
+                        throw e;
+                    }
+                    return new NamuMarketDto.KrPrice((String) r, "100", "2", "1", "1.0", "2");
+                });
+            appender = new ListAppender<>();
+            appender.start();
+            ((Logger) LoggerFactory.getLogger(NamuQueryServiceImpl.class)).addAppender(appender);
+        }
+
+        @org.junit.jupiter.api.AfterEach
+        void tearDown() {
+            ((Logger) LoggerFactory.getLogger(NamuQueryServiceImpl.class)).detachAppender(appender);
+        }
+
+        private List<InstrumentRef> refs(String... symbols) {
+            return java.util.Arrays.stream(symbols).map(InstrumentRef::of).toList();
+        }
+
+        private List<String> warnings() {
+            return appender.list.stream().filter(e -> e.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage).toList();
+        }
+
+        private void prices(String a, String b, String c, String d) {
+            script.put("A", a);
+            script.put("B", b);
+            script.put("C", c);
+            script.put("D", d);
+        }
+
+        @Test
+        @DisplayName("중간에 429 면 그 묶음의 남은 종목은 상류를 부르지 않는다 — 종목마다 429 를 또 맞던 회귀")
+        void stopsCallingAfterRateLimit() {
+            prices("101", null, "103", "104");
+            script.put("B", new io.groo.damda.namu.client.NamuRateLimitException(new RuntimeException("429")));
+
+            List<NamuQuoteDto.ListQuote> quotes = sut.getListQuotes(USER, refs("A", "B", "C", "D"));
+
+            assertThat(called).containsExactly("A", "B");
+            assertThat(quotes).extracting(NamuQuoteDto.ListQuote::symbol).containsExactly("A");
+            assertThat(warnings()).singleElement().satisfies(m -> assertThat(m)
+                .contains("유량제한").contains("요청=4").contains("신선캐시=0").contains("새로받음=1")
+                .contains("지난값=0").contains("빠짐=3"));
+        }
+
+        @Test
+        @DisplayName("조절기가 자리를 못 줘도(우리가 안 부름) 같은 길 — 남은 종목을 부르지 않는다")
+        void selfThrottledAlsoStops() {
+            prices("101", "102", "103", "104");
+            script.put("A", io.groo.damda.namu.client.NamuRateLimitException.selfThrottled());
+
+            assertThat(sut.getListQuotes(USER, refs("A", "B", "C"))).isEmpty();
+            assertThat(called).containsExactly("A");
+        }
+
+        @Test
+        @DisplayName("새로 못 받은 종목은 10분 안의 지난 값을 낸다 — 응답 모양은 그대로, 요약에 지난 값 수")
+        void servesStaleWithinLimit() {
+            prices("101", "102", "103", "104");
+            sut.getListQuotes(USER, refs("A", "B", "C"));
+            called.clear();
+
+            clock.advance(30_000); // 신선(20초)은 지났고 지난 값 한도(600초) 안
+            prices("201", "202", "203", "204");
+            script.put("B", new io.groo.damda.namu.client.NamuRateLimitException(new RuntimeException("429")));
+            List<NamuQuoteDto.ListQuote> quotes = sut.getListQuotes(USER, refs("A", "B", "C"));
+
+            assertThat(called).containsExactly("A", "B");
+            assertThat(quotes).extracting(NamuQuoteDto.ListQuote::symbol).containsExactly("A", "B", "C");
+            assertThat(quotes).extracting(q -> q.price().toPlainString()).containsExactly("201", "102", "103");
+            assertThat(warnings()).singleElement().satisfies(m -> assertThat(m)
+                .contains("요청=3").contains("새로받음=1").contains("지난값=2").contains("빠짐=0"));
+        }
+
+        @Test
+        @DisplayName("지난 값이 한도(600초)보다 오래됐으면 예전처럼 결과에서 뺀다")
+        void dropsTooOldStale() {
+            prices("101", "102", "103", "104");
+            sut.getListQuotes(USER, refs("A", "B"));
+
+            clock.advance(600_000);
+            script.put("A", new io.groo.damda.namu.client.NamuRateLimitException(new RuntimeException("429")));
+
+            assertThat(sut.getListQuotes(USER, refs("A", "B"))).isEmpty();
+            assertThat(warnings()).singleElement().satisfies(m -> assertThat(m)
+                .contains("지난값=0").contains("빠짐=2"));
+        }
+
+        @Test
+        @DisplayName("일반 실패(5xx 등)도 지난 값으로 버티지만 묶음은 멈추지 않는다 — 429 만 멈춤 신호다")
+        void plainFailureFallsBackWithoutStopping() {
+            prices("101", "102", "103", "104");
+            sut.getListQuotes(USER, refs("A", "B", "C"));
+            called.clear();
+
+            clock.advance(30_000);
+            script.put("A", new IllegalStateException("502"));
+            List<NamuQuoteDto.ListQuote> quotes = sut.getListQuotes(USER, refs("A", "B", "C"));
+
+            assertThat(called).containsExactly("A", "B", "C");
+            assertThat(quotes).hasSize(3);
+            assertThat(warnings()).anyMatch(m -> m.contains("실패1") && m.contains("지난값=1"));
+        }
+
+        @Test
+        @DisplayName("getFreshPrices(스냅샷용)는 지난 값을 쓰지 않는다 — 신선 캐시와 새로 받은 값만")
+        void freshPricesNeverUseStale() {
+            prices("101", "102", "103", "104");
+            sut.getListQuotes(USER, refs("A", "B"));
+
+            clock.advance(10_000); // A · B 모두 아직 신선
+            assertThat(sut.getFreshPrices(USER, refs("A", "B"))).hasSize(2);
+
+            clock.advance(20_000); // 이제 둘 다 지난 값
+            script.put("A", new io.groo.damda.namu.client.NamuRateLimitException(new RuntimeException("429")));
+            assertThat(sut.getFreshPrices(USER, refs("A", "B"))).isEmpty();
+            // 같은 상태에서 화면 경로는 지난 값을 낸다.
+            assertThat(sut.getPrices(USER, refs("A", "B"))).hasSize(2);
+        }
+
+        @Test
+        @DisplayName("유량 자리 대기는 남은 시간 예산을 넘지 않는다")
+        void passesRemainingBudgetAsMaxWait() {
+            prices("101", "102", "103", "104");
+            sut.getListQuotes(USER, refs("A"));
+
+            ArgumentCaptor<java.time.Duration> wait = ArgumentCaptor.forClass(java.time.Duration.class);
+            verify(namuApiClient).postObject(eq(USER), eq(KR_PATH), any(), any(), wait.capture());
+            assertThat(wait.getValue()).isPositive().isLessThanOrEqualTo(java.time.Duration.ofMillis(4_000));
+        }
+
+        @Test
+        @DisplayName("문제가 없던 묶음은 요약을 남기지 않는다")
+        void noSummaryWhenClean() {
+            prices("101", "102", "103", "104");
+            sut.getListQuotes(USER, refs("A", "B"));
+            sut.getListQuotes(USER, refs("A", "B")); // 신선 캐시
+
+            assertThat(warnings()).isEmpty();
         }
     }
 
@@ -186,10 +355,10 @@ class NamuQueryServiceImplTest {
             givenMaster("005930", StockMarket.KOSPI, "KRW");
             givenMaster("AAPL", StockMarket.NAS, "USD");
             given(namuApiClient.<NamuMarketDto.KrPrice>postObject(
-                    eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any()))
+                    eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
                 .willReturn(new NamuMarketDto.KrPrice("70000", "69500", "2", "500", "0.72", "A"));
             given(namuApiClient.<NamuMarketDto.GbPrice>postObject(
-                    eq(USER), eq("/gbstock/quote/v1/current"), any(), any()))
+                    eq(USER), eq("/gbstock/quote/v1/current"), any(), any(), any()))
                 .willReturn(new NamuMarketDto.GbPrice("185.70", "184.00", "2", "1.70", "0.92", "USD", "1383.50", "3"));
 
             List<NamuQuoteDto.ListQuote> quotes = sut.getListQuotes(USER,
@@ -208,7 +377,7 @@ class NamuQueryServiceImplTest {
                 assertThat(p.previousClose()).isEqualByComparingTo("69500");
             });
             verify(namuApiClient, times(1)).postObject(
-                eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any());
+                eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any());
         }
 
         @Test
@@ -216,7 +385,7 @@ class NamuQueryServiceImplTest {
         void unknownStateIsNull() {
             givenMaster("005930", StockMarket.KOSPI, "KRW");
             given(namuApiClient.<NamuMarketDto.KrPrice>postObject(
-                    eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any()))
+                    eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
                 .willReturn(new NamuMarketDto.KrPrice("70000", "69500", "2", "500", "0.72", "?"));
 
             assertThat(sut.getListQuotes(USER, List.of(InstrumentRef.of("005930"))))
@@ -228,14 +397,14 @@ class NamuQueryServiceImplTest {
         void cacheKeyContainsUser() {
             givenMaster("005930", StockMarket.KOSPI, "KRW");
             given(namuApiClient.<NamuMarketDto.KrPrice>postObject(
-                    any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any()))
+                    any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
                 .willReturn(new NamuMarketDto.KrPrice("70000", "69500", "2", "500", "0.72", "1"));
 
             sut.getListQuotes(USER, List.of(InstrumentRef.of("005930")));
             sut.getListQuotes(USER + 1, List.of(InstrumentRef.of("005930")));
 
             verify(namuApiClient, times(2)).postObject(
-                any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any());
+                any(Long.class), eq("/krstock/quote/v1/currentPrice"), any(), any(), any());
         }
     }
 

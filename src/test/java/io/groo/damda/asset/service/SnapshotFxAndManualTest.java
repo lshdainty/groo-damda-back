@@ -75,6 +75,11 @@ class SnapshotFxAndManualTest {
         new io.groo.damda.card.service.PaymentScheduleService(paymentDayHistory);
     @org.mockito.Spy private io.groo.core.time.ServiceClock serviceClock =
         new io.groo.core.time.ServiceClock("Asia/Seoul");
+    // 스냅샷은 시세 수집을 트랜잭션 밖에 두고 읽기 · 기록만 트랜잭션으로 연다 — 목이면 그냥 지나간다.
+    @Mock private org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @Mock private io.groo.damda.common.time.Sleeper sleeper;
+    @org.mockito.Spy private io.groo.damda.securities.config.SecuritiesProperties securitiesProperties =
+        new io.groo.damda.securities.config.SecuritiesProperties();
     @InjectMocks private AssetServiceImpl sut;
 
     private static final long USER_ID = 1L;
@@ -94,7 +99,7 @@ class SnapshotFxAndManualTest {
         given(entitlementService.hasFeature(USER_ID, "SECURITIES")).willReturn(true);
         given(securitiesCredentialService.hasAnyConnection(USER_ID)).willReturn(true);
         given(priceProviders.forUser(USER_ID)).willReturn(provider);
-        given(provider.getPrices(eq(USER_ID), anyList())).willReturn(List.of(
+        given(provider.getFreshPrices(eq(USER_ID), anyList())).willReturn(List.of(
             PriceQuote.of("AAPL", new BigDecimal("100.005"), "USD")));
         given(provider.getFxRate(USER_ID, "USD", "KRW")).willReturn(new BigDecimal("1400"));
     }
@@ -152,7 +157,7 @@ class SnapshotFxAndManualTest {
         assertThat(line.getExchangeRate()).isEqualByComparingTo("1400");
         assertThat(line.getHoldingValue()).isEqualTo(-140_700L);
         verify(balanceHistoryService).recordValuation(eq(a), eq(-140_700L), eq(NOW));
-        verify(provider, never()).getPrices(anyLong(), anyList()); // 연동 종목이 없으면 시세를 묻지 않는다
+        verify(provider, never()).getFreshPrices(anyLong(), anyList()); // 연동 종목이 없으면 시세를 묻지 않는다
     }
 
     @Test
@@ -190,7 +195,7 @@ class SnapshotFxAndManualTest {
         Asset a = account(11L);
         aapl(a, "1");
         AssetHolding line = usd(a, "100", "1300");
-        given(provider.getPrices(eq(USER_ID), anyList())).willReturn(List.of());
+        given(provider.getFreshPrices(eq(USER_ID), anyList())).willReturn(List.of());
 
         sut.snapshotSecuritiesValuations();
 
@@ -210,7 +215,7 @@ class SnapshotFxAndManualTest {
         sut.snapshotSecuritiesValuations();
 
         verify(provider, times(1)).getFxRate(USER_ID, "USD", "KRW");
-        verify(provider, times(1)).getPrices(eq(USER_ID), anyList());
+        verify(provider, times(1)).getFreshPrices(eq(USER_ID), anyList());
         // round(100.005 × 1400) = 140,007 + 14,000
         verify(balanceHistoryService).recordValuation(eq(a), eq(154_007L), eq(NOW));
         verify(balanceHistoryService).recordValuation(eq(b), eq(28_000L), eq(NOW));

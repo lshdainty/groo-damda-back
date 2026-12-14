@@ -82,6 +82,11 @@ class AssetServiceImplTest {
     @org.mockito.Spy private io.groo.core.time.ServiceClock serviceClock =
         new io.groo.core.time.ServiceClock("Asia/Seoul");
 
+    // 스냅샷은 시세 수집을 트랜잭션 밖에 두고 읽기 · 기록만 트랜잭션으로 연다 — 목이면 그냥 지나간다.
+    @Mock private org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @Mock private io.groo.damda.common.time.Sleeper sleeper;
+    @org.mockito.Spy private io.groo.damda.securities.config.SecuritiesProperties securitiesProperties =
+        new io.groo.damda.securities.config.SecuritiesProperties();
     @InjectMocks private AssetServiceImpl sut;
 
     private static final long USER_ID = 1L;
@@ -429,7 +434,7 @@ class AssetServiceImplTest {
         given(entitlementService.hasFeature(USER_ID, "SECURITIES")).willReturn(true);
         given(securitiesCredentialService.hasAnyConnection(USER_ID)).willReturn(true);
         given(priceProviders.forUser(USER_ID)).willReturn(priceProvider);
-        given(priceProvider.getPrices(USER_ID, List.of(InstrumentRef.of("005930")))).willReturn(List.of(
+        given(priceProvider.getFreshPrices(USER_ID, List.of(InstrumentRef.of("005930")))).willReturn(List.of(
                 PriceQuote.of("005930", new java.math.BigDecimal("70000"), "KRW")));
 
         sut.snapshotSecuritiesValuations();

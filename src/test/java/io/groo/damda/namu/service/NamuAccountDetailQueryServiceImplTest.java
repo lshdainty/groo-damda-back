@@ -7,7 +7,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
+import io.groo.damda.securities.client.ratelimit.ManualClock;
+import io.groo.damda.securities.client.ratelimit.SlidingWindowRateLimiter;
+
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -40,7 +44,6 @@ class NamuAccountDetailQueryServiceImplTest {
         up = new NamuUpstreamFixture(USER);
         namuQueryService = org.mockito.Mockito.mock(NamuQueryService.class);
         given(namuQueryService.resolveAccountNo(USER, null)).willReturn(ACCT);
-        up.properties.setContinuationPageDelayMs(0); // 간격 시험만 켠다
         sut = new NamuAccountDetailQueryServiceImpl(up.client, namuQueryService, up.properties, CLOCK);
     }
 
@@ -303,9 +306,13 @@ class NamuAccountDetailQueryServiceImplTest {
     }
 
     @Test
-    @DisplayName("재검수 — 쪽 사이에 설정한 간격을 둔다 (문서: 초당 5회 · 0.2초 이상)")
-    void pausesBetweenPages() {
-        up.properties.setContinuationPageDelayMs(120);
+    @DisplayName("연속조회 쪽 간격은 유량 조절기가 둔다 — 고정 200ms 잠 대신 초당 한도로 (문서: 초당 5회 · 0.2초 이상)")
+    void pacesPagesThroughRateLimiter() {
+        // 초당 1건짜리 조절기 + 손으로 미는 시계 — 3쪽이면 둘째 · 셋째 쪽 앞에서 창 하나(1초)씩 기다려야 한다.
+        ManualClock clock = new ManualClock(0);
+        up = new NamuUpstreamFixture(new SlidingWindowRateLimiter(1, Duration.ofSeconds(1), clock, clock), USER);
+        up.properties.setRateLimitMaxWaitMs(1_000);
+        sut = new NamuAccountDetailQueryServiceImpl(up.client, namuQueryService, up.properties, CLOCK);
         up.expect("/krstock/inquiry/v1/rightsScheduled").andRespond(page(
             "{\"Output_0\":[{\"iem_cd\":\"A\"}]}", "R1", "Y"));
         up.expect("/krstock/inquiry/v1/rightsScheduled").andRespond(page(
@@ -313,11 +320,11 @@ class NamuAccountDetailQueryServiceImplTest {
         up.expect("/krstock/inquiry/v1/rightsScheduled").andRespond(page(
             "{\"Output_0\":[{\"iem_cd\":\"C\"}]}", null, "N"));
 
-        long t0 = System.nanoTime();
         assertThat(sut.getRights(USER, "scheduled", null).items()).hasSize(3);
-        long elapsedMs = (System.nanoTime() - t0) / 1_000_000;
 
-        assertThat(elapsedMs).as("3쪽이면 쪽 사이 간격 둘").isGreaterThanOrEqualTo(2 * 120L - 10);
+        // 잠은 조절기에서만 잔다 — 쪽 사이 둘, 각각 창 하나. 서비스가 따로 자면 여기 더 붙는다.
+        assertThat(clock.slept()).as("3쪽이면 쪽 사이 대기 둘").containsExactly(1_000L, 1_000L);
+        up.server.verify();
     }
 
     @Test
