@@ -110,7 +110,7 @@ class ExportApiControllerTest {
     void counts() throws Exception {
         given(exportService.counts(any(), eq(1L)))
                 .willReturn(new ExportApiDto.CountResponse(List.of(
-                        new ExportApiDto.TypeCount("expense", "거래 내역", 12))));
+                        new ExportApiDto.TypeCount("expense", 12))));
 
         String body = """
                 {"period":"THIS_MONTH","startDate":null,"endDate":null,"types":["EXPENSE"]}
@@ -121,7 +121,9 @@ class ExportApiControllerTest {
                         .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.counts[0].type").value("expense"))
-                .andExpect(jsonPath("$.data.counts[0].count").value(12));
+                .andExpect(jsonPath("$.data.counts[0].count").value(12))
+                // 종류 이름 글은 내려주지 않는다 — 화면이 type 으로 번역한다(필드는 type · count 둘뿐)
+                .andExpect(jsonPath("$.data.counts[0]", org.hamcrest.Matchers.aMapWithSize(2)));
 
         verify(exportService).counts(any(), eq(1L));
     }
@@ -132,8 +134,9 @@ class ExportApiControllerTest {
         given(exportService.preview(any(), eq(1L)))
                 .willReturn(new ExportApiDto.PreviewResponse(List.of(
                         new ExportApiDto.PreviewTable(
-                                "expense", "거래 내역",
-                                List.of("날짜", "금액"),
+                                "expense",
+                                List.of(new ExportApiDto.PreviewColumn("date", "text"),
+                                        new ExportApiDto.PreviewColumn("refunded", "boolean")),
                                 List.of(List.of("2026-07-01", "1000")),
                                 5))));
 
@@ -147,7 +150,10 @@ class ExportApiControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.tables[0].type").value("expense"))
                 .andExpect(jsonPath("$.data.tables[0].totalCount").value(5))
-                .andExpect(jsonPath("$.data.tables[0].headers[0]").value("날짜"));
+                .andExpect(jsonPath("$.data.tables[0].columns[0].key").value("date"))
+                .andExpect(jsonPath("$.data.tables[0].columns[1].kind").value("boolean"))
+                // 화면 글은 내려주지 않는다 — 화면이 type · columns 를 번역한다(필드는 type · columns · rows · totalCount 넷뿐)
+                .andExpect(jsonPath("$.data.tables[0]", org.hamcrest.Matchers.aMapWithSize(4)));
 
         verify(exportService).preview(any(), eq(1L));
     }

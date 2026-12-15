@@ -16,12 +16,12 @@ public enum ExportType {
     TODO("todo", "할 일", true);
 
     private final String slug;
-    private final String displayName;
+    private final String sheetName;
     private final boolean periodScoped;
 
-    ExportType(String slug, String displayName, boolean periodScoped) {
+    ExportType(String slug, String sheetName, boolean periodScoped) {
         this.slug = slug;
-        this.displayName = displayName;
+        this.sheetName = sheetName;
         this.periodScoped = periodScoped;
     }
 
@@ -29,8 +29,11 @@ public enum ExportType {
         return slug;
     }
 
-    public String displayName() {
-        return displayName;
+    /**
+     * Excel 시트 이름 — 내려받는 파일에만 쓴다. 화면 이름은 웹 · 앱이 {@link #slug()} 로 번역한다.
+     */
+    public String sheetName() {
+        return sheetName;
     }
 
     public boolean isPeriodScoped() {

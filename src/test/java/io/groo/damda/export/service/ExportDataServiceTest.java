@@ -34,6 +34,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -208,9 +209,12 @@ class ExportDataServiceTest {
             ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
 
             assertThat(t.headers()).endsWith("환불");
-            assertThat(t.rows()).hasSize(2);
-            assertThat(t.rows().get(0)).endsWith("N");
-            assertThat(t.rows().get(1)).endsWith("Y");
+            assertThat(t.fileRows()).hasSize(2);
+            // 파일은 Y · N 그대로(가져오기 · 사용자 스프레드시트 보호), 화면용 셀은 true · false 키
+            assertThat(t.fileRows().get(0)).endsWith("N");
+            assertThat(t.fileRows().get(1)).endsWith("Y");
+            assertThat(t.rows().get(0)).endsWith("false");
+            assertThat(t.rows().get(1)).endsWith("true");
         }
 
         @Test
@@ -276,6 +280,106 @@ class ExportDataServiceTest {
 
             assertThat(t.rows()).extracting(r -> r.get(1) + ":" + r.get(3))
                 .containsExactly("8:200", "9:300");
+        }
+    }
+
+    // ── 열 키: 화면이 번역하는 안정된 키 + 파일 머리는 그대로 ──────────────────
+    @Nested
+    @DisplayName("열 키 — 화면 번역용 키, 파일 머리 글은 바꾸지 않는다")
+    class ColumnKeys {
+
+        /** 웹 translations.csv(export:section.column.*) · 앱(amount 열) 과 맞물린 계약. */
+        private static final Map<ExportType, List<String>> KEYS = Map.of(
+            ExportType.EXPENSE, List.of("date", "type", "category", "asset", "amount", "description",
+                "merchant", "paymentMethod", "refunded"),
+            ExportType.ASSET, List.of("assetName", "type", "balance", "currency", "institution", "memo",
+                "includedInTotal", "amountHidden"),
+            ExportType.BUDGET, List.of("year", "month", "category", "budgetAmount"),
+            ExportType.CATEGORY, List.of("categoryName", "type", "parentCategory", "sortOrder"),
+            ExportType.MEMO, List.of("title", "content", "pinned", "createdAt"),
+            ExportType.CALENDAR, List.of("title", "start", "end", "allDay", "type", "label", "calendar",
+                "location", "description"),
+            ExportType.TODO, List.of("title", "type", "status", "priority", "category", "dueDate",
+                "completedAt", "content"));
+
+        @Test
+        @DisplayName("7종 모두 — 열 키가 머리 글과 같은 수 · 같은 순서이고, 한글 없는 영문 키다")
+        void everyTypeHasAsciiKeysAlignedWithHeaders() {
+            for (ExportType type : ExportType.values()) {
+                ExportTable t = sutInSeoul().buildTable(type, USER_ID, START, END, false);
+
+                assertThat(t.columnKeys()).as(type.name()).containsExactlyElementsOf(KEYS.get(type));
+                assertThat(t.columnKeys()).as(type.name()).hasSameSizeAs(t.headers());
+                assertThat(t.columnKeys()).as(type.name()).allMatch(k -> k.matches("[a-z][A-Za-z]*"));
+            }
+        }
+
+        /** 셀 종류 — 화면이 셀 값을 무엇으로 번역할지. text 는 그대로 그린다. */
+        private static final Map<ExportType, List<String>> KINDS = Map.of(
+            ExportType.EXPENSE, List.of("text", "expenseType", "text", "text", "text", "text",
+                "text", "paymentMethod", "boolean"),
+            ExportType.ASSET, List.of("text", "assetType", "text", "text", "text", "text",
+                "boolean", "boolean"),
+            ExportType.BUDGET, List.of("text", "text", "text", "text"),
+            ExportType.CATEGORY, List.of("text", "expenseType", "text", "text"),
+            ExportType.MEMO, List.of("text", "text", "boolean", "text"),
+            ExportType.CALENDAR, List.of("text", "text", "text", "boolean", "eventType", "text", "text",
+                "text", "text"),
+            ExportType.TODO, List.of("text", "todoType", "todoStatus", "todoPriority", "text", "text",
+                "text", "text"));
+
+        @Test
+        @DisplayName("7종 모두 — 셀 종류가 열마다 정해져 있다(예/아니오 · 유형 · 상태 · 우선순위 · 결제수단)")
+        void everyTypeHasCellKinds() {
+            for (ExportType type : ExportType.values()) {
+                ExportTable t = sutInSeoul().buildTable(type, USER_ID, START, END, false);
+
+                assertThat(t.columns()).as(type.name())
+                    .extracting(c -> c.kind().wire())
+                    .containsExactlyElementsOf(KINDS.get(type));
+            }
+        }
+
+        @Test
+        @DisplayName("셀은 안정 키(true · false · enum 이름), 파일은 예 · 아니오 그대로 — 메모 고정 · 일정 종일 · 할 일 enum")
+        void cellsAreKeysWhileFileKeepsText() {
+            given(memoRepository.findAllByUser(USER_ID, null))
+                .willReturn(List.of(memo(LocalDateTime.of(2026, 9, 3, 0, 0))));
+            given(calendarEventRepository.findByUserAndDateRange(anyLong(), any(), any()))
+                .willReturn(List.of(event(LocalDateTime.of(2026, 9, 3, 9, 0), LocalDateTime.of(2026, 9, 3, 10, 0))));
+            given(todoRepository.findByUserAndDueDateBetween(USER_ID, START, END))
+                .willReturn(List.of(todo(LocalDate.of(2026, 9, 3), null)));
+            given(expenseRepository.findByDateRange(USER_ID, START, END))
+                .willReturn(List.of(expense(LocalDateTime.of(2026, 9, 3, 9, 0))));
+
+            ExportTable memo = sutInSeoul().buildTable(ExportType.MEMO, USER_ID, START, END, false);
+            assertThat(memo.rows().get(0).get(2)).isEqualTo("false");
+            assertThat(memo.fileRows().get(0).get(2)).isEqualTo("아니오");
+
+            ExportTable cal = sutInSeoul().buildTable(ExportType.CALENDAR, USER_ID, START, END, false);
+            assertThat(cal.rows().get(0).get(3)).isIn("true", "false");
+            assertThat(cal.fileRows().get(0).get(3)).isIn("예", "아니오");
+            assertThat(cal.rows().get(0).get(4)).isEqualTo("WORK");
+            assertThat(cal.fileRows().get(0).get(4)).isEqualTo("WORK");
+
+            ExportTable todo = sutInSeoul().buildTable(ExportType.TODO, USER_ID, START, END, false);
+            assertThat(todo.rows().get(0).subList(1, 4)).containsExactly("TASK", "PENDING", "HIGH");
+            assertThat(todo.fileRows().get(0).subList(1, 4)).containsExactly("TASK", "PENDING", "HIGH");
+
+            ExportTable exp = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
+            assertThat(exp.rows().get(0).get(1)).isEqualTo("EXPENSE");
+            assertThat(exp.rows().get(0).get(7)).isEqualTo("CARD");
+            assertThat(exp.fileRows().get(0)).containsExactly(
+                "2026-09-03 09:00", "EXPENSE", "", "", "1000", "커피", "카페", "CARD", "N");
+        }
+
+        @Test
+        @DisplayName("거래 파일 머리는 한국어 그대로 — 담다 백업 가져오기(POREST)가 이 글로 열을 찾는다")
+        void expenseFileHeadersStayKorean() {
+            ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
+
+            assertThat(t.headers()).containsExactly("날짜", "유형", "카테고리", "자산", "금액", "설명",
+                "거래처", "결제수단", "환불");
         }
     }
 }
