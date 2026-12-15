@@ -18,6 +18,8 @@ import io.groo.damda.securities.type.InstrumentKind;
  * @param kind        종류
  * @param securityType stock_master 증권 구분({@code STOCK} · {@code ETF} …). 모르면 null. 나무는 ETF 상세를 다른 API
  *                     ({@code etfCurrent})로 받아야 해서 갈래를 고르는 데 쓴다
+ * @param exchangeCode stock_master 거래소({@code NASDAQ} · {@code NYSE} · 미국 밖은 시장코드). 모르면 null — 응답에
+ *                     {@code marketCode} 와 나란히 싣는다
  */
 public record ResolvedInstrument(
         String marketCode,
@@ -25,13 +27,14 @@ public record ResolvedInstrument(
         String countryCode,
         String currency,
         InstrumentKind kind,
-        String securityType
+        String securityType,
+        String exchangeCode
 ) {
 
     /** 증권 구분을 모르는 자리(시세 · 캔들) — 구분이 갈래를 바꾸지 않는다. */
     public ResolvedInstrument(String marketCode, String symbol, String countryCode, String currency,
                               InstrumentKind kind) {
-        this(marketCode, symbol, countryCode, currency, kind, null);
+        this(marketCode, symbol, countryCode, currency, kind, null, null);
     }
 
     /** 마스터에 없는 종목 — 심볼만 안다. */

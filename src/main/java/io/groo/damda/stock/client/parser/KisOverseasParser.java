@@ -4,7 +4,6 @@ import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterFileFormat;
-import io.groo.damda.stock.type.StockSecurityType;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -55,7 +54,7 @@ public class KisOverseasParser extends AbstractMasterFileParser {
             String nameKr = rawNameKr.isEmpty() ? nameEn : rawNameKr;
             InstrumentRecord instrument = nameKr.isEmpty() ? null
                 : InstrumentRecord.kis(file.getMarket(), symbol, null,
-                    emptyToNull(cols[5].trim()), nameKr, emptyToNull(nameEn), securityType(type), currency);
+                    emptyToNull(cols[5].trim()), nameKr, emptyToNull(nameEn), MasterSecurityTypes.kisOverseas(type), currency);
             rows.add(new ParsedRow(source, instrument));
         }
         return rows;
@@ -70,14 +69,5 @@ public class KisOverseasParser extends AbstractMasterFileParser {
             payload.put(name, i < cols.length ? cols[i].trim() : "");
         }
         return payload;
-    }
-
-    private static StockSecurityType securityType(String code) {
-        return switch (code) {
-            case "1" -> StockSecurityType.INDEX;
-            case "3" -> StockSecurityType.ETF;
-            case "4" -> StockSecurityType.WARRANT;
-            default -> StockSecurityType.STOCK;
-        };
     }
 }

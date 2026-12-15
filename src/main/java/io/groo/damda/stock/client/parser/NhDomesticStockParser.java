@@ -5,7 +5,6 @@ import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterFileFormat;
 import io.groo.damda.stock.type.StockMarket;
-import io.groo.damda.stock.type.StockSecurityType;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -56,7 +55,7 @@ public class NhDomesticStockParser extends AbstractMasterFileParser {
             InstrumentRecord instrument = nameKr.isEmpty() || market == null ? null
                 : new InstrumentRecord(
                     market, symbol, null, null, nameKr, emptyToNull(nameEn),
-                    securityType(marketFlag), "KRW",
+                    MasterSecurityTypes.nhDomestic(marketFlag), "KRW",
                     null,
                     "Y".equals(fields.get("nxt_yn")),
                     null);
@@ -72,10 +71,5 @@ public class NhDomesticStockParser extends AbstractMasterFileParser {
             case "4" -> StockMarket.KOSDAQ;
             default -> null;
         };
-    }
-
-    /** ETN 은 시장구분 A 로만 알 수 있다 — 별도 종목구분 필드가 없다. */
-    private static StockSecurityType securityType(String marketFlag) {
-        return "A".equals(marketFlag) ? StockSecurityType.ETF : StockSecurityType.STOCK;
     }
 }

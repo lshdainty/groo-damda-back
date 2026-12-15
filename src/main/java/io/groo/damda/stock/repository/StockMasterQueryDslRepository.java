@@ -80,6 +80,17 @@ public class StockMasterQueryDslRepository implements StockMasterRepository {
     }
 
     @Override
+    public boolean existsByMarketIn(Collection<StockMarket> markets) {
+        if (markets == null || markets.isEmpty()) {
+            return false;
+        }
+        return queryFactory.selectOne()
+            .from(stockMaster)
+            .where(stockMaster.marketCode.in(markets))
+            .fetchFirst() != null;
+    }
+
+    @Override
     public Optional<StockMaster> findActiveByMarketAndSymbol(StockMarket market, String symbol) {
         StockMaster result = queryFactory.selectFrom(stockMaster)
             .where(

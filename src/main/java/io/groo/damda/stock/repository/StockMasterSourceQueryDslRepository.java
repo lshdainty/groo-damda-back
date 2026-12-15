@@ -7,7 +7,9 @@ import io.groo.core.type.YNType;
 import io.groo.damda.stock.domain.QStockMasterSource;
 import io.groo.damda.stock.domain.StockMasterSource;
 import io.groo.damda.stock.type.MasterFile;
+import io.groo.damda.stock.type.SourceMatchStatus;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.FlushModeType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Repository;
@@ -78,6 +80,45 @@ public class StockMasterSourceQueryDslRepository implements StockMasterSourceRep
             where.and(source.sourceMarket.in(sourceMarkets));
         }
         return queryFactory.select(source.matchSymbol).from(source).where(where).fetch();
+    }
+
+    @Override
+    public List<SourceRow> findActiveRows(MasterFile file) {
+        List<Tuple> rows = queryFactory
+            .select(source.rowId, source.masterFile, source.sourceMarket, source.matchSymbol, source.standardCode,
+                source.nameKr, source.nameEn, source.sourceType, source.currency, source.payload,
+                source.stockMasterRowId, source.matchStatus)
+            .from(source)
+            .where(source.masterFile.eq(file),
+                source.isActive.eq(YNType.Y),
+                source.isDeleted.eq(YNType.N))
+            .orderBy(source.rowId.asc())
+            .fetch();
+        List<SourceRow> result = new ArrayList<>(rows.size());
+        for (Tuple row : rows) {
+            result.add(new SourceRow(row.get(source.rowId), row.get(source.masterFile), row.get(source.sourceMarket),
+                row.get(source.matchSymbol), row.get(source.standardCode), row.get(source.nameKr),
+                row.get(source.nameEn), row.get(source.sourceType), row.get(source.currency), row.get(source.payload),
+                row.get(source.stockMasterRowId), row.get(source.matchStatus)));
+        }
+        return result;
+    }
+
+    @Override
+    public long updateMatch(Collection<Long> rowIds, Long stockMasterRowId, SourceMatchStatus status) {
+        if (rowIds == null || rowIds.isEmpty()) {
+            return 0L;
+        }
+        // 자동 flush 를 끈다(COMMIT). 기본(AUTO)이면 문장마다 영속성 컨텍스트의 종목 마스터 수만 행을 dirty check 해
+        // 첫 파생(대상 수만 건 × 문장 수만 개)이 사실상 끝나지 않는다. 이 문장은 종목 마스터 엔티티를 읽지도 바꾸지도 않고,
+        // 새로 만든 종목 행은 IDENTITY 라 persist 때 이미 INSERT 되어 FK 도 맞는다.
+        return entityManager.createQuery("update StockMasterSource s set s.stockMasterRowId = :target, s.matchStatus = :status"
+                + " where s.rowId in :ids")
+            .setFlushMode(FlushModeType.COMMIT)
+            .setParameter("target", stockMasterRowId)
+            .setParameter("status", status)
+            .setParameter("ids", rowIds)
+            .executeUpdate();
     }
 
     @Override

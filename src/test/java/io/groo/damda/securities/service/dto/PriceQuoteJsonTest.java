@@ -20,16 +20,18 @@ class PriceQuoteJsonTest {
 
     private static PriceQuote quote(String currency) {
         return new PriceQuote("005930", new BigDecimal("70000"), currency, new BigDecimal("69500"), "KOSPI",
+            null,
             SecuritiesMarketState.REGULAR, "2026-12-14T10:00:00+09:00", false);
     }
 
     @Test
-    @DisplayName("칸은 옛 넷 + 4a 에서 더한 넷뿐이다 — 내부 판별용 isKrw() 는 안 나간다")
+    @DisplayName("칸은 옛 넷 + 4a 에서 더한 넷 + 거래소뿐이다 — 내부 판별용 isKrw() 는 안 나간다")
     void fields() {
         JsonNode json = mapper.readTree(mapper.writeValueAsString(quote("KRW")));
 
         assertThat(json.propertyNames()).containsExactlyInAnyOrder(
-            "symbol", "price", "currency", "previousClose", "marketCode", "marketState", "asOf", "stale");
+            "symbol", "price", "currency", "previousClose", "marketCode", "exchangeCode", "marketState", "asOf",
+            "stale");
     }
 
     @Test

@@ -204,6 +204,27 @@ class HoldingMasterNamesQueryTest {
     }
 
     @Test
+    @DisplayName("미국 통합 시장 US — 보유가 US 로 연결되고 응답에 거래소(exchangeCode)가 marketCode 와 나란히 실린다")
+    void usHoldingCarriesExchangeCode() {
+        em.persist(StockMaster.derive(new io.groo.damda.stock.domain.StockMasterValues(StockMarket.US, "AAPL",
+            "US0378331005", "애플", "NH", "APPLE INC", StockSecurityType.STOCK, "USD", "NASDAQ", 4, null, "KIS")));
+        master(StockMarket.KOSPI, "005930", "삼성전자", null);
+        Asset acc = account("미국");
+        linked(acc, "US", "AAPL", 0);
+        linked(acc, "KOSPI", "005930", 1);
+
+        List<AssetServiceDto.HoldingInfo> holdings = statementsAnd(acc);
+
+        assertThat(holdings.get(0).marketCode()).isEqualTo("US");
+        assertThat(holdings.get(0).nameKr()).isEqualTo("애플");
+        assertThat(holdings.get(0).exchangeCode()).isEqualTo("NASDAQ");
+        // 옛 경로로 만든 행은 M2 가 채우기 전까지 거래소가 비어 있다
+        assertThat(holdings.get(1).exchangeCode()).isNull();
+        assertThat(io.groo.damda.asset.controller.dto.AssetApiDto.HoldingResponse.from(holdings.get(0)).exchangeCode())
+            .isEqualTo("NASDAQ");
+    }
+
+    @Test
     @DisplayName("시장 미확정 심볼이 여러 시장에 걸리면 KIS 소유 · 미국 시장 쪽 이름")
     void ambiguousSymbolFollowsResolverPriority() {
         master(StockMarket.LSE, "SPY", "런던 SPY", "SPY LONDON");

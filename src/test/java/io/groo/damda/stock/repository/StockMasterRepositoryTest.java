@@ -201,4 +201,38 @@ class StockMasterRepositoryTest {
             .containsExactlyInAnyOrder("NAS:AAPL", "KOSPI:005930", "NYS:SPY");
         assertThat(repository.findAllActiveBySymbolIn(java.util.List.of())).isEmpty();
     }
+
+    @Test
+    @DisplayName("existsByMarketIn — 비활성 · 삭제 행도 센다(옛 미국 시장코드 행이 남았는지 동기화 경로 판정용)")
+    void existsByMarketIn() {
+        persist(StockMarket.US, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
+        em.flush();
+        em.clear();
+
+        assertThat(repository.existsByMarketIn(StockMarket.LEGACY_US)).isFalse();
+        assertThat(repository.existsByMarketIn(java.util.List.of())).isFalse();
+
+        StockMaster pnk = persist(StockMarket.PNK, "OLD", "옛 장외", null, StockSecurityType.STOCK, "USD");
+        ReflectionTestUtils.setField(pnk, "isActive", YNType.N);
+        em.flush();
+        em.clear();
+
+        assertThat(repository.existsByMarketIn(StockMarket.LEGACY_US)).isTrue();
+        assertThat(repository.existsByMarketIn(java.util.List.of(StockMarket.US))).isTrue();
+    }
+
+    @Test
+    @DisplayName("시장 필터 US — 미국 통합 시장만 나온다")
+    void searchesByUsMarket() {
+        persist(StockMarket.US, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.LSE, "AAPL", "애플 런던", "APPLE LSE", StockSecurityType.STOCK, "GBP");
+        em.flush();
+        em.clear();
+
+        Page<StockMaster> page = repository.search(
+            new StockMasterSearchCondition("AAPL", null, null, StockMarket.US), PageRequest.of(0, 10));
+
+        assertThat(page.getContent()).singleElement()
+            .satisfies(s -> assertThat(s.getMarketCode()).isEqualTo(StockMarket.US));
+    }
 }

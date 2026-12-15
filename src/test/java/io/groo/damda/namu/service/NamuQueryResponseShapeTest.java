@@ -87,10 +87,12 @@ class NamuQueryResponseShapeTest {
     }
 
     /**
-     * 4a 가 공통 {@code PriceQuote} 에 <b>더한</b> 칸. 옛 golden 에 없던 칸은 이것만 허용한다 — 나머지는 null 칸까지 그대로
-     * 같아야 한다(옛 나무 목록 시세의 {@code marketState} 는 원래 있던 칸이라 값까지 본다).
+     * 4a 가 공통 {@code PriceQuote} 에 <b>더한</b> 칸(+ 미국 시장 통합 때 {@code marketCode} 옆에 더한 {@code exchangeCode}).
+     * 옛 golden 에 없던 칸은 이것만 허용한다 — 나머지는 null 칸까지 그대로 같아야 한다(옛 나무 목록 시세의
+     * {@code marketState} 는 원래 있던 칸이라 값까지 본다).
      */
-    static final java.util.Set<String> ADDED_FIELDS = java.util.Set.of("marketCode", "marketState", "asOf", "stale");
+    static final java.util.Set<String> ADDED_FIELDS =
+        java.util.Set.of("marketCode", "exchangeCode", "marketState", "asOf", "stale");
 
     /**
      * 4b 가 <b>값을 비운</b> 나무 상세 칸 — 웹 · 앱이 읽는 곳이 0 이라 공통 DTO 에 없다. 칸 이름은 그대로 있고 값은 null

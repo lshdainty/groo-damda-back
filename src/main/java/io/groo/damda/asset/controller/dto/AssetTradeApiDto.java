@@ -103,7 +103,7 @@ public final class AssetTradeApiDto {
         @Schema(nullable = true, example = "1385.5")
         BigDecimal fxRate,
         /** 시장코드 — 보유 응답의 {@code marketCode} 와 같은 뜻. 모르면 null. */
-        @Schema(nullable = true, example = "NAS")
+        @Schema(nullable = true, example = "US")
         String marketCode,
         /**
          * 종목코드 — 보유 응답의 {@code tossSymbol} 과 같은 뜻(연동이면 holdingKey 와 같다). 수동 매매도
@@ -116,7 +116,10 @@ public final class AssetTradeApiDto {
          * 표시는 보유와 같은 순서: 별칭 → 언어별 마스터 이름 → holdingKey(수동 이름) → 코드.
          */
         @Schema(nullable = true, example = "내 애플")
-        String holdingAlias
+        String holdingAlias,
+        /** 종목 마스터 거래소 — {@code marketCode} 와 나란히(보유 응답의 {@code exchangeCode} 와 같은 뜻). 못 찾으면 null. */
+        @Schema(nullable = true, example = "NASDAQ")
+        String exchangeCode
     ) {
         public static TradeResponse from(AssetTradeServiceDto.TradeInfo t) {
             return new TradeResponse(t.rowId(), t.assetRowId(), t.tradeType(), t.holdingType(),
@@ -124,7 +127,7 @@ public final class AssetTradeApiDto {
                 t.realizedPl(), t.tradeDate(), t.description(), t.settlementAssetRowId(),
                 t.nameKr(), t.nameEn(),
                 t.settlementCurrency(), t.fxAmount(), t.fxFee(), t.fxRate(),
-                t.marketCode(), t.symbol(), t.holdingAlias());
+                t.marketCode(), t.symbol(), t.holdingAlias(), t.exchangeCode());
         }
 
         public static List<TradeResponse> from(List<AssetTradeServiceDto.TradeInfo> list) {

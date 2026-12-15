@@ -283,7 +283,9 @@ public class AssetServiceDto {
         /** 종목 마스터의 영문명 — 국내 종목은 대개 null. 고르는 순서는 클라이언트 몫이다. */
         String nameEn,
         /** 사용자 별칭 — 없으면 null. 표시 순서: 별칭 → 언어별 마스터 이름 → holdingName → 코드. */
-        String holdingAlias
+        String holdingAlias,
+        /** 종목 마스터 거래소 — 미국은 NASDAQ · NYSE …, 그 밖은 시장코드와 같은 값. 종목명과 같이 찾고, 못 찾으면 null. */
+        String exchangeCode
     ) {
         /** 엔티티만으로 만든다 — 종목명은 비어 있고, 서비스가 {@link #withNames} 로 한 번에 채운다. */
         public static HoldingInfo from(AssetHolding h) {
@@ -291,12 +293,13 @@ public class AssetServiceDto {
                 h.getRowId(), h.getHoldingType(), h.isLinked(), h.getMarketCode(), h.getSymbol(),
                 h.getQuantity(),
                 h.getHoldingName(), h.getHoldingValue(), h.getTotalCost(), h.avgPrice(),
-                h.getSortOrder(), null, null, h.getHoldingAlias());
+                h.getSortOrder(), null, null, h.getHoldingAlias(), null);
         }
 
-        public HoldingInfo withNames(String nameKr, String nameEn) {
+        /** 종목 마스터에서 찾은 이름 · 거래소를 싣는다. */
+        public HoldingInfo withNames(String nameKr, String nameEn, String exchangeCode) {
             return new HoldingInfo(rowId, holdingType, linked, marketCode, symbol, quantity, holdingName,
-                holdingValue, totalCost, avgPrice, sortOrder, nameKr, nameEn, holdingAlias);
+                holdingValue, totalCost, avgPrice, sortOrder, nameKr, nameEn, holdingAlias, exchangeCode);
         }
     }
 

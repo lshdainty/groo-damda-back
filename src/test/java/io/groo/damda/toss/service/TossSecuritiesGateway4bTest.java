@@ -73,9 +73,9 @@ class TossSecuritiesGateway4bTest {
     private static final long USER = 1L;
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-03-25T01:00:00Z"), ZoneOffset.UTC);
     private static final ResolvedInstrument SAMSUNG =
-        new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK, "STOCK");
+        new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK, "STOCK", null);
     private static final ResolvedInstrument APPLE =
-        new ResolvedInstrument("NAS", "AAPL", "US", "USD", InstrumentKind.STOCK, "STOCK");
+        new ResolvedInstrument("NAS", "AAPL", "US", "USD", InstrumentKind.STOCK, "STOCK", null);
 
     private final TossMarketApi marketApi = mock(TossMarketApi.class);
     private final TossMarketInfoApi marketInfoApi = mock(TossMarketInfoApi.class);

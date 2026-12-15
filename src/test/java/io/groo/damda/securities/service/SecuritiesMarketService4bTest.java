@@ -63,7 +63,7 @@ class SecuritiesMarketService4bTest {
 
     private static final ResolvedInstrument SAMSUNG =
         new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", io.groo.damda.securities.type.InstrumentKind.STOCK,
-            "STOCK");
+            "STOCK", null);
 
     @BeforeEach
     void setUp() {
@@ -82,11 +82,11 @@ class SecuritiesMarketService4bTest {
     }
 
     private static QuoteBundle bundle(String price, boolean withOrderbook) {
-        QuoteDetail q = new QuoteDetail("005930", "KOSPI", "삼성전자", "KRW", price, null, null, null, null, null,
+        QuoteDetail q = new QuoteDetail("005930", "KOSPI", null, "삼성전자", "KRW", price, null, null, null, null, null,
             null, null, null, "t", false);
         Orderbook ob = withOrderbook
             ? new Orderbook("t", "KRW", List.of(new OrderbookLevel(price, "1")), List.of()) : null;
-        InstrumentInfo info = new InstrumentInfo("005930", "KOSPI", "삼성전자", "STOCK", "KRW", "전기전자", null, null,
+        InstrumentInfo info = new InstrumentInfo("005930", "KOSPI", null, "삼성전자", "STOCK", "KRW", "전기전자", null, null,
             null, null, List.of());
         return new QuoteBundle(q, ob, info);
     }
@@ -175,7 +175,7 @@ class SecuritiesMarketService4bTest {
         void infoCache() {
             masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(StockMarket.NAS, "AAPL", null, null,
                 "AAPL", "AAPL", StockSecurityType.STOCK, "USD")));
-            InstrumentInfo apple = new InstrumentInfo("AAPL", "NAS", "애플", "STOCK", "USD", null, null, null, null,
+            InstrumentInfo apple = new InstrumentInfo("AAPL", "NAS", null, "애플", "STOCK", "USD", null, null, null, null,
                 null, List.of());
             given(namu.getInstrumentInfo(eq(USER), anyList())).willReturn(List.of(apple));
 

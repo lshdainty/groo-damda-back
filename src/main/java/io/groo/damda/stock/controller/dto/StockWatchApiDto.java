@@ -44,6 +44,11 @@ public class StockWatchApiDto {
         Long stockMasterRowId,
         String countryCode,
         StockMarket marketCode,
+        /**
+         * 거래소 — 미국은 NASDAQ · NYSE · NYSE_AMERICAN · CBOE · OTC · TXSE, 그 밖은 {@code marketCode} 와 같은 값.
+         * 아직 못 채운 행은 null(다음 동기화가 채운다).
+         */
+        String exchangeCode,
         String symbol,
         String nameKr,
         String nameEn,
@@ -56,6 +61,7 @@ public class StockWatchApiDto {
                 info.stockMasterRowId(),
                 info.countryCode(),
                 info.marketCode(),
+                info.exchangeCode(),
                 info.symbol(),
                 info.nameKr(),
                 info.nameEn(),

@@ -125,7 +125,7 @@ class HoldingSymbolAliasTest {
             mock(ExpenseRepository.class), balances, userClock, mock(AssetService.class), resolver,
             mock(io.groo.core.util.MessageResolver.class));
 
-        master(StockMarket.NAS, "AAPL", "애플", "APPLE INC");
+        master(StockMarket.US, "AAPL", "애플", "APPLE INC");
         master(StockMarket.KOSPI, "005930", "삼성전자", null);
     }
 
@@ -194,12 +194,12 @@ class HoldingSymbolAliasTest {
         @DisplayName("구독 없이 검색으로 고른 수동 줄도 코드를 저장하고, 응답에 마스터 이름이 붙는다")
         void manualKeepsCodeAndGetsNames() {
             AssetServiceDto.AssetInfo info = create(List.of(
-                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "NAS", " aapl ", "내 애플")));
+                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "US", " aapl ", "내 애플")));
 
             AssetServiceDto.HoldingInfo h = info.holdings().get(0);
             assertThat(h.linked()).isFalse();
             assertThat(h.symbol()).isEqualTo("AAPL");
-            assertThat(h.marketCode()).isEqualTo("NAS");
+            assertThat(h.marketCode()).isEqualTo("US");
             assertThat(h.holdingName()).isEqualTo("APPLE INC");
             assertThat(h.holdingAlias()).isEqualTo("내 애플");
             assertThat(h.nameKr()).isEqualTo("애플");
@@ -212,7 +212,7 @@ class HoldingSymbolAliasTest {
         @DisplayName("옛 클라이언트 저장(코드 · 별칭 null 또는 키 없음) — 코드 · 시장 · 별칭이 그대로 남는다")
         void oldClientSaveKeepsCodeAndAlias() {
             Long assetId = create(List.of(
-                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "NAS", "AAPL", "내 애플"))).rowId();
+                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "US", "AAPL", "내 애플"))).rowId();
             Long rowId = active(assetId).get(0).getRowId();
 
             // 옛 웹: tossSymbol · marketCode 를 null 로 싣는다 / 옛 앱: 키를 안 싣는다 — 둘 다 명령에서 null 이다.
@@ -221,7 +221,7 @@ class HoldingSymbolAliasTest {
             AssetHolding saved = active(assetId).get(0);
             assertThat(saved.getRowId()).isEqualTo(rowId);
             assertThat(saved.getSymbol()).isEqualTo("AAPL");
-            assertThat(saved.getMarketCode()).isEqualTo("NAS");
+            assertThat(saved.getMarketCode()).isEqualTo("US");
             assertThat(saved.getHoldingAlias()).isEqualTo("내 애플");
             assertThat(saved.getHoldingValue()).isEqualTo(120_000L);
         }
@@ -230,7 +230,7 @@ class HoldingSymbolAliasTest {
         @DisplayName("rowId 없이 와도 같은 이름 줄에 붙어 코드가 유지된다")
         void keyMatchedLineKeepsCode() {
             Long assetId = create(List.of(
-                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "NAS", "AAPL", null))).rowId();
+                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "US", "AAPL", null))).rowId();
 
             update(assetId, List.of(manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", null, null, null)));
 
@@ -242,7 +242,7 @@ class HoldingSymbolAliasTest {
         @DisplayName("명시적 해제 — tossSymbol \"\" 은 코드 · 시장을, holdingAlias \"\" 는 별칭을 뗀다")
         void explicitClear() {
             Long assetId = create(List.of(
-                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "NAS", "AAPL", "내 애플"))).rowId();
+                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "US", "AAPL", "내 애플"))).rowId();
             Long rowId = active(assetId).get(0).getRowId();
 
             update(assetId, List.of(manual(rowId, HoldingType.STOCK, "APPLE INC", 100_000L, "1", null, "", "")));
@@ -261,7 +261,7 @@ class HoldingSymbolAliasTest {
                 manual(null, HoldingType.GOLD, "금괴", 1_000L, "1", null, "AAPL", null))))
                 .isInstanceOf(InvalidValueException.class);
             assertThatThrownBy(() -> create(List.of(
-                manual(null, HoldingType.CRYPTO, "비트코인", 1_000L, "1", "NAS", null, null))))
+                manual(null, HoldingType.CRYPTO, "비트코인", 1_000L, "1", "US", null, null))))
                 .isInstanceOf(InvalidValueException.class);
 
             Long assetId = create(List.of(manual(null, HoldingType.GOLD, "금괴", 1_000L, "1", null, "", null))).rowId();
@@ -275,7 +275,7 @@ class HoldingSymbolAliasTest {
         @DisplayName("STOCK 줄을 GOLD 로 바꾸면 코드가 떨어진다(키 없음이어도)")
         void typeChangeDropsCode() {
             Long assetId = create(List.of(
-                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "NAS", "AAPL", null))).rowId();
+                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "US", "AAPL", null))).rowId();
             Long rowId = active(assetId).get(0).getRowId();
 
             update(assetId, List.of(manual(rowId, HoldingType.GOLD, "APPLE INC", 100_000L, "1", null, null, null)));
@@ -299,7 +299,7 @@ class HoldingSymbolAliasTest {
     @DisplayName("별칭을 붙여도 holding_name 은 그대로 — 이름 키로 보낸 매매가 같은 줄에 붙는다")
     void aliasKeepsTradePairing() {
         Long assetId = create(List.of(
-            manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "NAS", "AAPL", null))).rowId();
+            manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "1", "US", "AAPL", null))).rowId();
         Long rowId = active(assetId).get(0).getRowId();
         update(assetId, List.of(manual(rowId, HoldingType.STOCK, "APPLE INC", 100_000L, "1", null, null, "내 애플")));
 
@@ -317,7 +317,7 @@ class HoldingSymbolAliasTest {
         assertThat(t.holdingKey()).isEqualTo("APPLE INC");
         assertThat(t.holdingAlias()).isEqualTo("내 애플");
         assertThat(t.symbol()).isEqualTo("AAPL");
-        assertThat(t.marketCode()).isEqualTo("NAS");
+        assertThat(t.marketCode()).isEqualTo("US");
         assertThat(t.nameKr()).isEqualTo("애플");
     }
 
@@ -326,7 +326,7 @@ class HoldingSymbolAliasTest {
     void reviveKeepsCodeAndAlias() {
         Long assetId = create(List.of(
             manual(null, HoldingType.GOLD, "금괴", 1_000L, "1", null, null, null),
-            manual(null, HoldingType.STOCK, "APPLE INC", 300_000L, "3", "NAS", "AAPL", "내 애플"))).rowId();
+            manual(null, HoldingType.STOCK, "APPLE INC", 300_000L, "3", "US", "AAPL", "내 애플"))).rowId();
         AssetHolding before = active(assetId).stream().filter(h -> "APPLE INC".equals(h.getHoldingName()))
             .findFirst().orElseThrow();
         int sort = before.getSortOrder();
@@ -340,7 +340,7 @@ class HoldingSymbolAliasTest {
             .findFirst().orElseThrow();
         assertThat(revived.isLinked()).isFalse();
         assertThat(revived.getSymbol()).isEqualTo("AAPL");
-        assertThat(revived.getMarketCode()).isEqualTo("NAS");
+        assertThat(revived.getMarketCode()).isEqualTo("US");
         assertThat(revived.getHoldingAlias()).isEqualTo("내 애플");
         assertThat(revived.getSortOrder()).isEqualTo(sort);
         assertThat(revived.getQuantity()).isEqualByComparingTo("3");
@@ -354,7 +354,7 @@ class HoldingSymbolAliasTest {
         Asset acc = account();
         // 다 팔아 지워진 수동(코드 있음) 보유 — 매매가 이 행을 읽어야 이름이 언어를 따른다.
         AssetHolding goneManual = holdingRepository.save(AssetHolding.create(acc, HoldingType.STOCK, YNType.N,
-            "NAS", "AAPL", BigDecimal.ZERO, "APPLE INC", null, 0L, 0));
+            "US", "AAPL", BigDecimal.ZERO, "APPLE INC", null, 0L, 0));
         goneManual.changeAlias("내 애플");
         goneManual.deleteHolding();
         AssetHolding samsung = holdingRepository.save(AssetHolding.create(acc, HoldingType.STOCK, YNType.Y,
@@ -382,7 +382,7 @@ class HoldingSymbolAliasTest {
         assertThat(infos).filteredOn(t -> "APPLE INC".equals(t.holdingKey())).allSatisfy(t -> {
             assertThat(t.linked()).isFalse();
             assertThat(t.symbol()).isEqualTo("AAPL");
-            assertThat(t.marketCode()).isEqualTo("NAS");
+            assertThat(t.marketCode()).isEqualTo("US");
             assertThat(t.holdingAlias()).isEqualTo("내 애플");
             assertThat(t.nameKr()).isEqualTo("애플");
             assertThat(t.nameEn()).isEqualTo("APPLE INC");
@@ -434,7 +434,7 @@ class HoldingSymbolAliasTest {
             // 수동 매매로 생긴 줄(코드 없음) → 편집으로 코드를 붙인다.
             trade(assetId, TradeType.BUY, "APPLE INC", false, "3", 300_000L);
             Long rowId = active(assetId).get(0).getRowId();
-            update(assetId, List.of(manual(rowId, HoldingType.STOCK, "APPLE INC", 300_000L, "3", "NAS", "AAPL", "내 애플")));
+            update(assetId, List.of(manual(rowId, HoldingType.STOCK, "APPLE INC", 300_000L, "3", "US", "AAPL", "내 애플")));
             // 이름으로만 묶인 옛 매매도 하나 둔다(보유 아이디 없음).
             Long legacyId = persistTrade(assetRepository.findById(assetId).orElseThrow(), "APPLE INC", false, null)
                 .getRowId();
@@ -466,10 +466,10 @@ class HoldingSymbolAliasTest {
             Asset acc = account();
             Long assetId = acc.getRowId();
             AssetHolding manualRow = holdingRepository.save(AssetHolding.create(acc, HoldingType.STOCK, YNType.N,
-                "NAS", "AAPL", new BigDecimal("3"), "APPLE INC", null, 300_000L, 0));
+                "US", "AAPL", new BigDecimal("3"), "APPLE INC", null, 300_000L, 0));
             manualRow.changeAlias("내 애플");
             AssetHolding linkedRow = holdingRepository.save(AssetHolding.create(acc, HoldingType.STOCK, YNType.Y,
-                "NAS", "AAPL", new BigDecimal("2"), null, null, 200_000L, 1));
+                "US", "AAPL", new BigDecimal("2"), null, null, 200_000L, 1));
             // 수동 행의 매매(기초 0 + 매수 3) — 보유 = 기초 + 변동분 합.
             AssetTrade manualBuy = AssetTrade.create(user, acc, null, TradeType.BUY, HoldingType.STOCK, "APPLE INC",
                 YNType.N, new BigDecimal("3"), 300_000L, 0L, new BigDecimal("3"), 300_000L,
@@ -519,7 +519,7 @@ class HoldingSymbolAliasTest {
         @DisplayName("수동 줄이 목록에서 빠졌으면 합치지 않는다 — 지운 것으로 본다(종전대로)")
         void removedManualIsNotMerged() {
             Long assetId = create(List.of(
-                manual(null, HoldingType.STOCK, "APPLE INC", 300_000L, "3", "NAS", "AAPL", null))).rowId();
+                manual(null, HoldingType.STOCK, "APPLE INC", 300_000L, "3", "US", "AAPL", null))).rowId();
 
             update(assetId, List.of(linked(null, "AAPL", "1")));
 
@@ -533,7 +533,7 @@ class HoldingSymbolAliasTest {
         @DisplayName("생성 요청에 둘 다 있어도 연동 한 줄로 만든다")
         void mergesOnCreate() {
             AssetServiceDto.AssetInfo info = create(List.of(
-                manual(null, HoldingType.STOCK, "APPLE INC", 300_000L, "3", "NAS", "AAPL", "내 애플"),
+                manual(null, HoldingType.STOCK, "APPLE INC", 300_000L, "3", "US", "AAPL", "내 애플"),
                 linked(null, "AAPL", "1")));
 
             assertThat(info.holdings()).singleElement().satisfies(h -> {
@@ -571,7 +571,7 @@ class HoldingSymbolAliasTest {
         @BeforeEach
         void prepare() {
             assetId = create(List.of(
-                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "2", "NAS", "AAPL", null))).rowId();
+                manual(null, HoldingType.STOCK, "APPLE INC", 100_000L, "2", "US", "AAPL", null))).rowId();
             holdingRepository.save(AssetHolding.createFxCash(assetRepository.findById(assetId).orElseThrow(),
                 "USD", new BigDecimal("10"), new BigDecimal("1400"), 0));
             tradeId = trade(assetId, TradeType.SELL, "APPLE INC", false, "1", 110_000L).rowId();

@@ -343,7 +343,8 @@ public class SecuritiesMarketServiceImpl implements SecuritiesMarketService {
                 ? ResolvedInstrument.unresolved(key.symbol())
                 : new ResolvedInstrument(stock.getMarketCode().name(), stock.getSymbol(), stock.getCountryCode(),
                     stock.getCurrency(), kindOf(stock.getMarketCode()),
-                    stock.getSecurityType() == null ? null : stock.getSecurityType().name()));
+                    stock.getSecurityType() == null ? null : stock.getSecurityType().name(),
+                    stock.getExchangeCode()));
         }
         return instruments;
     }

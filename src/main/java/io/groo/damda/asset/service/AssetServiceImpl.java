@@ -1226,7 +1226,7 @@ public class AssetServiceImpl implements AssetService {
             .map(h -> {
                 StockMaster m = h.symbol() == null ? null
                     : masters.get(new StockMasterResolver.MarketSymbol(h.marketCode(), h.symbol()));
-                return m == null ? h : h.withNames(m.getNameKr(), m.getNameEn());
+                return m == null ? h : h.withNames(m.getNameKr(), m.getNameEn(), m.getExchangeCode());
             })
             .toList();
     }

@@ -203,7 +203,7 @@ public class TossSecuritiesGateway extends AbstractSecuritiesGateway {
             }
             BigDecimal previousClose = previousClose(userRowId, instrument, r.currency(), deadline, chart);
             quotes.add(new PriceQuote(instrument.symbol(), price, r.currency(), previousClose,
-                instrument.marketCode(), null, asOf, false));
+                instrument.marketCode(), instrument.exchangeCode(), null, asOf, false));
         }
         return new PriceBatch(quotes, false, false, failed);
     }
@@ -457,7 +457,7 @@ public class TossSecuritiesGateway extends AbstractSecuritiesGateway {
         BigDecimal price = p == null ? null : parse(p.lastPrice());
         BigDecimal previousClose = price == null ? null : previousClose(userRowId, instrument, currency,
             new Deadline(Long.MAX_VALUE), new ChartState());
-        QuoteDetail quote = new QuoteDetail(symbol, instrument.marketCode(), null, currency,
+        QuoteDetail quote = new QuoteDetail(symbol, instrument.marketCode(), instrument.exchangeCode(), null, currency,
             SecuritiesNumbers.text(price), SecuritiesNumbers.text(previousClose), null, null, null, null,
             limit == null ? null : limit.upperLimitPrice(), limit == null ? null : limit.lowerLimitPrice(),
             null, SecuritiesTimes.now(clock), false);
@@ -536,7 +536,7 @@ public class TossSecuritiesGateway extends AbstractSecuritiesGateway {
             List<TossStockApiDto.StockWarning> warnings = stockApi.getStockWarnings(userRowId, s.symbol());
             TossStockApiDto.KrMarketDetail kr = s.koreanMarketDetail();
             infos.add(new InstrumentInfo(asked == null ? s.symbol() : asked.symbol(),
-                asked == null ? null : asked.marketCode(), s.name(), s.securityType(), s.currency(), null,
+                asked == null ? null : asked.marketCode(), asked == null ? null : asked.exchangeCode(), s.name(), s.securityType(), s.currency(), null,
                 s.listDate(), s.sharesOutstanding(), null, kr == null ? null : kr.krxTradingSuspended(),
                 warnings == null ? List.of() : warnings.stream().filter(Objects::nonNull)
                     .map(w -> new InstrumentWarning(w.warningType(), w.exchange(), w.startDate(), w.endDate()))

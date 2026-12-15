@@ -118,9 +118,24 @@ class SecuritiesMarketServiceImplTest {
             ArgumentCaptor<List<ResolvedInstrument>> captor = ArgumentCaptor.forClass(List.class);
             verify(toss).getPrices(eq(USER), captor.capture(), any());
             assertThat(captor.getValue()).containsExactly(
-                new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK, "STOCK"),
-                new ResolvedInstrument("NAS", "AAPL", "US", "USD", InstrumentKind.STOCK, "STOCK"),
+                new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK, "STOCK", null),
+                new ResolvedInstrument("NAS", "AAPL", "US", "USD", InstrumentKind.STOCK, "STOCK", null),
                 ResolvedInstrument.unresolved("NOPE"));
+        }
+
+        @Test
+        @DisplayName("미국 통합 시장 US — 마스터의 거래소를 해석 결과에 실어 게이트웨이로 넘긴다(응답 exchangeCode 의 출처)")
+        @SuppressWarnings("unchecked")
+        void carriesExchangeCode() {
+            masters.add(StockMaster.derive(new io.groo.damda.stock.domain.StockMasterValues(StockMarket.US, "AAPL",
+                "US0378331005", "애플", "NH", "APPLE INC", StockSecurityType.STOCK, "USD", "NASDAQ", 4, null, "KIS")));
+
+            sut.getPrices(USER, List.of(InstrumentRef.of("US", "AAPL")), null);
+
+            ArgumentCaptor<List<ResolvedInstrument>> captor = ArgumentCaptor.forClass(List.class);
+            verify(toss).getPrices(eq(USER), captor.capture(), any());
+            assertThat(captor.getValue()).containsExactly(
+                new ResolvedInstrument("US", "AAPL", "US", "USD", InstrumentKind.STOCK, "STOCK", "NASDAQ"));
         }
 
         @Test
@@ -137,7 +152,7 @@ class SecuritiesMarketServiceImplTest {
         void routesByBroker() {
             givenMaster("005930", StockMarket.KOSPI, "KRW");
             given(namu.getPrices(eq(USER), anyList(), any())).willReturn(PriceBatch.of(List.of(new PriceQuote(
-                "005930", new BigDecimal("70000"), "KRW", null, "KOSPI", SecuritiesMarketState.REGULAR, "t", false))));
+                "005930", new BigDecimal("70000"), "KRW", null, "KOSPI", null, SecuritiesMarketState.REGULAR, "t", false))));
 
             assertThat(sut.getFreshPrices(USER, List.of(InstrumentRef.of("005930")), SecuritiesBroker.NAMU))
                 .singleElement().satisfies(q -> assertThat(q.price()).isEqualByComparingTo("70000"));
@@ -160,7 +175,7 @@ class SecuritiesMarketServiceImplTest {
 
         private static final String GOLD_1KG = "M04020000";
         private final ResolvedInstrument goldInstrument =
-            new ResolvedInstrument("KRX_GOLD", GOLD_1KG, "KR", "KRW", InstrumentKind.GOLD, "COMMODITY");
+            new ResolvedInstrument("KRX_GOLD", GOLD_1KG, "KR", "KRW", InstrumentKind.GOLD, "COMMODITY", null);
 
         @BeforeEach
         void goldMaster() {
@@ -170,7 +185,7 @@ class SecuritiesMarketServiceImplTest {
             given(namu.instrumentKinds()).willReturn(EnumSet.of(InstrumentKind.STOCK, InstrumentKind.GOLD));
             given(toss.instrumentKinds()).willReturn(EnumSet.of(InstrumentKind.STOCK));
             given(namu.getPrices(eq(USER), anyList(), any())).willReturn(PriceBatch.of(List.of(new PriceQuote(
-                GOLD_1KG, new BigDecimal("152340"), "KRW", new BigDecimal("151000"), "KRX_GOLD", null, "t", false))));
+                GOLD_1KG, new BigDecimal("152340"), "KRW", new BigDecimal("151000"), "KRX_GOLD", null, null, "t", false))));
         }
 
         @Test
@@ -322,7 +337,7 @@ class SecuritiesMarketServiceImplTest {
 
             sut.getCandles(USER, weekly, null);
             verify(namu).getCandles(eq(USER),
-                eq(new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK, "STOCK")), eq(weekly));
+                eq(new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK, "STOCK", null)), eq(weekly));
 
             assertThatThrownBy(() -> sut.getCandles(USER, weekly, SecuritiesBroker.TOSS))
                 .isInstanceOf(InvalidValueException.class)

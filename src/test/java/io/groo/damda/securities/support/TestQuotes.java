@@ -13,7 +13,7 @@ public final class TestQuotes {
 
     /** 가격과 통화만 있는 시세(전일 종가 · 시장 · 장 상태 없음, 새로 받은 값). */
     public static PriceQuote quote(String symbol, BigDecimal price, String currency) {
-        return new PriceQuote(symbol, price, currency, null, null, null, "2026-12-14T10:00:00+09:00", false);
+        return new PriceQuote(symbol, price, currency, null, null, null, null, "2026-12-14T10:00:00+09:00", false);
     }
 
     /** {@code base → KRW} 환율. null 이면 못 구한 것. */

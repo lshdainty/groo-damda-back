@@ -29,6 +29,11 @@ public interface StockMasterRepository {
      */
     long countFileSourced();
 
+    /**
+     * 주어진 시장의 행이 하나라도 있는가 — 비활성 · 삭제분 포함. 동기화가 옛 경로 / 새 경로를 고를 때 옛 미국 시장코드로 묻는다.
+     */
+    boolean existsByMarketIn(Collection<StockMarket> markets);
+
     /** (시장, 심볼) 정확 일치 유효 종목 1건 */
     Optional<StockMaster> findActiveByMarketAndSymbol(StockMarket market, String symbol);
 
