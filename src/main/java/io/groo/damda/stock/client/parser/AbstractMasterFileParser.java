@@ -1,6 +1,8 @@
 package io.groo.damda.stock.client.parser;
 
 import io.groo.damda.stock.client.dto.InstrumentRecord;
+import io.groo.damda.stock.client.dto.ParsedMasterFile;
+import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
 import lombok.extern.slf4j.Slf4j;
 
@@ -16,7 +18,8 @@ import java.util.Map;
  * <p>여기 있는 것 — CP949 디코딩, 행 분리, 고정 레코드 분할, 깨진 행 건너뛰기와 집계,
  * 시장 내 심볼 중복 제거. 포맷이 달라도 같은 부분이라 한 벌만 둔다.
  *
- * <p>자식이 구현하는 것은 {@link #parseRecords} 하나다. 나머지는 부모가 처리하므로
+ * <p>자식이 구현하는 것은 {@link #parseRows} 하나다. 행마다 <b>원천 레코드</b>(전 필드)와
+ * <b>종목 레코드</b>(종목 마스터용, 못 만들면 null)를 함께 낸다. 나머지는 부모가 처리하므로
  * 포맷을 늘려도 기존 파일을 손대지 않는다.
  *
  * <p><b>깨진 행에서 배치 전체를 죽이지 않는다.</b> 원본에 간혹 잘린 행이 섞이는데 예외를
@@ -38,13 +41,42 @@ public abstract class AbstractMasterFileParser implements InstrumentMasterParser
 
     @Override
     public final List<InstrumentRecord> parse(MasterFile file, byte[] raw) {
-        Counters counters = new Counters();
-        List<InstrumentRecord> records = parseRecords(file, raw, counters);
-        return dedupe(file, records, counters);
+        return parseFull(file, raw).instruments();
     }
 
-    /** 포맷별 실제 파싱. 건너뛴 행은 {@code counters.skip()} 으로 알린다. */
-    protected abstract List<InstrumentRecord> parseRecords(MasterFile file, byte[] raw, Counters counters);
+    @Override
+    public final ParsedMasterFile parseFull(MasterFile file, byte[] raw) {
+        Counters counters = new Counters();
+        List<ParsedRow> rows = parseRows(file, raw, counters);
+
+        List<InstrumentRecord> instruments = new ArrayList<>(rows.size());
+        List<SourceRecord> sources = new ArrayList<>(rows.size());
+        for (ParsedRow row : rows) {
+            sources.add(row.source());
+            if (row.instrument() != null) {
+                instruments.add(row.instrument());
+            } else {
+                // 원천은 남지만 종목 마스터에는 못 넣는 행(모르는 거래소 · 빈 이름). 예전과 같이 건너뜀으로 센다.
+                counters.skip();
+            }
+        }
+        return new ParsedMasterFile(dedupe(file, instruments, counters), dedupeSources(file, sources));
+    }
+
+    /**
+     * 포맷별 실제 파싱. 행을 아예 못 읽으면(잘린 행 · 코드 없음) 행을 내지 말고 {@code counters.skip()} 으로 알린다.
+     * 원천은 읽었는데 종목 레코드를 못 만들면 {@code instrument} 를 null 로 낸다.
+     */
+    protected abstract List<ParsedRow> parseRows(MasterFile file, byte[] raw, Counters counters);
+
+    /**
+     * 한 행의 파싱 결과.
+     *
+     * @param source     원천 레코드 — 항상 있다
+     * @param instrument 종목 마스터용 레코드 — 시장을 못 정했거나 이름이 비면 null
+     */
+    protected record ParsedRow(SourceRecord source, InstrumentRecord instrument) {
+    }
 
     /** 건너뛴 행 집계. 파서가 조용히 버리지 않게 하는 장치다. */
     protected static final class Counters {
@@ -119,6 +151,19 @@ public abstract class AbstractMasterFileParser implements InstrumentMasterParser
         int duplicated = records.size() - byKey.size();
         if (counters.skipped() > 0 || duplicated > 0) {
             log.warn("마스터파일 파싱 - 건너뜀: file={}, 깨진행={}건, 중복={}건", file, counters.skipped(), duplicated);
+        }
+        return List.copyOf(byKey.values());
+    }
+
+    /** 원천도 (원천 시장, 원천 심볼)이 파일 안 유니크 키다. 중복이면 첫 행만 남긴다. */
+    private List<SourceRecord> dedupeSources(MasterFile file, List<SourceRecord> sources) {
+        Map<String, SourceRecord> byKey = new LinkedHashMap<>();
+        for (SourceRecord source : sources) {
+            byKey.putIfAbsent(source.key(), source);
+        }
+        int duplicated = sources.size() - byKey.size();
+        if (duplicated > 0) {
+            log.warn("마스터파일 원천 - 중복 키 건너뜀: file={}, 중복={}건", file, duplicated);
         }
         return List.copyOf(byKey.values());
     }

@@ -1,6 +1,7 @@
 package io.groo.damda.stock.client.parser;
 
 import io.groo.damda.stock.client.dto.InstrumentRecord;
+import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterFileFormat;
 import io.groo.damda.stock.type.StockMarket;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * NH 해외 주식({@code m_gtsstock.mst}) — 164바이트 고정 레코드.
@@ -38,36 +40,43 @@ public class NhOverseasParser extends AbstractMasterFileParser {
     }
 
     @Override
-    protected List<InstrumentRecord> parseRecords(MasterFile file, byte[] raw, Counters counters) {
+    protected List<ParsedRow> parseRows(MasterFile file, byte[] raw, Counters counters) {
         FixedWidthLayout layout = NhMasterLayouts.OVERSEAS;
-        List<InstrumentRecord> records = new ArrayList<>();
+        List<ParsedRow> rows = new ArrayList<>();
 
         for (byte[] record : records(file, raw, layout.recordSize())) {
-            String symbol = layout.read(record, "sSymbol").trim();
-            String nameEn = layout.read(record, "sEngName").trim();
-            String nameKr = layout.read(record, "sKorName").trim();
-            if (nameKr.isEmpty()) {
-                nameKr = nameEn;
-            }
-            // 우리가 모르는 거래소는 버린다 — 시장을 못 정하면 어느 행에 넣을지 알 수 없다.
-            StockMarket market = StockMarket.byNhExchange(layout.read(record, "sStockCode"));
-
-            if (symbol.isEmpty() || nameKr.isEmpty() || market == null) {
+            Map<String, String> fields = NhMasterLayouts.payloadOf(layout, record);
+            String symbol = fields.get("sSymbol").trim();
+            String exchange = fields.get("sStockCode").trim();
+            if (symbol.isEmpty() || exchange.isEmpty()) {
                 counters.skip();
                 continue;
             }
-            records.add(new InstrumentRecord(
-                market, symbol,
-                layout.readOrNull(record, "sStandardCode"),
-                null,
-                nameKr, emptyToNull(nameEn),
-                ISSUE_ETF.equals(layout.read(record, "gIssue")) ? StockSecurityType.ETF : StockSecurityType.STOCK,
-                layout.read(record, "gPayMoney"),
-                layout.readOrNull(record, "sGIC"),
-                null,
-                decimals(layout.read(record, "sDecimalPoint"))));
+            String nameEn = fields.get("sEngName").trim();
+            String rawNameKr = fields.get("sKorName").trim();
+            String issue = fields.get("gIssue");
+            String currency = fields.get("gPayMoney");
+            SourceRecord source = new SourceRecord(exchange, symbol, fields.get("sStandardCode"),
+                rawNameKr, nameEn, issue, currency, fields);
+
+            String nameKr = rawNameKr.isEmpty() ? nameEn : rawNameKr;
+            // 우리가 모르는 거래소(TXQ 등)는 종목 마스터에 넣지 않는다 — 시장을 못 정하면 어느 행에 넣을지 알 수 없다.
+            // 원천에는 남는다.
+            StockMarket market = StockMarket.byNhExchange(exchange);
+            InstrumentRecord instrument = nameKr.isEmpty() || market == null ? null
+                : new InstrumentRecord(
+                    market, symbol,
+                    emptyToNull(fields.get("sStandardCode")),
+                    null,
+                    nameKr, emptyToNull(nameEn),
+                    ISSUE_ETF.equals(issue) ? StockSecurityType.ETF : StockSecurityType.STOCK,
+                    currency,
+                    emptyToNull(fields.get("sGIC")),
+                    null,
+                    decimals(fields.get("sDecimalPoint")));
+            rows.add(new ParsedRow(source, instrument));
         }
-        return records;
+        return rows;
     }
 
     private static Integer decimals(String raw) {

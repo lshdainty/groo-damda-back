@@ -2,6 +2,7 @@ package io.groo.damda.stock.repository;
 
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.type.StockMarket;
+import io.groo.damda.stock.type.StockSecurityType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -51,5 +52,18 @@ public interface StockMasterRepository {
      */
     List<StockMaster> findAllActiveByCountryCodeIn(Collection<String> countryCodes);
 
+    /**
+     * 국가 단위로 유효 종목의 <b>키 칸만</b> 읽는다. 원천 대사({@code stock_master_source})용.
+     *
+     * <p>NH 해외 파일 하나에 3만여 행을 대조하는데 엔티티로 올리면 영속성 컨텍스트에 그만큼 쌓인다.
+     * 대사에는 키만 필요하므로 투영으로 가볍게 읽는다.
+     */
+    List<MatchKey> findAllActiveMatchKeysByCountryCodeIn(Collection<String> countryCodes);
+
     StockMaster save(StockMaster stockMaster);
+
+    /** 원천 대사에 쓰는 종목 마스터 행의 키. {@code source} 는 행을 만든 소스(KIS · NH) — 심볼 표기가 그 소스를 따른다. */
+    record MatchKey(Long rowId, String countryCode, StockMarket market, String symbol,
+                    StockSecurityType securityType, String source) {
+    }
 }

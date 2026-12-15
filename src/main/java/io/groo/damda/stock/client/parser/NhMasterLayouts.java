@@ -1,5 +1,7 @@
 package io.groo.damda.stock.client.parser;
 
+import java.util.Map;
+
 /**
  * NH 마스터파일 레코드 배치. {@code https://www.nhplug.com/instruments/<파일명>.h} 의
  * {@code FIELDS} 목록을 그대로 옮긴 것이다.
@@ -11,14 +13,24 @@ package io.groo.damda.stock.client.parser;
  */
 final class NhMasterLayouts {
 
+    /** 레코드 종단자(LF) 자리. 값이 아니라 원천 보관에서 뺀다. */
+    static final String TERMINATOR = "dummy";
+
     private NhMasterLayouts() {
+    }
+
+    /** 레코드 전 필드 — 종단자만 뺀다. 값은 {@code .h} 규칙대로 우측 공백만 지운다. */
+    static Map<String, String> payloadOf(FixedWidthLayout layout, byte[] record) {
+        Map<String, String> fields = layout.readAll(record);
+        fields.remove(TERMINATOR);
+        return fields;
     }
 
     /**
      * {@code m_new_stock.mst} — 국내주식(KOSPI·KOSDAQ·ETN). {@code @record 237}, 39필드.
      *
-     * <p>쓰는 필드만 이름을 달고 나머지는 자리만 지킨다 — 길이 합이 레코드 크기와 맞아야
-     * 뒷 필드가 안 밀린다.
+     * <p>39필드 전부 {@code .h} 의 이름 그대로다. 종목 마스터는 몇 필드만 쓰지만 원천 보관
+     * ({@code stock_master_source.payload})은 전 필드를 담는다.
      */
     static final FixedWidthLayout DOMESTIC_STOCK = FixedWidthLayout.of(237,
         "sCode", 6,          // 종목코드
