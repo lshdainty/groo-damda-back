@@ -17,17 +17,25 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.util.Objects;
 
 /**
- * 주식 종목 마스터. KIS 마스터파일과 매일 diff 동기화한다.
+ * 주식 종목 마스터. 마스터파일(KIS · NH)과 매일 diff 동기화한다.
  *
  * <p>(market, symbol) 이 유니크 키다. 국내 005930 과 상해 600519 처럼 6자리 숫자 코드가
  * 시장 간 겹치므로 심볼 단독으로는 종목을 특정할 수 없다.
+ *
+ * <p>동기화 경로가 둘이다. 옛 미국 시장코드(NAS · NYS · AMS · BTQ · PNK) 행이 남아 있는 동안은 옛 경로
+ * ({@link #create} · {@link #syncFrom} · {@link #enrichFrom}), 다 옮겨지면 새 경로({@link #derive} · {@link #applyDerived})
+ * 가 돈다. 새 경로는 {@code realtimeSymbol} · {@code nhGic} · {@code source} 를 쓰지 않는다(PR-E 에서 칸째 지운다).
+ *
+ * <p>{@link DynamicUpdate} — 실제로 바뀐 칸만 UPDATE 에 싣는다.
  */
 @Entity
 @Table(name = "stock_master")
+@DynamicUpdate
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class StockMaster extends AuditingFieldsWithIp {
@@ -67,6 +75,17 @@ public class StockMaster extends AuditingFieldsWithIp {
 
     @Column(name = "source", nullable = false, length = 20)
     private String source;
+
+    /**
+     * 거래소 — 미국은 NASDAQ · NYSE · NYSE_AMERICAN · CBOE · OTC · TXSE(NH 거래소 기준, 없으면 KIS), 그 밖은 시장코드와
+     * 같은 값. 새 경로가 채운다. 옛 경로 행은 groo-sql M2 가 원천으로 채우기 전까지 비어 있을 수 있다.
+     */
+    @Column(name = "exchange_code", length = 20)
+    private String exchangeCode;
+
+    /** 한글명 출처 — {@code KIS} · {@code NH} · {@code EN}(한글명이 없어 영문명으로 채움). 새 경로가 채운다. */
+    @Column(name = "name_source", length = 10)
+    private String nameSource;
 
     // ── NH 마스터파일 보강. 전부 nullable — KIS 만 있는 행에는 값이 없다.
     /**
@@ -184,6 +203,71 @@ public class StockMaster extends AuditingFieldsWithIp {
 
     private static YNType toYn(Boolean value) {
         return value == null ? null : (value ? YNType.Y : YNType.N);
+    }
+
+    /** 새 경로 — 원천에서 정한 값으로 새 행을 만든다. */
+    public static StockMaster derive(StockMasterValues values) {
+        StockMaster stock = new StockMaster();
+        stock.countryCode = values.market().getCountryCode();
+        stock.marketCode = values.market();
+        stock.symbol = values.symbol();
+        stock.source = values.creator();
+        stock.isActive = YNType.Y;
+        stock.isDeleted = YNType.N;
+        stock.applyDerived(values);
+        return stock;
+    }
+
+    /**
+     * 새 경로 — 칸별 정본 값으로 맞춘다. 실제로 달라진 칸만 바꾸고, 하나라도 바뀌었으면 true.
+     *
+     * <p>시장 · 심볼은 행의 키라 바꾸지 않는다. {@code realtimeSymbol} · {@code nhGic} · {@code source} 는 새 경로에서
+     * 쓰지 않아 건드리지 않는다. 정본이 null 이면 null 로 맞춘다 — 소스가 값을 그만 주면 옛 값이 남지 않게.
+     */
+    public boolean applyDerived(StockMasterValues values) {
+        boolean changed = false;
+        if (!Objects.equals(this.standardCode, values.standardCode())) {
+            this.standardCode = values.standardCode();
+            changed = true;
+        }
+        if (!Objects.equals(this.nameKr, values.nameKr())) {
+            this.nameKr = values.nameKr();
+            changed = true;
+        }
+        if (!Objects.equals(this.nameSource, values.nameSource())) {
+            this.nameSource = values.nameSource();
+            changed = true;
+        }
+        if (!Objects.equals(this.nameEn, values.nameEn())) {
+            this.nameEn = values.nameEn();
+            changed = true;
+        }
+        if (this.securityType != values.securityType()) {
+            this.securityType = values.securityType();
+            changed = true;
+        }
+        if (!Objects.equals(this.currency, values.currency())) {
+            this.currency = values.currency();
+            changed = true;
+        }
+        if (!Objects.equals(this.exchangeCode, values.exchangeCode())) {
+            this.exchangeCode = values.exchangeCode();
+            changed = true;
+        }
+        if (!Objects.equals(this.priceDecimals, values.priceDecimals())) {
+            this.priceDecimals = values.priceDecimals();
+            changed = true;
+        }
+        if (this.nxtTradable != values.nxtTradable()) {
+            this.nxtTradable = values.nxtTradable();
+            changed = true;
+        }
+        // 원천에 다시 나타난 종목(재상장 · 일시 누락)은 되살린다.
+        if (this.isActive != YNType.Y) {
+            this.isActive = YNType.Y;
+            changed = true;
+        }
+        return changed;
     }
 
     /** 마스터파일에서 사라진 종목(상장폐지 추정). 자산 연결이 남아 있을 수 있어 행은 지우지 않는다. */

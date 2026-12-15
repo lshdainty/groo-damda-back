@@ -53,7 +53,7 @@ class StockWatchApiControllerTest {
 
     private StockWatchServiceDto.ItemInfo appleItem() {
         return new StockWatchServiceDto.ItemInfo(
-                5L, 100L, "US", StockMarket.NAS, "AAPL", "애플", "APPLE INC",
+                5L, 100L, "US", StockMarket.US, "NASDAQ", "AAPL", "애플", "APPLE INC",
                 StockSecurityType.STOCK, "USD");
     }
 
@@ -68,7 +68,8 @@ class StockWatchApiControllerTest {
                 .andExpect(jsonPath("$.data[0].groupName").value("관심"))
                 .andExpect(jsonPath("$.data[0].items[0].symbol").value("AAPL"))
                 .andExpect(jsonPath("$.data[0].items[0].nameKr").value("애플"))
-                .andExpect(jsonPath("$.data[0].items[0].marketCode").value("NAS"));
+                .andExpect(jsonPath("$.data[0].items[0].marketCode").value("US"))
+                .andExpect(jsonPath("$.data[0].items[0].exchangeCode").value("NASDAQ"));
     }
 
     @Test

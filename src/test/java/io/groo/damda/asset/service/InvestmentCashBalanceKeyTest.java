@@ -256,13 +256,14 @@ class InvestmentCashBalanceKeyTest {
     void withNamesKeepsDecimalPrecision() {
         var info = new AssetServiceDto.HoldingInfo(1L, HoldingType.CRYPTO, true, "NAS", "BTC",
             new BigDecimal("0.00012345"), null, null, 900_000L, new BigDecimal("7290000000.00000000"), 0,
-            null, null, null);
+            null, null, null, null);
 
-        var named = info.withNames("비트코인", "BITCOIN");
+        var named = info.withNames("비트코인", "BITCOIN", "NASDAQ");
 
         assertThat(named.quantity().toPlainString()).isEqualTo("0.00012345");
         assertThat(named.avgPrice().toPlainString()).isEqualTo("7290000000.00000000");
         assertThat(named.nameKr()).isEqualTo("비트코인");
         assertThat(named.nameEn()).isEqualTo("BITCOIN");
+        assertThat(named.exchangeCode()).isEqualTo("NASDAQ");
     }
 }

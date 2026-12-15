@@ -331,13 +331,19 @@ public class AssetApiDto {
         String nameEn,
         /** 사용자 별칭 — 없으면 null. 표시 순서: 별칭 → 언어별 마스터 이름 → holdingName → 코드. */
         @Schema(nullable = true, example = "내 애플")
-        String holdingAlias
+        String holdingAlias,
+        /**
+         * 종목 마스터 거래소 — {@code marketCode} 와 나란히. 미국은 NASDAQ · NYSE · NYSE_AMERICAN · CBOE · OTC · TXSE,
+         * 그 밖은 시장코드와 같은 값. 종목명과 같이 (시장, 심볼)로 찾고, 못 찾으면 null.
+         */
+        @Schema(nullable = true, example = "NASDAQ")
+        String exchangeCode
     ) {
         public static HoldingResponse from(AssetServiceDto.HoldingInfo h) {
             return new HoldingResponse(
                 h.rowId(), h.holdingType(), h.linked(), h.marketCode(), h.symbol(), h.quantity(),
                 h.holdingName(), h.holdingValue(), h.totalCost(), h.avgPrice(), h.sortOrder(),
-                h.nameKr(), h.nameEn(), h.holdingAlias());
+                h.nameKr(), h.nameEn(), h.holdingAlias(), h.exchangeCode());
         }
     }
 

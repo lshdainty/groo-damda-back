@@ -148,7 +148,7 @@ public class SecuritiesApiController {
     /**
      * 종목 상세 시세 + 호가(같은 응답에 오는 증권사면). 20초 기억 · 못 받으면 10분 안의 지난 상세({@code quote.stale=true}).
      *
-     * @param market stock_master 시장코드({@code KOSPI} · {@code NAS} …). 생략하면 서버가 마스터로 정한다
+     * @param market stock_master 시장코드({@code KOSPI} · {@code US} …). 생략하면 서버가 마스터로 정한다
      */
     @GetMapping("/quote")
     public ApiResponse<QuoteBundle> getQuote(

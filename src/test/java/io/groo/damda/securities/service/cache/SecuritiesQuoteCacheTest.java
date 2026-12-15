@@ -73,7 +73,7 @@ class SecuritiesQuoteCacheTest {
                     throw e;
                 }
                 return r == null ? null : new PriceQuote(i.symbol(), new BigDecimal((String) r), "KRW", null,
-                    i.marketCode(), null, "t" + clock.millis(), false);
+                    i.marketCode(), null, null, "t" + clock.millis(), false);
             });
         }
     }
@@ -211,7 +211,7 @@ class SecuritiesQuoteCacheTest {
                     return PerInstrumentPrices.run(instruments, deadline, clock, (i, budget) -> {
                         called.add(i.symbol());
                         clock.advance(1_500); // 한 종목이 예산을 다 쓴다
-                        return new PriceQuote(i.symbol(), BigDecimal.ONE, "KRW", null, i.marketCode(), null, "t", false);
+                        return new PriceQuote(i.symbol(), BigDecimal.ONE, "KRW", null, i.marketCode(), null, null, "t", false);
                     });
                 }
             };

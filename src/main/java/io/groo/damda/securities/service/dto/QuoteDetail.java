@@ -12,6 +12,8 @@ import io.groo.damda.securities.type.SecuritiesMarketState;
 public record QuoteDetail(
         String symbol,
         String marketCode,
+        /** stock_master 거래소 — 미국은 NASDAQ · NYSE …, 그 밖은 시장코드와 같은 값. 모르면 null. */
+        String exchangeCode,
         String name,
         String currency,
         String price,
@@ -28,7 +30,7 @@ public record QuoteDetail(
 ) {
 
     public QuoteDetail asStale() {
-        return new QuoteDetail(symbol, marketCode, name, currency, price, previousClose, open, high, low, volume,
+        return new QuoteDetail(symbol, marketCode, exchangeCode, name, currency, price, previousClose, open, high, low, volume,
             upperLimit, lowerLimit, marketState, asOf, true);
     }
 }

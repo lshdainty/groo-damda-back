@@ -97,7 +97,9 @@ public final class AssetTradeServiceDto {
         /** 종목코드 — 연동 매매는 holdingKey, 수동 매매는 그 보유 행의 코드. 없으면 null. */
         String symbol,
         /** 그 보유 행의 사용자 별칭(지워진 행 포함). 없으면 null. */
-        String holdingAlias
+        String holdingAlias,
+        /** 종목 마스터 거래소 — 미국은 NASDAQ · NYSE …, 그 밖은 시장코드와 같은 값. 종목명과 같이 찾고, 못 찾으면 null. */
+        String exchangeCode
     ) {
         /** 엔티티만으로 만든다 — 종목명은 비어 있고, 서비스가 {@link #withNames} 로 한 번에 채운다. */
         public static TradeInfo from(AssetTrade t) {
@@ -110,20 +112,21 @@ public final class AssetTradeServiceDto {
                 null, null,
                 t.getSettlementCurrency(), t.getSettlementFxAmount(), t.getSettlementFxFee(),
                 t.getSettlementFxRate(),
-                null, t.getLinked() == io.groo.core.type.YNType.Y ? t.getHoldingKey() : null, null);
+                null, t.getLinked() == io.groo.core.type.YNType.Y ? t.getHoldingKey() : null, null, null);
         }
 
-        public TradeInfo withNames(String nameKr, String nameEn) {
+        /** 종목 마스터에서 찾은 이름 · 거래소를 싣는다. */
+        public TradeInfo withNames(String nameKr, String nameEn, String exchangeCode) {
             return new TradeInfo(rowId, assetRowId, tradeType, holdingType, holdingKey, linked, quantity,
                 amount, fee, realizedPl, tradeDate, description, settlementAssetRowId, nameKr, nameEn,
-                settlementCurrency, fxAmount, fxFee, fxRate, marketCode, symbol, holdingAlias);
+                settlementCurrency, fxAmount, fxFee, fxRate, marketCode, symbol, holdingAlias, exchangeCode);
         }
 
         /** 보유 행에서 읽은 종목 정체(시장 · 코드 · 별칭)를 싣는다. */
         public TradeInfo withHolding(String marketCode, String symbol, String holdingAlias) {
             return new TradeInfo(rowId, assetRowId, tradeType, holdingType, holdingKey, linked, quantity,
                 amount, fee, realizedPl, tradeDate, description, settlementAssetRowId, nameKr, nameEn,
-                settlementCurrency, fxAmount, fxFee, fxRate, marketCode, symbol, holdingAlias);
+                settlementCurrency, fxAmount, fxFee, fxRate, marketCode, symbol, holdingAlias, exchangeCode);
         }
     }
 

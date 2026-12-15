@@ -362,7 +362,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         List<AssetTradeServiceDto.TradeInfo> named = new ArrayList<>(infos.size());
         for (int i = 0; i < withHolding.size(); i++) {
             StockMaster m = keys.get(i) == null ? null : masters.get(keys.get(i));
-            named.add(m == null ? withHolding.get(i) : withHolding.get(i).withNames(m.getNameKr(), m.getNameEn()));
+            named.add(m == null ? withHolding.get(i) : withHolding.get(i).withNames(m.getNameKr(), m.getNameEn(), m.getExchangeCode()));
         }
         return named;
     }

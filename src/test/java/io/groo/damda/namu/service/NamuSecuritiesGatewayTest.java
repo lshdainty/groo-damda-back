@@ -93,7 +93,7 @@ class NamuSecuritiesGatewayTest {
             """);
 
         PriceBatch batch = sut.getPrices(USER,
-            List.of(new ResolvedInstrument("KRX_GOLD", "M04020000", "KR", "KRW", InstrumentKind.GOLD, "COMMODITY")),
+            List.of(new ResolvedInstrument("KRX_GOLD", "M04020000", "KR", "KRW", InstrumentKind.GOLD, "COMMODITY", null)),
             new Deadline(clock.millis() + 4_000));
 
         assertThat(batch.quotes()).singleElement().satisfies(q -> {

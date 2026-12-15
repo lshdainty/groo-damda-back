@@ -14,6 +14,8 @@ import java.util.List;
 public record InstrumentInfo(
         String symbol,
         String marketCode,
+        /** stock_master 거래소 — 미국은 NASDAQ · NYSE …, 그 밖은 시장코드와 같은 값. 모르면 null. */
+        String exchangeCode,
         String name,
         String securityType,
         String currency,

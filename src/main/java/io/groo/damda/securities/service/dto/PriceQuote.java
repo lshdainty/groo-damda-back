@@ -24,7 +24,9 @@ import java.math.BigDecimal;
  * @param currency      거래 통화. 원화면 KRW
  * @param previousClose 전일 종가 (거래 통화 기준). 못 구하면 null — 등락 표시에만 쓰여 평가액에는 영향이 없다.
  *                      나무는 시세 응답에 딸려 오고, 토스는 서버가 일봉으로 채운다(시장 날짜마다 종목당 1콜)
- * @param marketCode    stock_master 시장코드({@code KOSPI} · {@code NAS} …). 마스터에 없는 종목이면 null
+ * @param marketCode    stock_master 시장코드({@code KOSPI} · {@code US} …). 마스터에 없는 종목이면 null
+ * @param exchangeCode  stock_master 거래소 — 미국은 {@code NASDAQ} · {@code NYSE} …, 그 밖은 시장코드와 같은 값.
+ *                      마스터에 없거나 아직 못 채운 행이면 null
  * @param marketState   장 상태. 증권사가 안 주면 null
  * @param asOf          서버가 이 값을 상류에서 받은 시각(오프셋 ISO-8601). 지난 값이면 그때의 시각이다
  * @param stale         새로 못 받아 지난 값을 낸 것인가. 화면이 "지연" 표시에 쓴다
@@ -35,6 +37,7 @@ public record PriceQuote(
         String currency,
         BigDecimal previousClose,
         String marketCode,
+        String exchangeCode,
         SecuritiesMarketState marketState,
         String asOf,
         boolean stale
@@ -42,7 +45,7 @@ public record PriceQuote(
 
     /** 같은 값을 지난 값 표시로 낸다 — 캐시가 신선 기간을 넘긴 값을 대신 낼 때. */
     public PriceQuote asStale() {
-        return new PriceQuote(symbol, price, currency, previousClose, marketCode, marketState, asOf, true);
+        return new PriceQuote(symbol, price, currency, previousClose, marketCode, exchangeCode, marketState, asOf, true);
     }
 
     /**

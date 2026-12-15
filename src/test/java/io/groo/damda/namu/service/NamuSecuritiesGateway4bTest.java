@@ -338,7 +338,7 @@ class NamuSecuritiesGateway4bTest {
     @DisplayName("종목 정보 · 호가 — 상세 한 번(같은 응답) · 마스터에 없는 종목은 건너뛴다")
     void instrumentInfoAndOrderbook() {
         ResolvedInstrument samsung = new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK,
-            "STOCK");
+            "STOCK", null);
         String quote = """
             {"rsp_cd":"00000","Output_0":{"iem_cd":"005930","iem_nm":"가람전자","stck_prpr":"70000",
               "hoga_bsop_hour":"093015","askp1":"70100","askp_rsqn1":"5","bstp_kor_isnm":"전기전자",

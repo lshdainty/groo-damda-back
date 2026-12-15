@@ -225,4 +225,15 @@ class MasterFileSourceParsingTest {
 
         assertThat(layout.readAll(" x")).containsExactly(Map.entry("a", "x"), Map.entry("b", ""));
     }
+
+    @Test
+    @DisplayName("새 동기화 경로가 payload 에서 꺼내는 칸 이름이 레이아웃에 실제로 있다")
+    void payloadKeysExist() {
+        assertThat(source(parse(MasterFile.KIS_NAS, "nasmst.cod"), "AAPL").payload())
+            .containsEntry(MasterPayloadKeys.KIS_OVERSEAS_FLOAT_POSITION, "4");
+        assertThat(source(parse(MasterFile.NH_OVERSEAS, "m_gtsstock.mst"), "AAPL").payload())
+            .containsEntry(MasterPayloadKeys.NH_OVERSEAS_DECIMAL_POINT, "4");
+        assertThat(source(parse(MasterFile.NH_DOMESTIC, "m_new_stock.mst"), "005930").payload())
+            .containsEntry(MasterPayloadKeys.NH_DOMESTIC_NXT, "Y");
+    }
 }

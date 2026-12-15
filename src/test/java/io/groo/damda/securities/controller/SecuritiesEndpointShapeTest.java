@@ -67,8 +67,8 @@ class SecuritiesEndpointShapeTest {
     private static final Set<String> OLD_PRICE = Set.of("symbol", "price", "currency", "previousClose");
     /** 예전 나무 목록 시세(나무 전용 레코드) 칸. */
     private static final Set<String> OLD_NAMU_LIST = Set.of("symbol", "price", "currency", "previousClose", "marketState");
-    /** 4a 가 공통 {@code PriceQuote} 에 더한 칸. */
-    private static final Set<String> ADDED_PRICE = Set.of("marketCode", "marketState", "asOf", "stale");
+    /** 4a 가 공통 {@code PriceQuote} 에 더한 칸(+ 미국 시장 통합 때 marketCode 옆에 더한 exchangeCode). */
+    private static final Set<String> ADDED_PRICE = Set.of("marketCode", "exchangeCode", "marketState", "asOf", "stale");
     /** 예전 환율(공개 · 나무 경로가 각자 두던 레코드) 칸. */
     private static final Set<String> OLD_RATE = Set.of("base", "quote", "rate");
     private static final Set<String> CANDLE = Set.of("timestamp", "openPrice", "highPrice", "lowPrice", "closePrice",
@@ -86,6 +86,7 @@ class SecuritiesEndpointShapeTest {
     @BeforeEach
     void setUp() {
         PriceQuote quote = new PriceQuote("005930", new BigDecimal("70000"), "KRW", new BigDecimal("69500"), "KOSPI",
+            null,
             SecuritiesMarketState.REGULAR, "2026-12-14T10:00:00+09:00", false);
         given(marketService.getPrices(anyLong(), any(), any())).willReturn(List.of(quote));
         given(marketService.getExchangeRate(anyLong(), anyString(), anyString(), any()))

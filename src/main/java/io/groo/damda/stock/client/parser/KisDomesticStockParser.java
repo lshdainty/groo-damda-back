@@ -4,14 +4,12 @@ import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterFileFormat;
-import io.groo.damda.stock.type.StockSecurityType;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * KIS 국내 주식(.mst) — 행 단위. 앞은 단축코드(9)+표준코드(12)+한글명(가변),
@@ -29,10 +27,6 @@ public class KisDomesticStockParser extends AbstractMasterFileParser {
 
     /** 국내 단축코드 9 + 표준코드(ISIN) 12 */
     private static final int NAME_START = 21;
-
-    /** 증권그룹구분코드 → 정규화. ETP(EF/EN/FE)와 신주인수권·ELW(EW/SW/SR)만 가르고 나머지는 주식. */
-    private static final Set<String> ETF_GROUPS = Set.of("EF", "EN", "FE");
-    private static final Set<String> WARRANT_GROUPS = Set.of("EW", "SW", "SR");
 
     @Override
     public boolean supports(MasterFile file) {
@@ -72,19 +66,9 @@ public class KisDomesticStockParser extends AbstractMasterFileParser {
 
             InstrumentRecord instrument = nameKr.isEmpty() ? null
                 : InstrumentRecord.kis(file.getMarket(), symbol, emptyToNull(standardCode), null,
-                    nameKr, null, securityType(groupCode), "KRW");
+                    nameKr, null, MasterSecurityTypes.kisDomestic(groupCode), "KRW");
             rows.add(new ParsedRow(source, instrument));
         }
         return rows;
-    }
-
-    private static StockSecurityType securityType(String groupCode) {
-        if (ETF_GROUPS.contains(groupCode)) {
-            return StockSecurityType.ETF;
-        }
-        if (WARRANT_GROUPS.contains(groupCode)) {
-            return StockSecurityType.WARRANT;
-        }
-        return StockSecurityType.STOCK;
     }
 }

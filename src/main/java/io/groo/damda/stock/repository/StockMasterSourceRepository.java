@@ -39,6 +39,26 @@ public interface StockMasterSourceRepository {
 
     StockMasterSource save(StockMasterSource source);
 
+    /**
+     * 파일 하나의 <b>활성</b> 원천을 투영으로 읽는다 — 삭제분 제외. 새 동기화 경로(원천 → 마스터)가 쓴다.
+     *
+     * <p>엔티티로 올리면 수만 행이 영속성 컨텍스트에 스냅샷까지 쌓인다. 파생에는 값만 필요하다.
+     */
+    List<SourceRow> findActiveRows(MasterFile file);
+
+    /**
+     * 원천 행들의 대사 결과를 한 문장으로 고친다 — 같은 (마스터 행, 상태) 로 가는 행을 묶어 부른다.
+     *
+     * @return 고친 행 수
+     */
+    long updateMatch(Collection<Long> rowIds, Long stockMasterRowId, SourceMatchStatus status);
+
+    /** 새 경로가 읽는 원천 한 행. {@code payload} 는 파일 전 필드 JSON. */
+    record SourceRow(Long rowId, MasterFile masterFile, String sourceMarket, String matchSymbol,
+                     String standardCode, String nameKr, String nameEn, String sourceType, String currency,
+                     String payload, Long stockMasterRowId, SourceMatchStatus matchStatus) {
+    }
+
     record StatusCount(MasterSource source, SourceMatchStatus status, boolean active, long count) {
     }
 }

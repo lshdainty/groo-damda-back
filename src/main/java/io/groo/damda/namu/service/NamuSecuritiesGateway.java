@@ -261,7 +261,7 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
         }
         String cur = currency == null || currency.isBlank() ? KRW : currency;
         return new PriceQuote(i.symbol(), price, cur, previousClose(price, previousClose, change, changeSign),
-            i.marketCode(), state, SecuritiesTimes.now(clock), false);
+            i.marketCode(), i.exchangeCode(), state, SecuritiesTimes.now(clock), false);
     }
 
     static BigDecimal previousClose(BigDecimal price, BigDecimal previousClose, BigDecimal change, String changeSign) {
@@ -524,7 +524,7 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
         String symbol = orDefault(NamuMarketCodes.blankToNull(m.iem_cd()), i.symbol());
         String name = NamuMarketCodes.blankToNull(m.iem_nm());
         String price = NamuMarketCodes.nonZero(m.stck_prpr());
-        QuoteDetail quote = new QuoteDetail(symbol, i.marketCode(), name, KRW, price,
+        QuoteDetail quote = new QuoteDetail(symbol, i.marketCode(), i.exchangeCode(), name, KRW, price,
             previousCloseText(price, m.stck_prdy_clpr(), m.prdy_vrss(), m.prdy_vrss_sign()),
             NamuMarketCodes.nonZero(m.stck_oprc()), NamuMarketCodes.nonZero(m.stck_hgpr()),
             NamuMarketCodes.nonZero(m.stck_lwpr()), NamuMarketCodes.text(m.acml_vol()),
@@ -540,7 +540,7 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
             Arrays.asList(m.bidp_rsqn1(), m.bidp_rsqn2(), m.bidp_rsqn3(), m.bidp_rsqn4(), m.bidp_rsqn5(),
                 m.bidp_rsqn6(), m.bidp_rsqn7(), m.bidp_rsqn8(), m.bidp_rsqn9(), m.bidp_rsqn10()),
             KRW, NamuMarketCodes.blankToNull(m.hoga_bsop_hour()), SecuritiesTimes.SEOUL);
-        InstrumentInfo info = new InstrumentInfo(symbol, i.marketCode(), name, i.securityType(), KRW,
+        InstrumentInfo info = new InstrumentInfo(symbol, i.marketCode(), i.exchangeCode(), name, i.securityType(), KRW,
             NamuMarketCodes.blankToNull(m.bstp_kor_isnm()), NamuMarketCodes.blankToNull(m.stck_lstn_date()),
             NamuMarketCodes.text(m.lstn_stcn_unit0()), marketCapWon(m.hts_avls()), null,
             NamuMarketCodes.krWarnings(m.invt_epmd_yn(), m.mrkt_alrm_code(), m.short_over_code(), m.sltr_yn(), vi)
@@ -559,7 +559,7 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
         String symbol = orDefault(NamuMarketCodes.blankToNull(m.iem_cd()), i.symbol());
         String name = NamuMarketCodes.blankToNull(m.iem_nm());
         String price = NamuMarketCodes.nonZero(m.stck_prpr());
-        QuoteDetail quote = new QuoteDetail(symbol, i.marketCode(), name, KRW, price,
+        QuoteDetail quote = new QuoteDetail(symbol, i.marketCode(), i.exchangeCode(), name, KRW, price,
             previousCloseText(price, m.prdy_clpr(), m.prdy_vrss(), m.prdy_vrss_sign()),
             NamuMarketCodes.nonZero(m.stck_oprc()), NamuMarketCodes.nonZero(m.stck_hgpr()),
             NamuMarketCodes.nonZero(m.stck_lwpr()), NamuMarketCodes.text(m.acml_vol()),
@@ -575,7 +575,7 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
             Arrays.asList(m.bidp_rsqn1(), m.bidp_rsqn2(), m.bidp_rsqn3(), m.bidp_rsqn4(), m.bidp_rsqn5(),
                 m.bidp_rsqn6(), m.bidp_rsqn7(), m.bidp_rsqn8(), m.bidp_rsqn9(), m.bidp_rsqn10()),
             KRW, NamuMarketCodes.blankToNull(m.bsop_hour()), SecuritiesTimes.SEOUL);
-        InstrumentInfo info = new InstrumentInfo(symbol, i.marketCode(), name, i.securityType(), KRW,
+        InstrumentInfo info = new InstrumentInfo(symbol, i.marketCode(), i.exchangeCode(), name, i.securityType(), KRW,
             NamuMarketCodes.blankToNull(m.bstp_kor_isnm()), NamuMarketCodes.blankToNull(m.lstn_date()),
             NamuMarketCodes.text(m.lstn_stcn()), marketCapWon(m.hts_avls()), null, List.of());
         return new QuoteBundle(quote, orderbook, info);
@@ -589,7 +589,7 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
         String symbol = orDefault(NamuMarketCodes.blankToNull(m.iem_cd()), i.symbol());
         String name = NamuMarketCodes.blankToNull(m.iem_nm());
         String price = NamuMarketCodes.nonZero(m.trdprc());
-        QuoteDetail quote = new QuoteDetail(symbol, i.marketCode(), name, currency, price,
+        QuoteDetail quote = new QuoteDetail(symbol, i.marketCode(), i.exchangeCode(), name, currency, price,
             previousCloseText(price, m.base_prc(), m.netchng(), m.netchng_cls()),
             NamuMarketCodes.nonZero(m.open_prc()), NamuMarketCodes.nonZero(m.high()), NamuMarketCodes.nonZero(m.low()),
             NamuMarketCodes.text(m.acvol()), NamuMarketCodes.nonZero(m.uplimit()), NamuMarketCodes.nonZero(m.lolimit()),
@@ -604,7 +604,7 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
             Arrays.asList(m.best_bsiz1(), m.best_bsiz2(), m.best_bsiz3(), m.best_bsiz4(), m.best_bsiz5(),
                 m.best_bsiz6(), m.best_bsiz7(), m.best_bsiz8(), m.best_bsiz9(), m.best_bsiz10()),
             currency, NamuMarketCodes.blankToNull(m.quote_time()), SecuritiesTimes.zoneOf(i.countryCode(), currency));
-        InstrumentInfo info = new InstrumentInfo(symbol, i.marketCode(), name, i.securityType(), currency,
+        InstrumentInfo info = new InstrumentInfo(symbol, i.marketCode(), i.exchangeCode(), name, i.securityType(), currency,
             NamuMarketCodes.blankToNull(m.industry_name()), null, NamuMarketCodes.text(m.list_num()),
             NamuMarketCodes.text(m.list_amt()), null, List.of());
         return new QuoteBundle(quote, orderbook, info);
@@ -615,7 +615,7 @@ public class NamuSecuritiesGateway extends AbstractSecuritiesGateway {
      * (빈 종목 정보를 6시간 기억하면 업종 · 경고가 그동안 사라진다).
      */
     private QuoteDetail emptyQuote(ResolvedInstrument i, String currency) {
-        return new QuoteDetail(i.symbol(), i.marketCode(), null, currency, null, null, null, null, null, null, null,
+        return new QuoteDetail(i.symbol(), i.marketCode(), i.exchangeCode(), null, currency, null, null, null, null, null, null, null,
             null, null, SecuritiesTimes.now(clock), false);
     }
 

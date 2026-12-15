@@ -42,7 +42,7 @@ class StockMasterResolverTest {
     @InjectMocks private StockMasterResolver sut;
 
     private static StockMaster stock(StockMarket market, String symbol) {
-        return StockMaster.create(market.getOwner(), InstrumentRecord.kis(
+        return StockMaster.create(market.getOwner() == null ? io.groo.damda.stock.type.MasterSource.KIS : market.getOwner(), InstrumentRecord.kis(
             market, symbol, null, null, symbol, symbol, StockSecurityType.STOCK, "USD"));
     }
 
@@ -104,6 +104,35 @@ class StockMasterResolverTest {
 
         assertThat(sut.resolve((StockMarket) null, "ABC"))
             .map(StockMaster::getMarketCode).contains(StockMarket.NAS);
+    }
+
+    @Test
+    @DisplayName("미국 통합 시장 US 는 NH 만 주는 시장(LSE)을 이긴다 · KRX 금시장은 뒤로")
+    void usBeatsNhOnlyMarkets() {
+        StockMaster lse = stock(StockMarket.LSE, "SPY");
+        StockMaster us = stock(StockMarket.US, "SPY");
+        given(stockMasterRepository.findAllActiveBySymbol("SPY")).willReturn(List.of(lse, us));
+
+        assertThat(sut.resolve((StockMarket) null, "SPY"))
+            .map(StockMaster::getMarketCode).contains(StockMarket.US);
+
+        StockMaster gold = stock(StockMarket.KRX_GOLD, "G1");
+        StockMaster asx = stock(StockMarket.ASX, "G1");
+        StockMaster hks = stock(StockMarket.HKS, "G1");
+        given(stockMasterRepository.findAllActiveBySymbol("G1")).willReturn(List.of(gold, asx, hks));
+        assertThat(sut.resolve((StockMarket) null, "G1"))
+            .map(StockMaster::getMarketCode).contains(StockMarket.HKS);
+    }
+
+    @Test
+    @DisplayName("시장 US 로 주면 US 행으로 특정한다 · 문자열 \"US\" 도 받는다")
+    void resolvesUs() {
+        StockMaster us = stock(StockMarket.US, "AAPL");
+        given(stockMasterRepository.findActiveByMarketAndSymbol(StockMarket.US, "AAPL"))
+            .willReturn(java.util.Optional.of(us));
+
+        assertThat(sut.resolve("US", "AAPL")).contains(us);
+        assertThat(sut.confirmMarketCode("US", "AAPL")).isEqualTo("US");
     }
 
     @Test

@@ -58,7 +58,7 @@ class StockApiControllerTest {
 
     private StockServiceDto.StockInfo apple() {
         return new StockServiceDto.StockInfo(
-                1L, "US", StockMarket.NAS, "AAPL", null,
+                1L, "US", StockMarket.US, "NASDAQ", "AAPL", null,
                 "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
     }
 
@@ -78,7 +78,8 @@ class StockApiControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].symbol").value("AAPL"))
                 .andExpect(jsonPath("$.data.content[0].nameKr").value("애플"))
-                .andExpect(jsonPath("$.data.content[0].marketCode").value("NAS"))
+                .andExpect(jsonPath("$.data.content[0].marketCode").value("US"))
+                .andExpect(jsonPath("$.data.content[0].exchangeCode").value("NASDAQ"))
                 .andExpect(jsonPath("$.data.content[0].countryCode").value("US"))
                 .andExpect(jsonPath("$.data.content[0].currency").value("USD"));
 
@@ -114,7 +115,7 @@ class StockApiControllerTest {
     @DisplayName("GET /stocks?marketCode=KRX_GOLD — 금 추가 화면이 금현물 두 상품을 받는 길(시장 필터가 조건으로 간다)")
     void searchKrxGold() throws Exception {
         StockServiceDto.StockInfo gold = new StockServiceDto.StockInfo(
-                900L, "KR", StockMarket.KRX_GOLD, "M04020000", null,
+                900L, "KR", StockMarket.KRX_GOLD, "KRX_GOLD", "M04020000", null,
                 "금 99.99_1Kg", "Gold 99.99 1kg", StockSecurityType.COMMODITY, "KRW");
         given(stockMasterService.search(any(StockMasterSearchCondition.class), any(Pageable.class)))
                 .willReturn(new PageImpl<>(List.of(gold), Pageable.ofSize(20), 1));
@@ -129,5 +130,22 @@ class StockApiControllerTest {
                 ArgumentCaptor.forClass(StockMasterSearchCondition.class);
         verify(stockMasterService).search(captor.capture(), any(Pageable.class));
         assertThat(captor.getValue().marketCode()).isEqualTo(StockMarket.KRX_GOLD);
+    }
+
+    @Test
+    @DisplayName("GET /stocks?marketCode=US — 미국 통합 시장 필터가 조건으로 간다")
+    void searchUs() throws Exception {
+        given(stockMasterService.search(any(StockMasterSearchCondition.class), any(Pageable.class)))
+                .willReturn(new PageImpl<>(List.of(apple()), Pageable.ofSize(20), 1));
+
+        mockMvc.perform(get("/api/v1/stocks").param("marketCode", "US"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].marketCode").value("US"))
+                .andExpect(jsonPath("$.data.content[0].exchangeCode").value("NASDAQ"));
+
+        ArgumentCaptor<StockMasterSearchCondition> captor =
+                ArgumentCaptor.forClass(StockMasterSearchCondition.class);
+        verify(stockMasterService).search(captor.capture(), any(Pageable.class));
+        assertThat(captor.getValue().marketCode()).isEqualTo(StockMarket.US);
     }
 }

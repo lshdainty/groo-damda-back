@@ -77,9 +77,9 @@ class SecuritiesApiController4bTest {
         @Test
         @DisplayName("GET /quote — 시장을 주면 그 시장으로, 응답은 quote · orderbook(같은 응답의 종목 정보는 싣지 않는다)")
         void quote() throws Exception {
-            QuoteDetail q = new QuoteDetail("005930", "KOSPI", "삼성전자", "KRW", "70000", "69500", null, null, null,
+            QuoteDetail q = new QuoteDetail("005930", "KOSPI", null, "삼성전자", "KRW", "70000", "69500", null, null, null,
                 null, null, null, SecuritiesMarketState.REGULAR, "t", false);
-            InstrumentInfo info = new InstrumentInfo("005930", "KOSPI", null, null, "KRW", "x", null, null, null, null,
+            InstrumentInfo info = new InstrumentInfo("005930", "KOSPI", null, null, null, "KRW", "x", null, null, null, null,
                 List.of());
             given(marketService.getQuote(1L, InstrumentRef.of("KOSPI", "005930"), SecuritiesBroker.NAMU))
                 .willReturn(new QuoteBundle(q, null, info));

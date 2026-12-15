@@ -167,7 +167,7 @@ class OpenApiContractTest {
         void priceQuoteHasNoKrwFlag() {
             assertThat(props("PriceQuote").fieldNames()).toIterable()
                 .containsExactlyInAnyOrder("symbol", "price", "currency", "previousClose",
-                    "marketCode", "marketState", "asOf", "stale");
+                    "marketCode", "exchangeCode", "marketState", "asOf", "stale");
         }
 
         @Test

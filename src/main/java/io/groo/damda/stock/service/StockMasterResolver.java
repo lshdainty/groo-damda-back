@@ -31,8 +31,8 @@ import java.util.stream.Collectors;
  *
  * <ol>
  *   <li><b>시장을 알려주면 그걸 쓴다</b> — 유일하게 확실한 정보다.</li>
- *   <li>모르면 <b>KIS 소유 시장</b>을 먼저 본다. NH 가 시장을 늘리기 전부터 있던 것들이라,
- *       그때 만들어진 연결의 의도가 여기 있다.</li>
+ *   <li>모르면 <b>NH 만 주는 시장(ASX · GER · LSE · JKT · BTQ · PNK)이 아닌 곳</b>을 먼저 본다. NH 가 시장을 늘리기
+ *       전부터 있던 것들(+ 그 미국을 합친 {@code US})이라 그때 만들어진 연결의 의도가 여기 있다. KRX 금시장은 뒤로 뺀다.</li>
  *   <li>그중에서도 국내·미국을 먼저 본다(서비스가 실제로 다루는 대부분).</li>
  *   <li>그래도 남으면 <b>시장 enum 선언 순서</b>로 고정한다. DB 반환 순서에 기대면
  *       같은 질의가 배포마다 다른 답을 낼 수 있다.</li>
@@ -180,7 +180,12 @@ public class StockMasterResolver {
 
     /** 낮을수록 먼저. 마지막 단계가 enum 선언 순서라 항상 하나로 확정된다. */
     private static final Comparator<StockMaster> PRIORITY =
-        Comparator.<StockMaster>comparingInt(s -> s.getMarketCode().isOwnedBy(MasterSource.KIS) ? 0 : 1)
+        Comparator.<StockMaster>comparingInt(s -> baseRank(s.getMarketCode()))
             .thenComparingInt(s -> PREFERRED_COUNTRIES.contains(s.getCountryCode()) ? 0 : 1)
             .thenComparing(s -> s.getMarketCode().ordinal());
+
+    /** 0 = NH 가 시장을 늘리기 전부터 있던 시장과 {@code US}, 1 = NH 만 주는 시장 · 파일 밖 시장(KRX 금시장). */
+    private static int baseRank(StockMarket market) {
+        return market.isFileSourced() && market.getOwner() != MasterSource.NH ? 0 : 1;
+    }
 }

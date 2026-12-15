@@ -77,9 +77,9 @@ class NamuApiControllerTest {
     @Test
     @DisplayName("GET /namu/kr/quote · /namu/gb/quote — 공통 상세 묶음을 나무로 부르고 옛 칸 이름으로 낸다")
     void quotes() throws Exception {
-        QuoteDetail q = new QuoteDetail("005930", "KOSPI", "삼성전자", "KRW", "70000", "69500", null, null, null, "10",
+        QuoteDetail q = new QuoteDetail("005930", "KOSPI", null, "삼성전자", "KRW", "70000", "69500", null, null, null, "10",
                 null, null, SecuritiesMarketState.REGULAR, "t", false);
-        InstrumentInfo info = new InstrumentInfo("005930", "KOSPI", "삼성전자", "STOCK", "KRW", "전기전자", "19750611",
+        InstrumentInfo info = new InstrumentInfo("005930", "KOSPI", null, "삼성전자", "STOCK", "KRW", "전기전자", "19750611",
                 "100", "4000", null, List.of(new InstrumentWarning("VI", null, null, null)));
         given(marketService.getQuote(eq(1L), any(), eq(SecuritiesBroker.NAMU)))
                 .willReturn(new QuoteBundle(q, null, info));
@@ -132,6 +132,7 @@ class NamuApiControllerTest {
                 + ",S1,,";
         given(marketService.getPrices(anyLong(), any(), any())).willReturn(List.of(
                 new PriceQuote("S1", new BigDecimal("100"), "KRW", new BigDecimal("99"), "KOSPI",
+                    null,
                     SecuritiesMarketState.REGULAR, "2026-12-14T10:00:00+09:00", false)));
 
         mockMvc.perform(get("/api/v1/namu/prices").param("symbols", symbols))
@@ -199,7 +200,7 @@ class NamuApiControllerTest {
     void singlePrices() throws Exception {
         given(marketService.getPrices(eq(1L), eq(List.of(InstrumentRef.of("005930"))), eq(SecuritiesBroker.NAMU)))
                 .willReturn(List.of(new PriceQuote("005930", new BigDecimal("70000"), "KRW", new BigDecimal("69500"),
-                    "KOSPI", null, "2026-12-14T10:00:00+09:00", false)));
+                    "KOSPI", null, null, "2026-12-14T10:00:00+09:00", false)));
 
         mockMvc.perform(get("/api/v1/namu/kr/price").param("symbol", "005930").param("marketCode", "nxt"))
                 .andExpect(status().isOk())

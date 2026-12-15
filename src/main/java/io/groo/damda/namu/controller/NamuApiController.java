@@ -72,7 +72,7 @@ public class NamuApiController {
      * 국내주식 현재가. (옛 클라이언트용 — 경로는 PR5 에서 지운다. 화면은 {@code /kr/quote}.) 공통 캐시를 지난다.
      *
      * @param marketCode 나무 <b>거래소</b> 코드 — {@code KRX}(기본) · {@code NXT} · {@code UNT}.
-     *                   <b>{@code StockMarket.marketCode}({@code KOSPI}·{@code NAS} …)와 이름은 같지만 다른 어휘다.</b>
+     *                   <b>{@code StockMarket.marketCode}({@code KOSPI}·{@code US} …)와 이름은 같지만 다른 어휘다.</b>
      *                   모르는 값은 예전처럼 400 으로 거절한다. 시세는 <b>늘 KRX(정규시장)</b>로 받는다 — 공통 시세
      *                   캐시는 거래소를 나누지 않고, 이 값을 보내는 클라이언트가 없다(앱 저장소 메서드에만 인자가 있고
      *                   부르는 곳이 없다). 거래소별 시세가 필요해지면 그때 공통 DTO 에 거래소 칸을 더한다
