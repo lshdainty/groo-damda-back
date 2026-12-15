@@ -245,7 +245,7 @@ app:
   # 다 있어야 한다. 비밀 둘은 32자 이상 · env 로만.
   assistant:
     enabled: ${ASSISTANT_ENABLED:false}
-    # 챗봇 주소(안쪽 망). 예: http://damda-agent-dev:8712 — 13-③ 에서 정한다
+    # 챗봇 주소(안쪽 망 — dev 는 agent-dev-network, 운영은 agent-prod-network). 예: http://damda-agent-dev:8712
     agent-url: ${ASSISTANT_AGENT_URL:}
     # 백엔드 ↔ 챗봇 서비스 비밀. 챗봇의 DAMDA_AGENT_SERVICE_SECRET 과 같은 값
     service-secret: ${ASSISTANT_SERVICE_SECRET:}
