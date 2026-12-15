@@ -102,7 +102,7 @@ public class ExportServiceImpl implements ExportService {
         List<ExportApiDto.TypeCount> counts = new ArrayList<>();
         for (ExportType type : types) {
             long c = dataService.count(type, userRowId, range.start(), range.end());
-            counts.add(new ExportApiDto.TypeCount(type.slug(), type.displayName(), c));
+            counts.add(new ExportApiDto.TypeCount(type.slug(), c));
         }
         return new ExportApiDto.CountResponse(counts);
     }
@@ -118,7 +118,7 @@ public class ExportServiceImpl implements ExportService {
             int total = table.rows().size();
             List<List<String>> rows = table.rows().subList(0, Math.min(PREVIEW_LIMIT, total));
             tables.add(new ExportApiDto.PreviewTable(
-                type.slug(), type.displayName(), table.headers(), new ArrayList<>(rows), total));
+                type.slug(), table.columnKeys(), new ArrayList<>(rows), total));
         }
         return new ExportApiDto.PreviewResponse(tables);
     }

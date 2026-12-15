@@ -97,7 +97,7 @@ public final class ExportFileWriter {
     public static void writeExcel(OutputStream out, List<ExportTable> tables) throws IOException {
         try (SXSSFWorkbook wb = new SXSSFWorkbook(100)) {
             for (ExportTable table : tables) {
-                Sheet sheet = wb.createSheet(sheetName(table.type().displayName()));
+                Sheet sheet = wb.createSheet(sheetName(table.type().sheetName()));
                 Row header = sheet.createRow(0);
                 List<String> headers = table.headers();
                 for (int c = 0; c < headers.size(); c++) {

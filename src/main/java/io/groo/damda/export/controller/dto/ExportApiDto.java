@@ -39,8 +39,7 @@ public class ExportApiDto {
     ) {}
 
     public record TypeCount(
-        String type,        // ExportType.slug()
-        String displayName,
+        String type,        // ExportType.slug() — 화면이 이 키로 종류 이름을 번역한다
         long count
     ) {}
 
@@ -48,10 +47,13 @@ public class ExportApiDto {
         List<TypeCount> counts
     ) {}
 
+    /**
+     * 종별 미리보기 표. 화면은 {@code type}(slug) 으로 탭 이름을, {@code columns}(열 키) 로 표 머리를
+     * 번역해 그린다 — 서버는 화면 글을 내려주지 않는다.
+     */
     public record PreviewTable(
-        String type,        // ExportType.slug()
-        String displayName,
-        List<String> headers,
+        String type,          // ExportType.slug()
+        List<String> columns, // 열 키 — 행 셀과 같은 순서
         List<List<String>> rows,
         long totalCount
     ) {}

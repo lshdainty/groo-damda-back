@@ -94,7 +94,8 @@ class ExportServiceImplTest {
     }
 
     private ExportTable table(ExportType type, List<String> headers, List<List<String>> rows) {
-        return new ExportTable(type, headers, rows);
+        // 파일 writer 검증용 — 키는 머리 글 그대로 둔다(키 계약은 ExportDataServiceTest.ColumnKeys)
+        return new ExportTable(type, headers.stream().map(h -> new ExportColumn(h, h)).toList(), rows);
     }
 
     // ── describe: 파일명/Content-Type 계산(데이터 조회 없음) ─────────────────────
@@ -183,8 +184,8 @@ class ExportServiceImplTest {
             var res = sut.counts(countReq(ExportType.TODO, ExportType.EXPENSE), USER_ID);
 
             assertThat(res.counts()).containsExactly(
-                new ExportApiDto.TypeCount("expense", "거래 내역", 3L),
-                new ExportApiDto.TypeCount("todo", "할 일", 5L));
+                new ExportApiDto.TypeCount("expense", 3L),
+                new ExportApiDto.TypeCount("todo", 5L));
             // 소유권: 남의 데이터 조회 방지 — 조회 계층에 호출자 userRowId 를 그대로 전달.
             verify(dataService).count(eq(ExportType.EXPENSE), eq(USER_ID), eq(START), eq(END));
             verify(dataService).count(eq(ExportType.TODO), eq(USER_ID), eq(START), eq(END));
@@ -200,8 +201,8 @@ class ExportServiceImplTest {
             var res = sut.counts(countReq(ExportType.EXPENSE, ExportType.EXPENSE, ExportType.TODO), USER_ID);
 
             assertThat(res.counts()).containsExactly(
-                new ExportApiDto.TypeCount("expense", "거래 내역", 3L),
-                new ExportApiDto.TypeCount("todo", "할 일", 5L));
+                new ExportApiDto.TypeCount("expense", 3L),
+                new ExportApiDto.TypeCount("todo", 5L));
         }
     }
 
@@ -217,15 +218,15 @@ class ExportServiceImplTest {
             List<List<String>> rows = new ArrayList<>();
             for (int i = 0; i < 12; i++) rows.add(List.of("r" + i));
             given(dataService.buildTable(eq(ExportType.EXPENSE), eq(USER_ID), eq(START), eq(END), eq(false)))
-                .willReturn(table(ExportType.EXPENSE, List.of("행"), rows));
+                .willReturn(new ExportTable(ExportType.EXPENSE, List.of(new ExportColumn("date", "날짜")), rows));
 
             var res = sut.preview(previewReq(ExportType.EXPENSE), USER_ID);
 
             assertThat(res.tables()).hasSize(1);
             var pt = res.tables().get(0);
             assertThat(pt.type()).isEqualTo("expense");
-            assertThat(pt.displayName()).isEqualTo("거래 내역");
-            assertThat(pt.headers()).containsExactly("행");
+            // 화면은 type(slug) · columns(키) 로 번역한다 — 머리 글(날짜)은 파일에만 쓴다
+            assertThat(pt.columns()).containsExactly("date");
             assertThat(pt.rows()).hasSize(10);
             assertThat(pt.rows().get(0)).containsExactly("r0");
             assertThat(pt.rows().get(9)).containsExactly("r9");

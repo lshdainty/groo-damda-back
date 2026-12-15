@@ -34,6 +34,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -276,6 +277,47 @@ class ExportDataServiceTest {
 
             assertThat(t.rows()).extracting(r -> r.get(1) + ":" + r.get(3))
                 .containsExactly("8:200", "9:300");
+        }
+    }
+
+    // ── 열 키: 화면이 번역하는 안정된 키 + 파일 머리는 그대로 ──────────────────
+    @Nested
+    @DisplayName("열 키 — 화면 번역용 키, 파일 머리 글은 바꾸지 않는다")
+    class ColumnKeys {
+
+        /** 웹 translations.csv(export:section.column.*) · 앱(amount 열) 과 맞물린 계약. */
+        private static final Map<ExportType, List<String>> KEYS = Map.of(
+            ExportType.EXPENSE, List.of("date", "type", "category", "asset", "amount", "description",
+                "merchant", "paymentMethod", "refunded"),
+            ExportType.ASSET, List.of("assetName", "type", "balance", "currency", "institution", "memo",
+                "includedInTotal", "amountHidden"),
+            ExportType.BUDGET, List.of("year", "month", "category", "budgetAmount"),
+            ExportType.CATEGORY, List.of("categoryName", "type", "parentCategory", "sortOrder"),
+            ExportType.MEMO, List.of("title", "content", "pinned", "createdAt"),
+            ExportType.CALENDAR, List.of("title", "start", "end", "allDay", "type", "label", "calendar",
+                "location", "description"),
+            ExportType.TODO, List.of("title", "type", "status", "priority", "category", "dueDate",
+                "completedAt", "content"));
+
+        @Test
+        @DisplayName("7종 모두 — 열 키가 머리 글과 같은 수 · 같은 순서이고, 한글 없는 영문 키다")
+        void everyTypeHasAsciiKeysAlignedWithHeaders() {
+            for (ExportType type : ExportType.values()) {
+                ExportTable t = sutInSeoul().buildTable(type, USER_ID, START, END, false);
+
+                assertThat(t.columnKeys()).as(type.name()).containsExactlyElementsOf(KEYS.get(type));
+                assertThat(t.columnKeys()).as(type.name()).hasSameSizeAs(t.headers());
+                assertThat(t.columnKeys()).as(type.name()).allMatch(k -> k.matches("[a-z][A-Za-z]*"));
+            }
+        }
+
+        @Test
+        @DisplayName("거래 파일 머리는 한국어 그대로 — 담다 백업 가져오기(POREST)가 이 글로 열을 찾는다")
+        void expenseFileHeadersStayKorean() {
+            ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
+
+            assertThat(t.headers()).containsExactly("날짜", "유형", "카테고리", "자산", "금액", "설명",
+                "거래처", "결제수단", "환불");
         }
     }
 }

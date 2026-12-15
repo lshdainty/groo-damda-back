@@ -99,8 +99,10 @@ public class ExportDataService {
     private ExportTable expenseTable(Long userRowId, LocalDate start, LocalDate end, boolean mask) {
         // 환불된 거래도 **행으로는 싣는다** — 받아 간 자료가 화면과 달라지면 안 된다.
         // 다만 합계에는 안 들어가므로 그 사실을 칸으로 알려 준다(설계 5절).
-        List<String> headers = List.of("날짜", "유형", "카테고리", "자산", "금액", "설명",
-            "거래처", "결제수단", "환불");
+        List<ExportColumn> headers = List.of(col("date", "날짜"), col("type", "유형"),
+            col("category", "카테고리"), col("asset", "자산"), col("amount", "금액"),
+            col("description", "설명"), col("merchant", "거래처"), col("paymentMethod", "결제수단"),
+            col("refunded", "환불"));
         List<List<String>> rows = new ArrayList<>();
         expenseRepository.findByDateRange(userRowId, start, end).forEach(e -> {
             ExpenseServiceDto.ExpenseInfo i = ExpenseServiceDto.ExpenseInfo.from(e);
@@ -123,8 +125,9 @@ public class ExportDataService {
         // 내보내기는 화면 가리기를 따르지 않는다 — 본인이 받아 가는 자기 자료라
         // 금액을 그대로 싣고, 가릴지는 `mask` 옵션이 따로 정한다. "금액 숨김" 은
         // **그 자산을 화면에서 가려 뒀다는 사실**을 알려 주는 칸이다.
-        List<String> headers =
-                List.of("자산명", "유형", "잔액", "통화", "기관", "메모", "총자산 포함", "금액 숨김");
+        List<ExportColumn> headers = List.of(col("assetName", "자산명"), col("type", "유형"),
+            col("balance", "잔액"), col("currency", "통화"), col("institution", "기관"),
+            col("memo", "메모"), col("includedInTotal", "총자산 포함"), col("amountHidden", "금액 숨김"));
         List<List<String>> rows = new ArrayList<>();
         assetRepository.findByUser(userRowId).forEach(a -> {
             AssetServiceDto.AssetInfo i = AssetServiceDto.AssetInfo.from(a);
@@ -143,7 +146,8 @@ public class ExportDataService {
     }
 
     private ExportTable budgetTable(Long userRowId, LocalDate start, LocalDate end, boolean mask) {
-        List<String> headers = List.of("연도", "월", "카테고리", "예산액");
+        List<ExportColumn> headers = List.of(col("year", "연도"), col("month", "월"),
+            col("category", "카테고리"), col("budgetAmount", "예산액"));
         List<List<String>> rows = new ArrayList<>();
         YearMonth from = YearMonth.from(start);
         YearMonth to = YearMonth.from(end);
@@ -170,7 +174,8 @@ public class ExportDataService {
     }
 
     private ExportTable categoryTable(Long userRowId) {
-        List<String> headers = List.of("카테고리명", "유형", "상위 카테고리", "정렬순서");
+        List<ExportColumn> headers = List.of(col("categoryName", "카테고리명"), col("type", "유형"),
+            col("parentCategory", "상위 카테고리"), col("sortOrder", "정렬순서"));
         var categories = expenseCategoryRepository.findAllByUser(userRowId);
         Map<Long, String> nameById = new HashMap<>();
         categories.forEach(c -> nameById.put(c.getRowId(), c.getCategoryName()));
@@ -191,7 +196,8 @@ public class ExportDataService {
     }
 
     private ExportTable memoTable(Long userRowId) {
-        List<String> headers = List.of("제목", "내용", "고정", "생성일");
+        List<ExportColumn> headers = List.of(col("title", "제목"), col("content", "내용"),
+            col("pinned", "고정"), col("createdAt", "생성일"));
         List<List<String>> rows = new ArrayList<>();
         ZoneId zone = userClock.zoneOf(userRowId);
         memoRepository.findAllByUser(userRowId, null).forEach(m -> {
@@ -207,7 +213,9 @@ public class ExportDataService {
     }
 
     private ExportTable calendarTable(Long userRowId, LocalDate start, LocalDate end, boolean mask) {
-        List<String> headers = List.of("제목", "시작", "종료", "종일", "유형", "라벨", "캘린더", "장소", "설명");
+        List<ExportColumn> headers = List.of(col("title", "제목"), col("start", "시작"),
+            col("end", "종료"), col("allDay", "종일"), col("type", "유형"), col("label", "라벨"),
+            col("calendar", "캘린더"), col("location", "장소"), col("description", "설명"));
         LocalDateTime startDt = start.atStartOfDay();
         LocalDateTime endDt = end.atTime(LocalTime.MAX);
         List<List<String>> rows = new ArrayList<>();
@@ -229,7 +237,9 @@ public class ExportDataService {
     }
 
     private ExportTable todoTable(Long userRowId, LocalDate start, LocalDate end, boolean mask) {
-        List<String> headers = List.of("제목", "유형", "상태", "우선순위", "카테고리", "마감일", "완료일", "내용");
+        List<ExportColumn> headers = List.of(col("title", "제목"), col("type", "유형"),
+            col("status", "상태"), col("priority", "우선순위"), col("category", "카테고리"),
+            col("dueDate", "마감일"), col("completedAt", "완료일"), col("content", "내용"));
         List<List<String>> rows = new ArrayList<>();
         ZoneId zone = userClock.zoneOf(userRowId);
         todoRepository.findByUserAndDueDateBetween(userRowId, start, end).forEach(t -> {
@@ -249,6 +259,11 @@ public class ExportDataService {
     }
 
     // ── 셀 헬퍼 ──────────────────────────────────────────────
+
+    /** 열 — 키는 화면 번역용(바꾸지 않는다), 글은 파일 머리(가져오기가 이 글로 열을 찾는다). */
+    private static ExportColumn col(String key, String label) {
+        return new ExportColumn(key, label);
+    }
 
     private static String cell(Object o) {
         if (o == null) return "";
