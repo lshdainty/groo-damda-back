@@ -150,7 +150,7 @@ pipeline {
                     # 운영 백엔드 포트에 nginx 를 거치지 않고 닿는다(보안 점검 INF-6). loki · prometheus 는 두 망에 모두 있다.
                     docker network connect monitoring-dev-network ${CONTAINER_NAME}-dev || true
                     # 담다 챗봇 중계 망(13-③) — 챗봇(damda-agent-dev)은 이 망에만 문을 연다. 백엔드 · redis-dev · 챗봇만 붙는다.
-                    # 망이 아직 없으면(서버 준비 전) 건너뛴다. 운영에는 붙이지 않는다(챗봇은 dev 까지).
+                    # 망이 아직 없으면(서버 준비 전) 건너뛴다. 운영은 아래 운영 단계에서 agent-prod-network 에 따로 붙는다.
                     docker network connect agent-dev-network ${CONTAINER_NAME}-dev 2>/dev/null || true
 
                     # 헬스 게이트 — HEALTHCHECK 가 healthy 가 될 때까지 대기, 못 뜨면 배포 실패
@@ -211,6 +211,19 @@ pipeline {
                     # 개발과 운영은 서로 다른 모니터링 망에 붙는다 — 한 망에 같이 두면 개발 백엔드가
                     # 운영 백엔드 포트에 nginx 를 거치지 않고 닿는다(보안 점검 INF-6). loki · prometheus 는 두 망에 모두 있다.
                     docker network connect monitoring-prod-network ${CONTAINER_NAME}-prod || true
+                    # 담다 챗봇 중계 망(운영) — 운영 챗봇은 이 망에만 문을 연다. 백엔드 · 운영 redis · 챗봇만 붙는다.
+                    # 챗봇은 부가 기능이라 어느 경우에도 배포를 실패시키지 않는다(챗봇 때문에 담다가 안 뜨면 안 된다).
+                    # 대신 결과를 로그에 한 줄씩 남긴다 — 망이 없을 때(챗봇 켜기 전)와 망은 있는데 연결이 실패했을 때를 구분.
+                    # 꺼진 채 배포한 같은 태그를, 망을 만든 뒤 다시 배포하면 붙는다.
+                    if docker network inspect agent-prod-network >/dev/null 2>&1; then
+                        if docker network connect agent-prod-network ${CONTAINER_NAME}-prod; then
+                            echo "[agent-prod-network] 연결됨"
+                        else
+                            echo "[agent-prod-network] 경고: 망은 있는데 연결 실패 — 챗봇 중계가 닿지 않는다(배포는 계속)"
+                        fi
+                    else
+                        echo "[agent-prod-network] 망 없음 — 챗봇 중계 망 연결을 건너뛴다(배포는 계속)"
+                    fi
 
                     # 헬스 게이트 — HEALTHCHECK 가 healthy 가 될 때까지 대기, 못 뜨면 배포 실패
                     st=starting
