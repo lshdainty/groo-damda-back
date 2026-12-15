@@ -1,6 +1,7 @@
 package io.groo.damda.stock.client.parser;
 
 import io.groo.damda.stock.client.dto.InstrumentRecord;
+import io.groo.damda.stock.client.dto.ParsedMasterFile;
 import io.groo.damda.stock.type.MasterFile;
 
 import java.util.List;
@@ -31,4 +32,11 @@ public interface InstrumentMasterParser {
 
     /** 원본 바이트를 그대로 받는다 — 문자열로 먼저 바꾸면 고정폭 바이트 경계가 깨진다. */
     List<InstrumentRecord> parse(MasterFile file, byte[] raw);
+
+    /**
+     * {@link #parse} 결과에 <b>원천 레코드</b>(파일의 전 행 · 전 필드)를 함께 돌려준다.
+     *
+     * <p>{@code instruments} 는 {@link #parse} 와 같다 — 종목 마스터 동기화는 이 호출로 바뀌어도 동작이 같다.
+     */
+    ParsedMasterFile parseFull(MasterFile file, byte[] raw);
 }

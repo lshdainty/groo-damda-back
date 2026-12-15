@@ -43,7 +43,10 @@ public final class FixedWidthLayout {
         for (int i = 0; i < nameThenLength.length; i += 2) {
             String name = (String) nameThenLength[i];
             int length = (Integer) nameThenLength[i + 1];
-            fields.put(name, new int[]{offset, length});
+            // 이름이 겹치면 앞 필드가 맵에서 덮여 사라진다 — 길이 합은 맞는데 필드 하나가 조용히 빠진다.
+            if (fields.put(name, new int[]{offset, length}) != null) {
+                throw new IllegalArgumentException("필드 이름 중복: " + name);
+            }
             offset += length;
         }
         if (offset != declaredRecordSize) {
@@ -78,6 +81,36 @@ public final class FixedWidthLayout {
             throw new IllegalArgumentException("레이아웃에 없는 필드: " + field);
         }
         return stripTrailing(new String(record, pos[0], pos[1], CP949));
+    }
+
+    /**
+     * 레코드의 전 필드를 선언 순서대로 꺼낸다({@link #read} 와 같은 규칙 — 우측 공백만 지운다).
+     *
+     * <p>원천 보관({@code stock_master_source.payload})용이다. 파서가 쓰는 몇 필드만이 아니라
+     * 레코드 전체를 남겨야 나중에 다른 필드가 필요해져도 파일을 다시 받지 않고 꺼낼 수 있다.
+     */
+    public Map<String, String> readAll(byte[] record) {
+        Map<String, String> values = new LinkedHashMap<>();
+        for (String field : fields.keySet()) {
+            values.put(field, read(record, field));
+        }
+        return values;
+    }
+
+    /**
+     * 문자열을 필드 길이(<b>문자</b> 단위)로 잘라 전 필드를 선언 순서대로 꺼낸다. 값은 앞뒤 공백을 지운다.
+     *
+     * <p>KIS 국내 {@code .mst} 의 고정영역(tail)용이다. KIS 는 행 단위 포맷이라 한글명이 낀 앞부분을 떼고 나면
+     * tail 은 ASCII 뿐이어서 문자 = 바이트다(실측 전 행). 길이가 모자라면 빈 값으로 채운다.
+     */
+    public Map<String, String> readAll(String text) {
+        Map<String, String> values = new LinkedHashMap<>();
+        for (Map.Entry<String, int[]> e : fields.entrySet()) {
+            int start = Math.min(e.getValue()[0], text.length());
+            int end = Math.min(start + e.getValue()[1], text.length());
+            values.put(e.getKey(), text.substring(start, end).trim());
+        }
+        return values;
     }
 
     /** 레코드에서 필드를 꺼내되 비어 있으면 null. */

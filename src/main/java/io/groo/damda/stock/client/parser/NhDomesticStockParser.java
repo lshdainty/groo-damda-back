@@ -1,6 +1,7 @@
 package io.groo.damda.stock.client.parser;
 
 import io.groo.damda.stock.client.dto.InstrumentRecord;
+import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterFileFormat;
 import io.groo.damda.stock.type.StockMarket;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * NH 국내 주식({@code m_new_stock.mst}) — 237바이트 고정 레코드.
@@ -20,6 +22,9 @@ import java.util.List;
  * 4,301 = NH 전량, KIS 만 195건) NH 로 종목 수를 늘릴 일이 없다. 대신 KIS 가 안 주는
  * {@code nxt_yn}(NXT 거래 가능 여부)이 여기 있고, 그게 나무 국내시세 호출의
  * {@code market_cd}(KRX/NXT/UNT)를 정하는 유일한 근거다.
+ *
+ * <p>원천 레코드에는 {@code .h} 의 39필드 전부(LF 종단자만 빼고)를 담는다. 시장구분이 1/4/A 가 아닌 행도
+ * 원천에는 남는다 — 종목 레코드만 안 만든다.
  */
 @Component
 public class NhDomesticStockParser extends AbstractMasterFileParser {
@@ -30,29 +35,34 @@ public class NhDomesticStockParser extends AbstractMasterFileParser {
     }
 
     @Override
-    protected List<InstrumentRecord> parseRecords(MasterFile file, byte[] raw, Counters counters) {
+    protected List<ParsedRow> parseRows(MasterFile file, byte[] raw, Counters counters) {
         FixedWidthLayout layout = NhMasterLayouts.DOMESTIC_STOCK;
-        List<InstrumentRecord> records = new ArrayList<>();
+        List<ParsedRow> rows = new ArrayList<>();
 
         for (byte[] record : records(file, raw, layout.recordSize())) {
-            String symbol = layout.read(record, "sCode").trim();
-            // 종목명 선두 1바이트는 지수 마커(* KOSPI200 / # 코스닥150)다. 붙은 채로 두면 검색이 안 맞는다.
-            String nameKr = stripIndexMarker(layout.read(record, "sKorName"));
-            String nameEn = stripIndexMarker(layout.read(record, "sEngName"));
-            StockMarket market = market(layout.read(record, "sMarket"));
-
-            if (symbol.isEmpty() || nameKr.isEmpty() || market == null) {
+            Map<String, String> fields = NhMasterLayouts.payloadOf(layout, record);
+            String symbol = fields.get("sCode").trim();
+            if (symbol.isEmpty()) {
                 counters.skip();
                 continue;
             }
-            records.add(new InstrumentRecord(
-                market, symbol, null, null, nameKr, emptyToNull(nameEn),
-                securityType(layout.read(record, "sMarket")), "KRW",
-                null,
-                "Y".equals(layout.read(record, "nxt_yn")),
-                null));
+            String marketFlag = fields.get("sMarket");
+            // 종목명 선두 1바이트는 지수 마커(* KOSPI200 / # 코스닥150)다. 붙은 채로 두면 검색이 안 맞는다.
+            String nameKr = stripIndexMarker(fields.get("sKorName"));
+            String nameEn = stripIndexMarker(fields.get("sEngName"));
+            SourceRecord source = new SourceRecord(marketFlag, symbol, null, nameKr, nameEn, null, "KRW", fields);
+
+            StockMarket market = market(marketFlag);
+            InstrumentRecord instrument = nameKr.isEmpty() || market == null ? null
+                : new InstrumentRecord(
+                    market, symbol, null, null, nameKr, emptyToNull(nameEn),
+                    securityType(marketFlag), "KRW",
+                    null,
+                    "Y".equals(fields.get("nxt_yn")),
+                    null);
+            rows.add(new ParsedRow(source, instrument));
         }
-        return records;
+        return rows;
     }
 
     /** 시장구분 1:코스피 4:코스닥 A:ETN. ETN 은 코스피 상장이라 KOSPI 로 본다. */

@@ -6,6 +6,7 @@ import io.groo.damda.stock.domain.QStockMaster;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.type.StockMarket;
 import com.querydsl.core.BooleanBuilder;
+import com.querydsl.core.Tuple;
 import com.querydsl.core.types.OrderSpecifier;
 import com.querydsl.core.types.dsl.CaseBuilder;
 import com.querydsl.core.types.dsl.NumberExpression;
@@ -126,6 +127,28 @@ public class StockMasterQueryDslRepository implements StockMasterRepository {
                 .and(stockMaster.isDeleted.eq(YNType.N))
                 .and(stockMaster.isActive.eq(YNType.Y)))
             .fetch();
+    }
+
+    @Override
+    public List<MatchKey> findAllActiveMatchKeysByCountryCodeIn(Collection<String> countryCodes) {
+        if (countryCodes == null || countryCodes.isEmpty()) {
+            return List.of();
+        }
+        List<Tuple> rows = queryFactory
+            .select(stockMaster.rowId, stockMaster.countryCode, stockMaster.marketCode, stockMaster.symbol,
+                stockMaster.securityType, stockMaster.source)
+            .from(stockMaster)
+            .where(stockMaster.countryCode.in(countryCodes)
+                .and(stockMaster.isDeleted.eq(YNType.N))
+                .and(stockMaster.isActive.eq(YNType.Y)))
+            .fetch();
+        List<MatchKey> keys = new ArrayList<>(rows.size());
+        for (Tuple row : rows) {
+            keys.add(new MatchKey(row.get(stockMaster.rowId), row.get(stockMaster.countryCode),
+                row.get(stockMaster.marketCode), row.get(stockMaster.symbol),
+                row.get(stockMaster.securityType), row.get(stockMaster.source)));
+        }
+        return keys;
     }
 
     @Override
