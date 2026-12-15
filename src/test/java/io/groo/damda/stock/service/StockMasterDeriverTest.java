@@ -124,8 +124,15 @@ class StockMasterDeriverTest {
     }
 
     private StockMasterSource source(MasterFile file, String symbol) {
-        return sourceRepository.findAllByMasterFile(file).stream()
+        return sources(file).stream()
             .filter(s -> s.getSourceSymbol().equals(symbol)).findFirst().orElseThrow();
+    }
+
+    private List<StockMasterSource> sources(MasterFile file) {
+        return em.getEntityManager()
+            .createQuery("select s from StockMasterSource s where s.masterFile = :file", StockMasterSource.class)
+            .setParameter("file", file)
+            .getResultList();
     }
 
     private StockMasterDeriveResult derive() {
@@ -224,7 +231,7 @@ class StockMasterDeriverTest {
         assertThat(nhAapl.getStockMasterRowId()).isEqualTo(aapl.getRowId());
         assertThat(source(MasterFile.NH_OVERSEAS, "BRK.B").getStockMasterRowId())
             .isEqualTo(master(StockMarket.US, "BRK/B").getRowId());
-        assertThat(sourceRepository.findAllByMasterFile(MasterFile.NH_OVERSEAS))
+        assertThat(sources(MasterFile.NH_OVERSEAS))
             .allSatisfy(s -> assertThat(s.getMatchStatus()).isEqualTo(SourceMatchStatus.CREATED));
     }
 

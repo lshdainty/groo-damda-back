@@ -37,9 +37,12 @@ pipeline {
         // Jenkins 전역 변수 BACKEND_MEM_LIMIT_PROD · BACKEND_MEM_LIMIT_DEV 로 덮어쓴다(예: 2048m).
         MEM_LIMIT_PROD = "${env.BACKEND_MEM_LIMIT_PROD ?: '1536m'}"
         MEM_LIMIT_DEV = "${env.BACKEND_MEM_LIMIT_DEV ?: '1024m'}"
-        // JVM 옵션 — 힙을 컨테이너 한도의 70%로 잡고, OOM 이면 바로 죽어 --restart 정책으로 다시 뜨게 한다
-        // (OOM 뒤 반쯤 살아 응답 없이 버티는 것을 막는다). 전역 변수 BACKEND_JAVA_TOOL_OPTIONS 로 덮어쓴다.
-        JVM_TOOL_OPTS = "${env.BACKEND_JAVA_TOOL_OPTIONS ?: '-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError'}"
+        // JVM 옵션 — 힙을 컨테이너 한도의 일정 비율로 잡고, OOM 이면 바로 죽어 --restart 정책으로 다시 뜨게 한다
+        // (OOM 뒤 반쯤 살아 응답 없이 버티는 것을 막는다). 전역 변수 BACKEND_JAVA_TOOL_OPTIONS(운영) ·
+        // BACKEND_JAVA_TOOL_OPTIONS_DEV(개발) 로 덮어쓴다.
+        JVM_TOOL_OPTS_PROD = "${env.BACKEND_JAVA_TOOL_OPTIONS ?: '-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError'}"
+        // 개발은 60%. 한도 1024m 에서 70%면 힙 717 + 힙 밖 239 + 그 밖 약 90 이 한도를 넘어 커널이 먼저 죽인다.
+        JVM_TOOL_OPTS_DEV = "${env.BACKEND_JAVA_TOOL_OPTIONS_DEV ?: '-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError'}"
         CONTAINER_NAME = "desk-backend"
     }
     stages {
@@ -51,14 +54,16 @@ pipeline {
                         error "운영 배포는 릴리즈 태그(vX.Y.Z)만 허용됩니다. 선택된 값: ${params.GIT_REF}"
                     }
                     // 메모리 · JVM 옵션은 전역 변수로 덮어쓸 수 있어 셸에 들어가기 전에 모양을 본다.
-                    // 셸에는 환경변수("$MEM_LIMIT_*" · "$JVM_TOOL_OPTS")로만 넘긴다(SUP-2 와 같은 방식).
+                    // 셸에는 환경변수("$MEM_LIMIT_*" · "$JVM_TOOL_OPTS_*")로만 넘긴다(SUP-2 와 같은 방식).
                     [env.MEM_LIMIT_PROD, env.MEM_LIMIT_DEV].each { v ->
                         if (!(v ==~ /[0-9]+[kmg]/)) {
                             error "메모리 상한 형식이 아닙니다(예: 1536m): '${v}'"
                         }
                     }
-                    if (!(env.JVM_TOOL_OPTS ==~ /[A-Za-z0-9 =+:.,_%\/-]*/)) {
-                        error "JVM 옵션에 허용되지 않는 문자가 있습니다: '${env.JVM_TOOL_OPTS}'"
+                    [env.JVM_TOOL_OPTS_PROD, env.JVM_TOOL_OPTS_DEV].each { v ->
+                        if (!(v ==~ /[A-Za-z0-9 =+:.,_%\/-]*/)) {
+                            error "JVM 옵션에 허용되지 않는 문자가 있습니다: '${v}'"
+                        }
                     }
                 }
             }
@@ -142,7 +147,7 @@ pipeline {
                         -e SPRING_PROFILES_ACTIVE=dev \
                         -e LOKI_URL=${env.LOKI_URL} \
                         -e APP_VERSION="\$APP_VERSION" \
-                        -e JAVA_TOOL_OPTIONS="\$JVM_TOOL_OPTS" \
+                        -e JAVA_TOOL_OPTIONS="\$JVM_TOOL_OPTS_DEV" \
                         ${IMAGE_NAME}:"\$APP_VERSION"
 
                     # 모니터링 망 추가 연결 — prometheus 스크레이프·loki 로그 (DB 망과 분리).
@@ -204,7 +209,7 @@ pipeline {
                         -e SPRING_PROFILES_ACTIVE=prod \
                         -e LOKI_URL=${env.LOKI_URL} \
                         -e APP_VERSION="\$APP_VERSION" \
-                        -e JAVA_TOOL_OPTIONS="\$JVM_TOOL_OPTS" \
+                        -e JAVA_TOOL_OPTIONS="\$JVM_TOOL_OPTS_PROD" \
                         ${IMAGE_NAME}:"\$APP_VERSION"
 
                     # 모니터링 망 추가 연결 — prometheus 스크레이프·loki 로그 (DB 망과 분리).

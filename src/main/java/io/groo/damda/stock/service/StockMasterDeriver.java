@@ -32,15 +32,16 @@ public class StockMasterDeriver {
 
     private static final ObjectMapper JSON = JsonMapper.builder().build();
 
+    /** 원천을 이만큼씩 나눠 읽는다(rowId 키셋). */
+    static final int READ_CHUNK_SIZE = 2_000;
+
     private final StockMasterSourceRepository sourceRepository;
     private final StockMasterDerivationWriter writer;
 
     public StockMasterDeriveResult derive() {
         List<SourceFact> facts = new ArrayList<>();
         for (MasterFile file : MasterFile.values()) {
-            for (StockMasterSourceRepository.SourceRow row : sourceRepository.findActiveRows(file)) {
-                facts.add(SourceFact.of(row, JSON));
-            }
+            readFacts(file, facts);
         }
         if (facts.isEmpty()) {
             // 원천이 통째로 비면 전 종목이 비활성이 된다 — 원천 쪽 사고로 보고 손대지 않는다.
@@ -92,5 +93,23 @@ public class StockMasterDeriver {
         log.info("종목 마스터 파생 완료 — 원천={}건, 추가={}, 수정={}, 비활성={}, 그대로={}, 묶지못한원천={}, 실패시장={}",
             facts.size(), inserted, updated, deactivated, unchanged, ignored, failed);
         return result;
+    }
+
+    /**
+     * 파일 하나의 활성 원천을 {@link #READ_CHUNK_SIZE} 건씩 rowId 키셋으로 읽어 {@link SourceFact} 로 바꾼다.
+     * 덩어리마다 payload 원문은 바로 버린다 — 한 파일의 payload(수 MB)를 한꺼번에 들고 있지 않으려고.
+     */
+    void readFacts(MasterFile file, List<SourceFact> facts) {
+        Long after = null;
+        while (true) {
+            List<StockMasterSourceRepository.SourceRow> rows = sourceRepository.findActiveRows(file, after, READ_CHUNK_SIZE);
+            for (StockMasterSourceRepository.SourceRow row : rows) {
+                facts.add(SourceFact.of(row, JSON));
+            }
+            if (rows.size() < READ_CHUNK_SIZE) {
+                return;
+            }
+            after = rows.getLast().rowId();
+        }
     }
 }

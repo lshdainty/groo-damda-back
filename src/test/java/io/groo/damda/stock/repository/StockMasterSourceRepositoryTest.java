@@ -1,5 +1,6 @@
 package io.groo.damda.stock.repository;
 
+import io.groo.core.type.YNType;
 import io.groo.damda.common.config.QueryDslConfig;
 import io.groo.damda.common.config.database.JpaAuditingConfig;
 import io.groo.damda.common.config.database.LoginUserAuditorAware;
@@ -9,6 +10,7 @@ import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.domain.StockMasterSource;
 import io.groo.damda.stock.repository.StockMasterRepository.MatchKey;
 import io.groo.damda.stock.repository.StockMasterSourceRepository.StatusCount;
+import io.groo.damda.stock.repository.StockMasterSourceRepository.SyncState;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.SourceMatchStatus;
@@ -22,6 +24,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -56,19 +59,69 @@ class StockMasterSourceRepositoryTest {
     }
 
     @Test
-    @DisplayName("파일 단위 조회 · 전체 수")
-    void findsByFile() {
-        persist(MasterFile.KIS_NAS, "NAS", "AAPL", SourceMatchStatus.MATCHED, TODAY);
+    @DisplayName("대조용 투영 — 그 파일의 행을 비활성 · 삭제분까지 payload 없이, 전체 수")
+    void findsSyncStatesByFile() {
+        StockMasterSource aapl = persist(MasterFile.KIS_NAS, "NAS", "AAPL", SourceMatchStatus.MATCHED, TODAY);
+        StockMasterSource gone = persist(MasterFile.KIS_NAS, "NAS", "BRK.B", SourceMatchStatus.UNMATCHED, TODAY);
+        gone.deactivate();
+        StockMasterSource deleted = persist(MasterFile.KIS_NAS, "NAS", "DEL", SourceMatchStatus.UNMATCHED, TODAY);
+        ReflectionTestUtils.setField(deleted, "isDeleted", YNType.Y);
         persist(MasterFile.NH_OVERSEAS, "NQQ", "AAPL", SourceMatchStatus.MATCHED, TODAY);
         em.flush();
         em.clear();
 
-        assertThat(repository.findAllByMasterFile(MasterFile.KIS_NAS))
-            .singleElement().satisfies(s -> {
-                assertThat(s.getSource()).isEqualTo(MasterSource.KIS);
-                assertThat(s.getPayload()).isEqualTo("{\"Symbol\":\"AAPL\"}");
+        assertThat(repository.findSyncStates(MasterFile.KIS_NAS))
+            .extracting(SyncState::rowId, SyncState::key, SyncState::matchSymbol, SyncState::payloadHash,
+                SyncState::matchStatus, SyncState::active, SyncState::deleted)
+            .containsExactlyInAnyOrder(
+                tuple(aapl.getRowId(), "NAS:AAPL", "AAPL", "h".repeat(64), SourceMatchStatus.MATCHED, true, false),
+                tuple(gone.getRowId(), "NAS:BRK.B", "BRK/B", "h".repeat(64), SourceMatchStatus.UNMATCHED, false, false),
+                tuple(deleted.getRowId(), "NAS:DEL", "DEL", "h".repeat(64), SourceMatchStatus.UNMATCHED, true, true));
+        assertThat(repository.countAll()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("id 로 엔티티 읽기 · 고친 엔티티만 내려 보내고 떼어내기")
+    void findsByRowIdsAndDetaches() {
+        StockMasterSource a = persist(MasterFile.KIS_NAS, "NAS", "A", SourceMatchStatus.MATCHED, TODAY);
+        StockMasterSource b = persist(MasterFile.KIS_NAS, "NAS", "B", SourceMatchStatus.MATCHED, TODAY);
+        StockMasterSource c = persist(MasterFile.KIS_NAS, "NAS", "C", SourceMatchStatus.MATCHED, TODAY);
+        em.flush();
+        em.clear();
+
+        List<StockMasterSource> loaded = repository.findAllByRowIdIn(List.of(a.getRowId(), c.getRowId()));
+        assertThat(loaded).extracting(StockMasterSource::getSourceSymbol).containsExactlyInAnyOrder("A", "C");
+        assertThat(repository.findAllByRowIdIn(List.of())).isEmpty();
+
+        StockMasterSource other = em.find(StockMasterSource.class, b.getRowId());
+        loaded.forEach(StockMasterSource::deactivate);
+        repository.flushAndDetach(loaded);
+
+        assertThat(loaded).noneMatch(em.getEntityManager()::contains);
+        assertThat(em.getEntityManager().contains(other)).isTrue(); // 다른 엔티티는 그대로 붙어 있다
+        em.clear();
+        assertThat(em.find(StockMasterSource.class, a.getRowId()).isActive()).isFalse();
+        assertThat(em.find(StockMasterSource.class, b.getRowId()).isActive()).isTrue();
+    }
+
+    @Test
+    @DisplayName("활성 원천 키셋 읽기 — rowId 다음부터 오름차순 limit 건, 비활성 · 삭제 · 다른 파일은 뺀다")
+    void readsActiveRowsByKeyset() {
+        StockMasterSource a = persist(MasterFile.KIS_NAS, "NAS", "A", SourceMatchStatus.MATCHED, TODAY);
+        persist(MasterFile.KIS_NAS, "NAS", "OFF", SourceMatchStatus.MATCHED, TODAY).deactivate();
+        StockMasterSource b = persist(MasterFile.KIS_NAS, "NAS", "B", SourceMatchStatus.MATCHED, TODAY);
+        persist(MasterFile.KIS_NYS, "NYS", "X", SourceMatchStatus.MATCHED, TODAY);
+        StockMasterSource c = persist(MasterFile.KIS_NAS, "NAS", "C", SourceMatchStatus.MATCHED, TODAY);
+        em.flush();
+        em.clear();
+
+        assertThat(repository.findActiveRows(MasterFile.KIS_NAS, null, 2))
+            .extracting(StockMasterSourceRepository.SourceRow::rowId).containsExactly(a.getRowId(), b.getRowId());
+        assertThat(repository.findActiveRows(MasterFile.KIS_NAS, b.getRowId(), 2))
+            .singleElement().satisfies(r -> {
+                assertThat(r.rowId()).isEqualTo(c.getRowId());
+                assertThat(r.payload()).isEqualTo("{\"Symbol\":\"C\"}");
             });
-        assertThat(repository.countAll()).isEqualTo(2);
     }
 
     @Test

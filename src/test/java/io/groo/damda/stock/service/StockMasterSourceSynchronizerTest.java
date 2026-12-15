@@ -7,6 +7,7 @@ import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.repository.StockMasterRepository.MatchKey;
 import io.groo.damda.stock.repository.StockMasterSourceRepository;
 import io.groo.damda.stock.repository.StockMasterSourceRepository.StatusCount;
+import io.groo.damda.stock.repository.StockMasterSourceRepository.SyncState;
 import io.groo.damda.stock.service.dto.StockMasterSourceSyncResult;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterSource;
@@ -26,6 +27,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -86,6 +89,19 @@ class StockMasterSourceSynchronizerTest {
         return "{\"Symbol\":\"" + record.sourceSymbol() + "\",\"English name\":\"" + record.nameEn() + "\"}";
     }
 
+    /** 기존 행 — 대조는 투영으로, 고칠 행은 id 로 엔티티를 읽는다. */
+    private void givenStored(StockMasterSource... rows) {
+        List<SyncState> states = Arrays.stream(rows)
+            .map(r -> new SyncState(r.getRowId(), r.getSourceMarket(), r.getSourceSymbol(), r.getMatchSymbol(),
+                r.getPayloadHash(), r.getStockMasterRowId(), r.getMatchStatus(), r.isActive(), r.isDeleted()))
+            .toList();
+        given(sourceRepository.findSyncStates(MasterFile.KIS_NAS)).willReturn(states);
+        lenient().when(sourceRepository.findAllByRowIdIn(anyCollection())).thenAnswer(inv -> {
+            Collection<?> ids = inv.getArgument(0);
+            return Arrays.stream(rows).filter(r -> ids.contains(r.getRowId())).toList();
+        });
+    }
+
     private void givenMaster(MatchKey... keys) {
         given(stockMasterRepository.findAllActiveMatchKeysByCountryCodeIn(anyCollection())).willReturn(List.of(keys));
     }
@@ -94,7 +110,7 @@ class StockMasterSourceSynchronizerTest {
     @DisplayName("처음 보는 레코드는 넣는다 — 대사 결과 · 정규화 심볼 · payload JSON · 오늘 날짜와 함께")
     void insertsNew() {
         givenMaster(aapl);
-        given(sourceRepository.findAllByMasterFile(MasterFile.KIS_NAS)).willReturn(List.of());
+        givenStored();
 
         StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS,
             List.of(record("AAPL", "APPLE INC"), record("ZZZZ", "NOBODY")), true);
@@ -124,7 +140,7 @@ class StockMasterSourceSynchronizerTest {
         SourceRecord apple = record("AAPL", "APPLE INC");
         StockMasterSource row = stored(apple, 100L, SourceMatchStatus.MATCHED);
         givenMaster(aapl);
-        given(sourceRepository.findAllByMasterFile(MasterFile.KIS_NAS)).willReturn(List.of(row));
+        givenStored(row);
 
         StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple), true);
 
@@ -140,7 +156,7 @@ class StockMasterSourceSynchronizerTest {
     void withoutShadowMatchKeepsStoredMatch() {
         SourceRecord apple = record("AAPL", "APPLE INC");
         StockMasterSource row = stored(apple, 100L, SourceMatchStatus.CREATED);
-        given(sourceRepository.findAllByMasterFile(MasterFile.KIS_NAS)).willReturn(List.of(row));
+        givenStored(row);
 
         StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS,
             List.of(apple, record("MSFT", "MICROSOFT")), false);
@@ -162,7 +178,7 @@ class StockMasterSourceSynchronizerTest {
     void updatesOnHashChange() {
         StockMasterSource row = stored(record("AAPL", "APPLE INC"), 100L, SourceMatchStatus.MATCHED);
         givenMaster(aapl);
-        given(sourceRepository.findAllByMasterFile(MasterFile.KIS_NAS)).willReturn(List.of(row));
+        givenStored(row);
 
         StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(record("AAPL", "APPLE INC.")), true);
 
@@ -178,7 +194,7 @@ class StockMasterSourceSynchronizerTest {
         SourceRecord apple = record("AAPL", "APPLE INC");
         StockMasterSource row = stored(apple, null, SourceMatchStatus.UNMATCHED);
         givenMaster(aapl);
-        given(sourceRepository.findAllByMasterFile(MasterFile.KIS_NAS)).willReturn(List.of(row));
+        givenStored(row);
 
         StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple), true);
 
@@ -195,7 +211,7 @@ class StockMasterSourceSynchronizerTest {
         StockMasterSource appleRow = stored(apple, 100L, SourceMatchStatus.MATCHED);
         StockMasterSource goneRow = stored(gone, null, SourceMatchStatus.UNMATCHED);
         givenMaster(aapl);
-        given(sourceRepository.findAllByMasterFile(MasterFile.KIS_NAS)).willReturn(List.of(appleRow, goneRow));
+        givenStored(appleRow, goneRow);
 
         StockMasterSourceSyncResult first = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple), true);
 
@@ -203,6 +219,7 @@ class StockMasterSourceSynchronizerTest {
         assertThat(goneRow.isActive()).isFalse();
         assertThat(goneRow.getLastSeenDate()).isEqualTo(YESTERDAY);
 
+        givenStored(appleRow, goneRow); // 다음 날 — 비활성으로 내려간 상태를 다시 읽는다
         StockMasterSourceSyncResult second = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple, gone), true);
 
         assertThat(second.updated()).isEqualTo(1);
@@ -218,7 +235,7 @@ class StockMasterSourceSynchronizerTest {
         StockMasterSource deleted = stored(record("AAPL", "APPLE INC"), 100L, SourceMatchStatus.MATCHED);
         ReflectionTestUtils.setField(deleted, "isDeleted", io.groo.core.type.YNType.Y);
         givenMaster(aapl);
-        given(sourceRepository.findAllByMasterFile(MasterFile.KIS_NAS)).willReturn(List.of(deleted));
+        givenStored(deleted);
 
         StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple), true);
 
