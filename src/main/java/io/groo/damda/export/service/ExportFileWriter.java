@@ -35,7 +35,7 @@ public final class ExportFileWriter {
         Writer w = new OutputStreamWriter(out, StandardCharsets.UTF_8);
         w.write('﻿'); // BOM — Excel 한글 깨짐 방지
         writeCsvRow(w, table.headers());
-        for (List<String> row : table.rows()) {
+        for (List<String> row : table.fileRows()) {
             writeCsvRow(w, row);
         }
         w.flush();
@@ -82,7 +82,7 @@ public final class ExportFileWriter {
     public static void writeJson(OutputStream out, ExportTable table) throws IOException {
         List<Map<String, String>> records = new ArrayList<>();
         List<String> headers = table.headers();
-        for (List<String> row : table.rows()) {
+        for (List<String> row : table.fileRows()) {
             Map<String, String> obj = new LinkedHashMap<>();
             for (int i = 0; i < headers.size(); i++) {
                 obj.put(headers.get(i), i < row.size() ? row.get(i) : "");
@@ -105,7 +105,7 @@ public final class ExportFileWriter {
                     cell.setCellValue(headers.get(c));
                 }
                 int r = 1;
-                for (List<String> row : table.rows()) {
+                for (List<String> row : table.fileRows()) {
                     Row xr = sheet.createRow(r++);
                     for (int c = 0; c < row.size(); c++) {
                         xr.createCell(c).setCellValue(row.get(c) == null ? "" : row.get(c));

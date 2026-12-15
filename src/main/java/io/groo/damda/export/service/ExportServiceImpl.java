@@ -118,9 +118,15 @@ public class ExportServiceImpl implements ExportService {
             int total = table.rows().size();
             List<List<String>> rows = table.rows().subList(0, Math.min(PREVIEW_LIMIT, total));
             tables.add(new ExportApiDto.PreviewTable(
-                type.slug(), table.columnKeys(), new ArrayList<>(rows), total));
+                type.slug(), previewColumns(table), new ArrayList<>(rows), total));
         }
         return new ExportApiDto.PreviewResponse(tables);
+    }
+
+    private static List<ExportApiDto.PreviewColumn> previewColumns(ExportTable table) {
+        return table.columns().stream()
+            .map(c -> new ExportApiDto.PreviewColumn(c.key(), c.kind().wire()))
+            .toList();
     }
 
     /** 요청 종 dedup + 선언 순서 정렬. 비어있으면 예외. */

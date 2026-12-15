@@ -135,7 +135,8 @@ class ExportApiControllerTest {
                 .willReturn(new ExportApiDto.PreviewResponse(List.of(
                         new ExportApiDto.PreviewTable(
                                 "expense",
-                                List.of("date", "amount"),
+                                List.of(new ExportApiDto.PreviewColumn("date", "text"),
+                                        new ExportApiDto.PreviewColumn("refunded", "boolean")),
                                 List.of(List.of("2026-07-01", "1000")),
                                 5))));
 
@@ -149,7 +150,8 @@ class ExportApiControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.tables[0].type").value("expense"))
                 .andExpect(jsonPath("$.data.tables[0].totalCount").value(5))
-                .andExpect(jsonPath("$.data.tables[0].columns[0]").value("date"))
+                .andExpect(jsonPath("$.data.tables[0].columns[0].key").value("date"))
+                .andExpect(jsonPath("$.data.tables[0].columns[1].kind").value("boolean"))
                 // 화면 글은 내려주지 않는다 — 화면이 type · columns 를 번역한다(필드는 type · columns · rows · totalCount 넷뿐)
                 .andExpect(jsonPath("$.data.tables[0]", org.hamcrest.Matchers.aMapWithSize(4)));
 

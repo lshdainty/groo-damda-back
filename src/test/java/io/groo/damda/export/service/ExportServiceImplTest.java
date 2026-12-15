@@ -95,7 +95,8 @@ class ExportServiceImplTest {
 
     private ExportTable table(ExportType type, List<String> headers, List<List<String>> rows) {
         // 파일 writer 검증용 — 키는 머리 글 그대로 둔다(키 계약은 ExportDataServiceTest.ColumnKeys)
-        return new ExportTable(type, headers.stream().map(h -> new ExportColumn(h, h)).toList(), rows);
+        return new ExportTable(type,
+            headers.stream().map(h -> new ExportColumn(h, h, ExportCellKind.TEXT)).toList(), rows);
     }
 
     // ── describe: 파일명/Content-Type 계산(데이터 조회 없음) ─────────────────────
@@ -218,7 +219,8 @@ class ExportServiceImplTest {
             List<List<String>> rows = new ArrayList<>();
             for (int i = 0; i < 12; i++) rows.add(List.of("r" + i));
             given(dataService.buildTable(eq(ExportType.EXPENSE), eq(USER_ID), eq(START), eq(END), eq(false)))
-                .willReturn(new ExportTable(ExportType.EXPENSE, List.of(new ExportColumn("date", "날짜")), rows));
+                .willReturn(new ExportTable(ExportType.EXPENSE,
+                    List.of(new ExportColumn("date", "날짜", ExportCellKind.TEXT)), rows));
 
             var res = sut.preview(previewReq(ExportType.EXPENSE), USER_ID);
 
@@ -226,7 +228,7 @@ class ExportServiceImplTest {
             var pt = res.tables().get(0);
             assertThat(pt.type()).isEqualTo("expense");
             // 화면은 type(slug) · columns(키) 로 번역한다 — 머리 글(날짜)은 파일에만 쓴다
-            assertThat(pt.columns()).containsExactly("date");
+            assertThat(pt.columns()).containsExactly(new ExportApiDto.PreviewColumn("date", "text"));
             assertThat(pt.rows()).hasSize(10);
             assertThat(pt.rows().get(0)).containsExactly("r0");
             assertThat(pt.rows().get(9)).containsExactly("r9");
@@ -262,6 +264,70 @@ class ExportServiceImplTest {
             var pt = res.tables().get(0);
             assertThat(pt.rows()).isEmpty();
             assertThat(pt.totalCount()).isZero();
+        }
+    }
+
+    // ── 셀 키 ↔ 파일 글: 화면은 키, 파일은 예 · 아니오 · Y · N 그대로 ─────────────
+    @Nested
+    @DisplayName("셀 키와 파일 글")
+    class CellKeys {
+
+        private ExportTable keyed(ExportType type) {
+            return new ExportTable(type, List.of(
+                new ExportColumn("includedInTotal", "총자산 포함", ExportCellKind.YES_NO),
+                new ExportColumn("refunded", "환불", ExportCellKind.Y_N),
+                new ExportColumn("type", "유형", ExportCellKind.ASSET_TYPE)),
+                List.of(List.of("true", "false", "CREDIT_CARD"), List.of("false", "true", "LOAN")));
+        }
+
+        @Test
+        @DisplayName("미리보기 — 셀은 키 그대로, 열마다 셀 종류(boolean · assetType)를 함께 준다")
+        void previewSendsKeysWithKinds() {
+            givenResolvedRange();
+            given(dataService.buildTable(eq(ExportType.ASSET), eq(USER_ID), eq(START), eq(END), eq(false)))
+                .willReturn(keyed(ExportType.ASSET));
+
+            var pt = sut.preview(previewReq(ExportType.ASSET), USER_ID).tables().get(0);
+
+            assertThat(pt.columns()).containsExactly(
+                new ExportApiDto.PreviewColumn("includedInTotal", "boolean"),
+                new ExportApiDto.PreviewColumn("refunded", "boolean"),
+                new ExportApiDto.PreviewColumn("type", "assetType"));
+            assertThat(pt.rows().get(0)).containsExactly("true", "false", "CREDIT_CARD");
+        }
+
+        @Test
+        @DisplayName("CSV · JSON · Excel 파일 — 예 · 아니오 · Y · N · enum 이름 그대로(내보내기 형식 불변)")
+        void filesKeepTextForEveryFormat() throws Exception {
+            givenResolvedRange();
+            given(dataService.buildTable(eq(ExportType.ASSET), eq(USER_ID), eq(START), eq(END), eq(false)))
+                .willReturn(keyed(ExportType.ASSET));
+
+            ByteArrayOutputStream csvOut = new ByteArrayOutputStream();
+            sut.writeExport(csvOut, exportReq(ExportFormat.CSV, false, ExportType.ASSET), USER_ID);
+            assertThat(csvOut.toString(StandardCharsets.UTF_8)).isEqualTo(
+                "\uFEFF"
+                + "\"총자산 포함\",\"환불\",\"유형\"\r\n"
+                + "\"예\",\"N\",\"CREDIT_CARD\"\r\n"
+                + "\"아니오\",\"Y\",\"LOAN\"\r\n");
+
+            ByteArrayOutputStream jsonOut = new ByteArrayOutputStream();
+            sut.writeExport(jsonOut, exportReq(ExportFormat.JSON, false, ExportType.ASSET), USER_ID);
+            JsonNode json = new ObjectMapper().readTree(jsonOut.toByteArray());
+            assertThat(json.get(0).get("총자산 포함").asText()).isEqualTo("예");
+            assertThat(json.get(0).get("환불").asText()).isEqualTo("N");
+            assertThat(json.get(1).get("유형").asText()).isEqualTo("LOAN");
+
+            ByteArrayOutputStream xlsxOut = new ByteArrayOutputStream();
+            sut.writeExport(xlsxOut, exportReq(ExportFormat.EXCEL, false, ExportType.ASSET), USER_ID);
+            try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(xlsxOut.toByteArray()))) {
+                Sheet sheet = wb.getSheetAt(0);
+                assertThat(sheet.getSheetName()).isEqualTo("자산·계좌");
+                Row r1 = sheet.getRow(1);
+                assertThat(r1.getCell(0).getStringCellValue()).isEqualTo("예");
+                assertThat(r1.getCell(1).getStringCellValue()).isEqualTo("N");
+                assertThat(sheet.getRow(2).getCell(0).getStringCellValue()).isEqualTo("아니오");
+            }
         }
     }
 
