@@ -28,10 +28,40 @@ public class StockMasterSourceQueryDslRepository implements StockMasterSourceRep
     private static final QStockMasterSource source = QStockMasterSource.stockMasterSource;
 
     @Override
-    public List<StockMasterSource> findAllByMasterFile(MasterFile file) {
-        return queryFactory.selectFrom(source)
+    public List<SyncState> findSyncStates(MasterFile file) {
+        List<Tuple> rows = queryFactory
+            .select(source.rowId, source.sourceMarket, source.sourceSymbol, source.matchSymbol, source.payloadHash,
+                source.stockMasterRowId, source.matchStatus, source.isActive, source.isDeleted)
+            .from(source)
             .where(source.masterFile.eq(file))
             .fetch();
+        List<SyncState> result = new ArrayList<>(rows.size());
+        for (Tuple row : rows) {
+            result.add(new SyncState(row.get(source.rowId), row.get(source.sourceMarket), row.get(source.sourceSymbol),
+                row.get(source.matchSymbol), row.get(source.payloadHash), row.get(source.stockMasterRowId),
+                row.get(source.matchStatus), row.get(source.isActive) == YNType.Y,
+                row.get(source.isDeleted) == YNType.Y));
+        }
+        return result;
+    }
+
+    @Override
+    public List<StockMasterSource> findAllByRowIdIn(Collection<Long> rowIds) {
+        if (rowIds == null || rowIds.isEmpty()) {
+            return List.of();
+        }
+        return queryFactory.selectFrom(source)
+            .where(source.rowId.in(rowIds))
+            .fetch();
+    }
+
+    @Override
+    public void flushAndDetach(Collection<StockMasterSource> rows) {
+        entityManager.flush();
+        // clear() 는 쓰지 않는다 — 바깥 트랜잭션이 들고 있는 다른 엔티티까지 떼어낸다.
+        for (StockMasterSource row : rows) {
+            entityManager.detach(row);
+        }
     }
 
     @Override
@@ -83,16 +113,22 @@ public class StockMasterSourceQueryDslRepository implements StockMasterSourceRep
     }
 
     @Override
-    public List<SourceRow> findActiveRows(MasterFile file) {
+    public List<SourceRow> findActiveRows(MasterFile file, Long afterRowId, int limit) {
+        BooleanBuilder where = new BooleanBuilder()
+            .and(source.masterFile.eq(file))
+            .and(source.isActive.eq(YNType.Y))
+            .and(source.isDeleted.eq(YNType.N));
+        if (afterRowId != null) {
+            where.and(source.rowId.gt(afterRowId));
+        }
         List<Tuple> rows = queryFactory
             .select(source.rowId, source.masterFile, source.sourceMarket, source.matchSymbol, source.standardCode,
                 source.nameKr, source.nameEn, source.sourceType, source.currency, source.payload,
                 source.stockMasterRowId, source.matchStatus)
             .from(source)
-            .where(source.masterFile.eq(file),
-                source.isActive.eq(YNType.Y),
-                source.isDeleted.eq(YNType.N))
+            .where(where)
             .orderBy(source.rowId.asc())
+            .limit(limit)
             .fetch();
         List<SourceRow> result = new ArrayList<>(rows.size());
         for (Tuple row : rows) {
