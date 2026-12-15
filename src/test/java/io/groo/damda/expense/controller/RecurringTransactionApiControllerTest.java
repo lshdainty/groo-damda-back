@@ -71,7 +71,21 @@ class RecurringTransactionApiControllerTest {
                 LocalDate.of(2026, 8, 15), LocalDateTime.of(2026, 7, 15, 0, 0),
                 YNType.Y, true, false,
                 LocalDateTime.of(2026, 7, 1, 0, 0), LocalDateTime.of(2026, 7, 1, 0, 0),
-                false);
+                false, true, false);
+    }
+
+    @Test
+    @DisplayName("GET /asset/{id}/recurring-transactions — 그 계좌를 쓰는 켜 둔 반복, 지움 여부가 계좌별로 실린다")
+    void activeRecurringsUsingAsset() throws Exception {
+        given(recurringTransactionService.getActiveRecurringsUsingAsset(1L, 2L)).willReturn(List.of(sampleInfo()));
+
+        mockMvc.perform(get("/api/v1/asset/{assetId}/recurring-transactions", 2L))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.recurringTransactions[0].rowId").value(40))
+                .andExpect(jsonPath("$.data.recurringTransactions[0].assetDeleted").value(true))
+                .andExpect(jsonPath("$.data.recurringTransactions[0].toAssetDeleted").value(false));
+
+        verify(recurringTransactionService).getActiveRecurringsUsingAsset(1L, 2L);
     }
 
     @Test

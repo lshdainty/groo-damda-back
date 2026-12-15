@@ -97,8 +97,10 @@ public class AssetApiController {
     @DeleteMapping("/asset/{id}")
     public ApiResponse<Void> deleteAsset(
             @LoginUser UserPrincipal loginUser,
-            @PathVariable Long id) {
-        assetService.deleteAsset(id, loginUser.getRowId());
+            @PathVariable Long id,
+            // 이 계좌를 쓰는 켜 둔 반복도 멈춘다 — 안 실으면 그런 반복이 있을 때 409 로 지우지 않는다.
+            @RequestParam(defaultValue = "false") boolean stopRecurrings) {
+        assetService.deleteAsset(id, loginUser.getRowId(), stopRecurrings);
         return ApiResponse.success();
     }
 

@@ -41,6 +41,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -87,6 +88,8 @@ class AssetServiceImplTest {
     @Mock private io.groo.damda.common.time.Sleeper sleeper;
     @org.mockito.Spy private io.groo.damda.securities.config.SecuritiesProperties securitiesProperties =
         new io.groo.damda.securities.config.SecuritiesProperties();
+    // 계좌를 지울 때 그 계좌를 쓰는 켜 둔 반복을 보고 멈춘다 — 목 기본값(false · 0)은 "그런 반복 없음".
+    @Mock private io.groo.damda.expense.repository.RecurringTransactionRepository recurringTransactionRepository;
     @InjectMocks private AssetServiceImpl sut;
 
     private static final long USER_ID = 1L;
@@ -131,7 +134,7 @@ class AssetServiceImplTest {
         Asset asset = assetOwnedBy(999L);
         given(assetRepository.findById(5L)).willReturn(Optional.of(asset));
 
-        assertThatThrownBy(() -> sut.deleteAsset(5L, USER_ID))
+        assertThatThrownBy(() -> sut.deleteAsset(5L, USER_ID, false))
                 .isInstanceOf(ForbiddenException.class);
     }
 
@@ -157,12 +160,56 @@ class AssetServiceImplTest {
         given(assetRepository.findById(10L)).willReturn(Optional.of(bank));
         given(assetRepository.findByUser(USER_ID)).willReturn(List.of(bank, other, credit, check, untouched));
 
-        sut.deleteAsset(10L, USER_ID);
+        sut.deleteAsset(10L, USER_ID, false);
 
         assertThat(bank.getIsDeleted()).isEqualTo(io.groo.core.type.YNType.Y);
         assertThat(credit.getPaymentAsset()).isNull();
         assertThat(check.getPaymentAsset()).isNull();
         assertThat(untouched.getPaymentAsset()).isSameAs(other);
+    }
+
+    // ── 반복이 쓰는 계좌를 지우면 ─────────────────────────────────────────────
+    // 삭제가 반복을 그대로 둬서 반복이 지운 계좌를 가리킨 채 남았다 — 수정 폼은 계좌를 비우고,
+    // 상세는 지운 이름을 그대로 보이고, 지출 반복은 지운 계좌에 거래를 쌓았다.
+
+    @Test
+    @DisplayName("deleteAsset — 반복도 멈춤을 실으면 그 계좌를 쓰는 켜 둔 반복을 한 번에 멈추고 지운다")
+    void deleteStopsRecurringsUsingIt() {
+        Asset bank = realAsset(10L, "급여통장", io.groo.damda.asset.type.AssetType.BANK_ACCOUNT, null);
+        given(assetRepository.findById(10L)).willReturn(Optional.of(bank));
+        given(recurringTransactionRepository.deactivateByAsset(USER_ID, 10L)).willReturn(3L);
+
+        sut.deleteAsset(10L, USER_ID, true);
+
+        assertThat(bank.getIsDeleted()).isEqualTo(io.groo.core.type.YNType.Y);
+        then(recurringTransactionRepository).should().deactivateByAsset(USER_ID, 10L);
+        // 멈춤을 실었으면 있는지 따로 묻지 않는다 — 벌크 UPDATE 한 번
+        then(recurringTransactionRepository).should(org.mockito.Mockito.never()).existsActiveByAsset(any(), any());
+    }
+
+    @Test
+    @DisplayName("deleteAsset — 켜 둔 반복이 쓰는데 멈춤을 안 실으면 409 로 지우지 않는다(옛 앱 · 직접 호출)")
+    void deleteWithoutStopIsBlockedWhenRecurringUsesIt() {
+        Asset bank = realAsset(10L, "급여통장", io.groo.damda.asset.type.AssetType.BANK_ACCOUNT, null);
+        given(assetRepository.findById(10L)).willReturn(Optional.of(bank));
+        given(recurringTransactionRepository.existsActiveByAsset(USER_ID, 10L)).willReturn(true);
+
+        assertThatThrownBy(() -> sut.deleteAsset(10L, USER_ID, false))
+                .isInstanceOf(io.groo.core.exception.BusinessRuleViolationException.class)
+                .extracting("errorCode").isEqualTo(io.groo.damda.common.exception.DeskErrorCode.ASSET_USED_BY_RECURRING);
+        assertThat(bank.getIsDeleted()).isEqualTo(io.groo.core.type.YNType.N);
+        then(recurringTransactionRepository).should(org.mockito.Mockito.never()).deactivateByAsset(any(), any());
+    }
+
+    @Test
+    @DisplayName("deleteAsset — 남의 계좌면 반복을 건드리기 전에 막는다")
+    void deleteOthersNeverTouchesRecurrings() {
+        Asset others = assetOwnedBy(999L);
+        given(assetRepository.findById(5L)).willReturn(Optional.of(others));
+
+        assertThatThrownBy(() -> sut.deleteAsset(5L, USER_ID, true))
+                .isInstanceOf(ForbiddenException.class);
+        then(recurringTransactionRepository).shouldHaveNoInteractions();
     }
 
     @Test
@@ -589,7 +636,7 @@ class AssetServiceImplTest {
         given(assetRepository.findById(30L)).willReturn(Optional.of(gold));
         given(assetRepository.findByUser(USER_ID)).willReturn(List.of(bank, gold));
 
-        sut.deleteAsset(30L, USER_ID);
+        sut.deleteAsset(30L, USER_ID, false);
 
         assertThat(gold.getIsDeleted()).isEqualTo(YNType.Y);
         assertThat(funding.getIsDeleted()).isEqualTo(YNType.N);

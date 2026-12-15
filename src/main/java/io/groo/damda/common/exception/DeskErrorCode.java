@@ -172,6 +172,11 @@ public enum DeskErrorCode implements ErrorCodeProvider {
     EXPENSE_AUTO_GENERATED_NO_DERIVE("EXP_050", "error.expense.auto.generated.no.derive", HttpStatus.BAD_REQUEST),
     // 할부 개월 상한(InstallmentLimits.MAX_MONTHS, 보안 점검 DAM-9).
     EXPENSE_INSTALLMENT_OUT_OF_RANGE("EXP_051", "error.expense.installment.out.of.range", HttpStatus.BAD_REQUEST),
+    /**
+     * 반복이 지운 계좌(보내는 · 받는 · 결제 계좌)를 가리킨다 — 다시 켜거나 회차를 기록할 수 없다.
+     * 자정 배치는 이 예외로 그 건만 건너뛰고(롤백 · 로그) 다음 건으로 간다.
+     */
+    RECURRING_ASSET_DELETED("EXP_052", "error.recurring.asset.deleted", HttpStatus.BAD_REQUEST),
     // 신용카드 결제일·이월(D7·D8·D15)
     ASSET_CARD_PAYMENT_DAY_REQUIRED("AST_033", "error.asset.card.payment.day.required", HttpStatus.BAD_REQUEST),
     ASSET_CARD_CARRYOVER_LOCKED("AST_034", "error.asset.card.carryover.locked", HttpStatus.BAD_REQUEST),
@@ -214,6 +219,11 @@ public enum DeskErrorCode implements ErrorCodeProvider {
      * 금액은 멀쩡한데 금액을 고치라는 말이라 사용자가 고칠 자리를 못 찾는다.
      */
     ASSET_TRANSFER_INVALID_FEE("ASSET_015", "error.asset.transfer.invalid.fee", HttpStatus.BAD_REQUEST),
+    /**
+     * 켜 둔 반복이 쓰는 계좌를 "반복도 멈춤" 없이 지우려 했다 — 지우면 반복이 지운 계좌를 가리킨 채 남는다.
+     * 웹 · 앱은 확인 대화상자에서 반복을 보이고 멈춤을 실어 보낸다. 여기는 옛 앱 · 직접 호출을 막는 자리다.
+     */
+    ASSET_USED_BY_RECURRING("ASSET_016", "error.asset.used.by.recurring", HttpStatus.CONFLICT),
     ASSET_TRANSFER_CHECK_CARD("ASSET_006", "error.asset.transfer.check.card", HttpStatus.BAD_REQUEST),
     /**
      * 반복·프리셋 이체의 당사자로 카드를 고른 경우.
