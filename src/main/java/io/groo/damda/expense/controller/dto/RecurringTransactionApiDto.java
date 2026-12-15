@@ -144,7 +144,11 @@ public class RecurringTransactionApiDto {
         boolean notifyDayBefore,
         LocalDateTime createAt,
         LocalDateTime modifyAt,
-        boolean isFixed
+        boolean isFixed,
+        /** 보내는(결제) 계좌를 지웠다 — 이름은 그대로 실린다. */
+        boolean assetDeleted,
+        /** 받는 계좌를 지웠다. */
+        boolean toAssetDeleted
     ) {
         public static Response from(RecurringTransactionServiceDto.RecurringInfo info) {
             return new Response(
@@ -165,7 +169,8 @@ public class RecurringTransactionApiDto {
                 info.isActive(),
                 info.autoLog(), info.notifyDayBefore(),
                 info.createAt(), info.modifyAt(),
-                info.isFixed()
+                info.isFixed(),
+                info.assetDeleted(), info.toAssetDeleted()
             );
         }
     }

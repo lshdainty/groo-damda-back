@@ -230,6 +230,16 @@ public class RecurringTransactionServiceImpl implements RecurringTransactionServ
     }
 
     @Override
+    public List<RecurringTransactionServiceDto.RecurringInfo> getActiveRecurringsUsingAsset(Long userRowId, Long assetRowId) {
+        // 소유 · 존재부터 본다(쿼리 1) — 남의 계좌 번호로 그 사람 반복 이름을 읽지 못하게.
+        reservationRefs.findOwnedAsset(assetRowId, userRowId);
+        // 카테고리 · 두 계좌를 함께 읽는다(쿼리 1) — 건수와 상관없이 둘이다.
+        return recurringTransactionRepository.findActiveByAsset(userRowId, assetRowId).stream()
+            .map(RecurringTransactionServiceDto.RecurringInfo::from)
+            .toList();
+    }
+
+    @Override
     @Transactional
     public void deleteRecurring(Long recurringId, Long userRowId) {
         log.debug("반복 거래 삭제 시작: recurringId={}", recurringId);
@@ -249,6 +259,11 @@ public class RecurringTransactionServiceImpl implements RecurringTransactionServ
         RecurringTransaction recurring = findRecurringOrThrow(recurringId);
         validateRecurringOwnership(recurring, userRowId);
         boolean resuming = recurring.getIsActive() != io.groo.core.type.YNType.Y;
+        // 지운 계좌를 가리키는 반복은 다시 켜도 회차를 못 남긴다 — 수정에서 계좌를 다시 고르게 한다.
+        // 멈추는 쪽은 막지 않는다.
+        if (resuming) {
+            requireLiveAssets(recurring);
+        }
         recurring.toggleActive();
         if (resuming) {
             // 멈춘 동안의 회차는 건너뛴다(사용자 결정 2026-09-25) — 다시 켠 날 이후 첫 회차부터.
@@ -332,6 +347,10 @@ public class RecurringTransactionServiceImpl implements RecurringTransactionServ
             && (recurring.getEndDate() == null || !recurring.getNextExecutionDate().isAfter(recurring.getEndDate()))
             && (recurring.getMaxOccurrences() == null
                 || (recurring.getExecutedCount() == null ? 0 : recurring.getExecutedCount()) < recurring.getMaxOccurrences())) {
+            // 지운 계좌로 회차를 남기지 않는다. 지출 · 수입은 규칙이 든 계좌를 그대로 써서, 종전엔 지운 계좌에
+            // 거래와 잔액 이력이 쌓였다(이체는 createTransfer 가 404 로 막았다). 자정 배치는 이 예외로 그 건만
+            // 롤백하고 로그를 남긴 뒤 다음 건으로 간다 — 이체 쪽 실패와 같은 길이다.
+            requireLiveAssets(recurring);
             LocalDate occurrence = recurring.getNextExecutionDate();
             // 실행 시각은 반복 거래마다 사용자가 정한다. 예전에는 09:00 고정이었고,
             // 그 값이 컬럼 기본값이라 안 고른 건은 그대로 09:00 이다.
@@ -359,6 +378,18 @@ public class RecurringTransactionServiceImpl implements RecurringTransactionServ
                 recurring.getRowId(), recurring.getExpenseType(), occurrence, createdRowId, nextDate);
         }
         return created;
+    }
+
+    /** 보내는(결제) · 받는 계좌 중 지운 것이 있으면 {@link DeskErrorCode#RECURRING_ASSET_DELETED}. */
+    private static void requireLiveAssets(RecurringTransaction recurring) {
+        if (isDeleted(recurring.getAsset()) || isDeleted(recurring.getToAsset())) {
+            log.warn("지운 계좌를 쓰는 반복 — 회차를 남기지 않음: recurringId={}", recurring.getRowId());
+            throw new InvalidValueException(DeskErrorCode.RECURRING_ASSET_DELETED);
+        }
+    }
+
+    private static boolean isDeleted(Asset asset) {
+        return asset != null && asset.getIsDeleted() == io.groo.core.type.YNType.Y;
     }
 
     /**

@@ -10,7 +10,11 @@ public interface AssetService {
     List<AssetServiceDto.AssetInfo> getAssets(Long userRowId);
     AssetServiceDto.AssetInfo getAsset(Long assetId, Long userRowId);
     AssetServiceDto.AssetInfo updateAsset(Long assetId, Long userRowId, AssetServiceDto.UpdateAssetCommand command);
-    void deleteAsset(Long assetId, Long userRowId);
+    /**
+     * 자산을 지운다. 이 계좌를 쓰는 켜 둔 반복이 있으면 {@code stopRecurrings} 일 때 함께 멈추고(일시정지),
+     * 아니면 {@code ASSET_USED_BY_RECURRING}(409)으로 지우지 않는다.
+     */
+    void deleteAsset(Long assetId, Long userRowId, boolean stopRecurrings);
 
 
 

@@ -120,7 +120,8 @@ class HoldingSymbolAliasTest {
             new PaymentScheduleService(mock(AssetPaymentDayHistoryRepository.class)),
             new ServiceClock("Asia/Seoul"), tradeRepository,
             mock(org.springframework.transaction.PlatformTransactionManager.class),
-            new io.groo.damda.securities.config.SecuritiesProperties(), ms -> { });
+            new io.groo.damda.securities.config.SecuritiesProperties(), ms -> { },
+            mock(io.groo.damda.expense.repository.RecurringTransactionRepository.class));
         trades = new AssetTradeServiceImpl(tradeRepository, holdingRepository, assetRepository, users,
             mock(ExpenseRepository.class), balances, userClock, mock(AssetService.class), resolver,
             mock(io.groo.core.util.MessageResolver.class));
@@ -552,7 +553,7 @@ class HoldingSymbolAliasTest {
         Long investId = account().getRowId();
         Asset bank = em.persist(Asset.createAsset(user, "통장", AssetType.BANK_ACCOUNT, 0L, "KRW",
             null, null, null, null, 0, YNType.Y, null, null, null, null));
-        assets.deleteAsset(bank.getRowId(), userId);
+        assets.deleteAsset(bank.getRowId(), userId, false);
         CreateTradeCommand buy = new CreateTradeCommand(userId, investId, TradeType.BUY, HoldingType.STOCK,
             null, "APPLE INC", false, BigDecimal.ONE, 1_000L, 0L, NOW, null, bank.getRowId());
 
@@ -578,7 +579,7 @@ class HoldingSymbolAliasTest {
             trade(assetId, TradeType.BUY, "APPLE INC", false, "1", 100_000L);
             assertThat(active(assetId)).hasSize(2);
 
-            assets.deleteAsset(assetId, userId);
+            assets.deleteAsset(assetId, userId, false);
         }
 
         @Test

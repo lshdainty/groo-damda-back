@@ -799,7 +799,7 @@ class ClosedCycleRulesScenarioTest {
             Long a = spend(LocalDate.of(2026, 9, 5), LocalDate.of(2026, 9, 5), 10_000L);
             Long b = spend(LocalDate.of(2026, 9, 5), LocalDate.of(2026, 9, 5), 20_000L);
             today(LocalDate.of(2026, 9, 14));
-            assetService.deleteAsset(card.getRowId(), user.getRowId());
+            assetService.deleteAsset(card.getRowId(), user.getRowId(), false);
 
             expenseService.deleteExpense(a, user.getRowId());
             assertThat(expenseService.refund(b, user.getRowId(), null).refundedAt()).isNotNull();

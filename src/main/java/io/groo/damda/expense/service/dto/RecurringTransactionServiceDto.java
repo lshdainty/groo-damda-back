@@ -121,7 +121,11 @@ public class RecurringTransactionServiceDto {
         LocalDateTime createAt,
         LocalDateTime modifyAt,
         /** 고정 수입·지출 여부. */
-        boolean isFixed
+        boolean isFixed,
+        /** 보내는(결제) 계좌를 지웠다 — 상세가 이름 옆에 "삭제됨" 을, 수정 폼이 "다시 골라주세요" 를 보인다. */
+        boolean assetDeleted,
+        /** 받는 계좌를 지웠다. */
+        boolean toAssetDeleted
     ) {
         public static RecurringInfo from(RecurringTransaction recurring) {
             return new RecurringInfo(
@@ -157,7 +161,9 @@ public class RecurringTransactionServiceDto {
                 recurring.getNotifyDayBefore() == YNType.Y,
                 recurring.getCreateAt(),
                 recurring.getModifyAt(),
-                recurring.isFixedTx()
+                recurring.isFixedTx(),
+                recurring.getAsset() != null && recurring.getAsset().getIsDeleted() == YNType.Y,
+                recurring.getToAsset() != null && recurring.getToAsset().getIsDeleted() == YNType.Y
             );
         }
     }

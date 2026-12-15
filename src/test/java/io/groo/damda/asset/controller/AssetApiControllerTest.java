@@ -75,7 +75,17 @@ class AssetApiControllerTest {
         mockMvc.perform(delete("/api/v1/asset/{id}", 100L))
                 .andExpect(status().isOk());
 
-        verify(assetService).deleteAsset(eq(100L), eq(1L));
+        // 멈춤을 안 실으면 false — 켜 둔 반복이 있으면 서비스가 409 로 막는다.
+        verify(assetService).deleteAsset(eq(100L), eq(1L), eq(false));
+    }
+
+    @Test
+    @DisplayName("DELETE /asset/{id}?stopRecurrings=true — 반복도 멈춤을 서비스로 넘긴다")
+    void deleteAssetStoppingRecurrings() throws Exception {
+        mockMvc.perform(delete("/api/v1/asset/{id}", 100L).param("stopRecurrings", "true"))
+                .andExpect(status().isOk());
+
+        verify(assetService).deleteAsset(eq(100L), eq(1L), eq(true));
     }
 
     @Test

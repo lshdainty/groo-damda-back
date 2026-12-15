@@ -1,5 +1,6 @@
 package io.groo.damda.asset.service;
 
+import io.groo.core.exception.BusinessRuleViolationException;
 import io.groo.core.exception.EntityNotFoundException;
 import io.groo.core.exception.ForbiddenException;
 import io.groo.core.exception.InvalidValueException;
@@ -98,6 +99,8 @@ public class AssetServiceImpl implements AssetService {
     private final PlatformTransactionManager transactionManager;
     private final SecuritiesProperties securitiesProperties;
     private final Sleeper sleeper;
+    /** 계좌를 지울 때 그 계좌를 쓰는 반복을 함께 멈춘다 — 서비스가 아니라 리포지토리만(반복 서비스가 이 서비스를 부른다). */
+    private final io.groo.damda.expense.repository.RecurringTransactionRepository recurringTransactionRepository;
 
     @Override
     @Transactional
@@ -572,11 +575,21 @@ public class AssetServiceImpl implements AssetService {
 
     @Override
     @Transactional
-    public void deleteAsset(Long assetId, Long userRowId) {
-        log.debug("자산 삭제 시작: assetId={}", assetId);
+    public void deleteAsset(Long assetId, Long userRowId, boolean stopRecurrings) {
+        log.debug("자산 삭제 시작: assetId={}, stopRecurrings={}", assetId, stopRecurrings);
 
         Asset asset = findAssetOrThrow(assetId);
         validateAssetOwnership(asset, userRowId);
+        // 이 계좌를 쓰는 켜 둔 반복(보내는 · 받는 · 결제 계좌)은 함께 멈춘다 — 그냥 지우면 반복이 지운 계좌를
+        // 가리킨 채 남아 수정 폼은 계좌를 비우고, 상세는 지운 이름을 그대로 보였다. 멈춤을 안 실었으면
+        // 지우지 않는다(옛 앱 · 직접 호출). 확인 대화상자는 GET /asset/{id}/recurring-transactions 로 미리 보인다.
+        // 판정 · 멈춤 모두 건수와 상관없이 쿼리 하나다.
+        long stopped = 0;
+        if (stopRecurrings) {
+            stopped = recurringTransactionRepository.deactivateByAsset(userRowId, assetId);
+        } else if (recurringTransactionRepository.existsActiveByAsset(userRowId, assetId)) {
+            throw new BusinessRuleViolationException(DeskErrorCode.ASSET_USED_BY_RECURRING);
+        }
         asset.deleteAsset();
         // 보유(종목 · 외화 예수금 줄)도 함께 지운다(2026-12-03 결정 E) — 남겨 두면 활성 보유가 지운 자산에 매달려
         // 종목 집계 · 스냅샷 대상에 섞인다. 매매 기록은 아래 이유로 남긴다.
@@ -599,7 +612,8 @@ public class AssetServiceImpl implements AssetService {
             }
         }
 
-        log.info("자산 삭제 완료: assetId={}, 지운 보유={}, 연결 끊은 카드={}", assetId, holdingsDeleted, detached);
+        log.info("자산 삭제 완료: assetId={}, 지운 보유={}, 연결 끊은 카드={}, 멈춘 반복={}",
+            assetId, holdingsDeleted, detached, stopped);
     }
 
     /**

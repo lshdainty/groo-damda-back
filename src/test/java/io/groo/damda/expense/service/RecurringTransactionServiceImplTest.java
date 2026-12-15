@@ -642,4 +642,148 @@ class RecurringTransactionServiceImplTest {
             assertThat(r.isFixedTx()).isFalse();
         }
     }
+
+    @Nested
+    @DisplayName("지운 계좌를 가리키는 반복")
+    class DeletedAsset {
+
+        @BeforeEach
+        void pinToday() {
+            lenient().doReturn(LocalDate.of(2026, 9, 15)).when(serviceClock).today();
+        }
+
+        private Asset bank(long rowId, User owner) {
+            Asset a = Asset.createAsset(owner, "통장" + rowId, AssetType.BANK_ACCOUNT, 0L, "KRW", null,
+                null, null, null, null, YNType.Y, null, null, null, null);
+            ReflectionTestUtils.setField(a, "rowId", rowId);
+            return a;
+        }
+
+        private RecurringTransaction dueExpense(long rowId, Asset from) {
+            User u = user(USER_ID);
+            RecurringTransaction r = RecurringTransaction.createRecurring(
+                u, category(10L, u), from, null, null, null, null,
+                TxKind.EXPENSE, 50_000L, "통신비", null, "TRANSFER",
+                RecurringFrequency.MONTHLY, 1, null, 15, null,
+                LocalDate.of(2026, 1, 15), null, null,
+                LocalDate.of(2026, 9, 15), true, false);
+            ReflectionTestUtils.setField(r, "rowId", rowId);
+            return r;
+        }
+
+        @Test
+        @DisplayName("자정 배치 — 결제 계좌를 지운 지출 반복은 거래 · 잔액 이력을 만들지 않고 건너뛰며, 다음 건은 그대로 돈다")
+        void batchSkipsExpenseOnDeletedAccount() {
+            User u = user(USER_ID);
+            Asset gone = bank(2L, u);
+            gone.deleteAsset();
+            RecurringTransaction bad = dueExpense(91L, gone);
+            RecurringTransaction good = dueExpense(92L, bank(3L, u));
+            given(recurringTransactionRepository.findDueTransactions(any())).willReturn(List.of(bad, good));
+            given(recurringTransactionRepository.findById(91L)).willReturn(Optional.of(bad));
+            given(recurringTransactionRepository.findById(92L)).willReturn(Optional.of(good));
+
+            sut.executeDueTransactions();
+
+            // 지운 계좌로는 한 건도 안 남는다 — 남는 것은 뒤 건 하나
+            ArgumentCaptor<Expense> saved = ArgumentCaptor.forClass(Expense.class);
+            then(expenseRepository).should(times(1)).save(saved.capture());
+            assertThat(saved.getValue().getAsset()).isSameAs(good.getAsset());
+            then(balanceHistoryService).should(never())
+                .recordExpenseKrw(org.mockito.ArgumentMatchers.same(gone), any(), any(), any(), any(), any(), any());
+            // 건너뛴 건은 실행 표시가 안 된다 — 이체 쪽 실패와 같다(그 건만 롤백 · 로그)
+            assertThat(bad.getExecutedCount()).isZero();
+            assertThat(bad.getNextExecutionDate()).isEqualTo(LocalDate.of(2026, 9, 15));
+            assertThat(good.getExecutedCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("자정 배치 — 받는 계좌를 지운 이체 반복은 이체를 부르지도 않는다")
+        void batchSkipsTransferToDeletedAccount() {
+            User u = user(USER_ID);
+            Asset to = bank(3L, u);
+            to.deleteAsset();
+            RecurringTransaction r = RecurringTransaction.createRecurring(
+                u, null, bank(2L, u), to, null, null, null,
+                TxKind.TRANSFER, 100_000L, "적금 이체", null, null,
+                RecurringFrequency.MONTHLY, 1, null, 15, null,
+                LocalDate.of(2026, 1, 15), null, null,
+                LocalDate.of(2026, 9, 15), true, false);
+            ReflectionTestUtils.setField(r, "rowId", 93L);
+            given(recurringTransactionRepository.findDueTransactions(any())).willReturn(List.of(r));
+            given(recurringTransactionRepository.findById(93L)).willReturn(Optional.of(r));
+
+            sut.executeDueTransactions();
+
+            then(assetService).should(never()).createTransfer(any());
+            assertThat(r.getExecutedCount()).isZero();
+        }
+
+        @Test
+        @DisplayName("다시 켜기 — 지운 계좌를 가리키면 막고 멈춘 채 둔다, 멈추기는 막지 않는다")
+        void resumeIsBlockedButPauseIsNot() {
+            User u = user(USER_ID);
+            Asset gone = bank(2L, u);
+            gone.deleteAsset();
+            RecurringTransaction r = dueExpense(94L, gone);
+            given(recurringTransactionRepository.findById(94L)).willReturn(Optional.of(r));
+
+            // 켜져 있던 반복은 멈출 수 있다
+            assertThat(sut.toggleActive(94L, USER_ID).isActive()).isEqualTo(YNType.N);
+
+            assertThatThrownBy(() -> sut.toggleActive(94L, USER_ID))
+                .isInstanceOf(InvalidValueException.class)
+                .extracting("errorCode").isEqualTo(DeskErrorCode.RECURRING_ASSET_DELETED);
+            assertThat(r.getIsActive()).isEqualTo(YNType.N);
+            then(expenseRepository).should(never()).save(any());
+        }
+
+        @Test
+        @DisplayName("목록 응답 — 지운 계좌는 이름을 그대로 싣고 계좌별 지움 여부를 싣는다")
+        void listCarriesDeletedFlags() {
+            User u = user(USER_ID);
+            Asset gone = bank(2L, u);
+            gone.deleteAsset();
+            given(recurringTransactionRepository.findByUser(USER_ID)).willReturn(List.of(dueExpense(95L, gone)));
+
+            RecurringTransactionServiceDto.RecurringInfo info = sut.getRecurrings(USER_ID).get(0);
+
+            assertThat(info.assetName()).isEqualTo("통장2");
+            assertThat(info.assetDeleted()).isTrue();
+            assertThat(info.toAssetDeleted()).isFalse();
+        }
+
+        @Test
+        @DisplayName("계좌를 쓰는 켜 둔 반복 — 내 계좌면 반복을 돌려준다")
+        void activeUsingAssetReturnsRecurrings() {
+            User u = user(USER_ID);
+            Asset mine = bank(2L, u);
+            given(assetRepository.findById(2L)).willReturn(Optional.of(mine));
+            given(recurringTransactionRepository.findActiveByAsset(USER_ID, 2L))
+                .willReturn(List.of(dueExpense(96L, mine)));
+
+            assertThat(sut.getActiveRecurringsUsingAsset(USER_ID, 2L))
+                .extracting(RecurringTransactionServiceDto.RecurringInfo::rowId)
+                .containsExactly(96L);
+        }
+
+        @Test
+        @DisplayName("계좌를 쓰는 켜 둔 반복 — 남의 계좌면 403, 반복을 읽지 않는다")
+        void activeUsingAssetRejectsOthers() {
+            given(assetRepository.findById(2L)).willReturn(Optional.of(bank(2L, user(999L))));
+
+            assertThatThrownBy(() -> sut.getActiveRecurringsUsingAsset(USER_ID, 2L))
+                .isInstanceOf(ForbiddenException.class);
+            then(recurringTransactionRepository).should(never()).findActiveByAsset(any(), any());
+        }
+
+        @Test
+        @DisplayName("계좌를 쓰는 켜 둔 반복 — 없거나 지운 계좌면 404")
+        void activeUsingAssetMissing() {
+            given(assetRepository.findById(2L)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> sut.getActiveRecurringsUsingAsset(USER_ID, 2L))
+                .isInstanceOf(EntityNotFoundException.class);
+        }
+    }
 }

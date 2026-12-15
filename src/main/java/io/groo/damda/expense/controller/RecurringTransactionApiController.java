@@ -64,6 +64,15 @@ public class RecurringTransactionApiController {
         return ApiResponse.success(RecurringTransactionApiDto.ListResponse.from(infos));
     }
 
+    /** 이 계좌를 쓰는 켜 둔 반복 — 계좌를 지우기 전 확인 대화상자가 개수 · 이름을 보인다. */
+    @GetMapping("/asset/{assetId}/recurring-transactions")
+    public ApiResponse<RecurringTransactionApiDto.ListResponse> getActiveRecurringsUsingAsset(
+            @LoginUser UserPrincipal loginUser,
+            @PathVariable Long assetId) {
+        return ApiResponse.success(RecurringTransactionApiDto.ListResponse.from(
+            recurringTransactionService.getActiveRecurringsUsingAsset(loginUser.getRowId(), assetId)));
+    }
+
     @PutMapping("/recurring-transaction/{id}")
     public ApiResponse<RecurringTransactionApiDto.Response> updateRecurring(
             @LoginUser UserPrincipal loginUser,
