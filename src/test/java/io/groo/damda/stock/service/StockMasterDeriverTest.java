@@ -188,7 +188,8 @@ class StockMasterDeriverTest {
         assertThat(master(StockMarket.US, "ABR/D").getNameSource()).isEqualTo("KIS");
         StockMaster spy = master(StockMarket.US, "SPY");
         assertThat(spy.getNameSource()).isEqualTo("EN");
-        assertThat(spy.getNameKr()).isEqualTo("STATE STREET SPDR S&P 500 TRUST ETF");
+        assertThat(spy.getNameKr()).isEqualTo("STATE STREET SPDR S&P 500 ETF");   // 영문명은 한투가 이긴다
+        assertThat(spy.getNameEn()).isEqualTo("STATE STREET SPDR S&P 500 ETF");
         assertThat(spy.getExchangeCode()).isEqualTo("NYSE");     // KIS 는 AMS 지만 나무 NYY 가 이긴다
         assertThat(spy.getSecurityType()).isEqualTo(StockSecurityType.ETF);
         assertThat(master(StockMarket.US, "CFR").getExchangeCode()).isEqualTo("TXSE");
@@ -212,7 +213,7 @@ class StockMasterDeriverTest {
         assertThat(pingAn.getPriceDecimals()).isEqualTo(2);       // 나무 2 가 한투 3 을 이긴다
         assertThat(pingAn.getStandardCode()).isEqualTo("CNE000000040");
 
-        // 국내 — 한글명 · ISIN 은 한투, 영문명 · NXT 는 나무
+        // 국내 — 한글명 · ISIN 은 한투, 영문명 · NXT 는 나무(한투 국내 파일엔 영문명이 없다)
         StockMaster samsung = master(StockMarket.KOSPI, "005930");
         assertThat(samsung.getNameKr()).isEqualTo("삼성전자");
         assertThat(samsung.getNameSource()).isEqualTo("KIS");
@@ -240,6 +241,10 @@ class StockMasterDeriverTest {
     void updatesDeactivatesAndKeepsGold() {
         StockMaster aapl = persistOld(StockMarket.US, "AAPL", "애플");
         StockMaster gone = persistOld(StockMarket.US, "GONE", "상장폐지");
+        // 예전 규칙(나무 먼저)으로 채워진 영문명 — 다음 파생에서 한투 영문명으로 바뀌어야 한다
+        StockMaster oldSpy = stockMasterRepository.save(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
+            StockMarket.US, "SPY", null, null, "STATE STREET SPDR S&P 500 TRUST ETF",
+            "STATE STREET SPDR S&P 500 TRUST ETF", StockSecurityType.ETF, "USD")));
         StockMaster gold = stockMasterRepository.save(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
             StockMarket.KRX_GOLD, "M04020000", null, null, "금 99.99_1Kg", null, StockSecurityType.COMMODITY, "KRW")));
         em.flush();
@@ -251,6 +256,10 @@ class StockMasterDeriverTest {
         assertThat(updated.getRowId()).isEqualTo(aapl.getRowId());
         assertThat(updated.getExchangeCode()).isEqualTo("NASDAQ");
         assertThat(updated.getNameEn()).isEqualTo("APPLE INC");
+        StockMaster spy = master(StockMarket.US, "SPY");
+        assertThat(spy.getRowId()).isEqualTo(oldSpy.getRowId());
+        assertThat(spy.getNameEn()).isEqualTo("STATE STREET SPDR S&P 500 ETF");
+        assertThat(spy.getNameKr()).isEqualTo("STATE STREET SPDR S&P 500 ETF");
         assertThat(master(StockMarket.US, "GONE").isActive()).isFalse();
         StockMaster goldAfter = master(StockMarket.KRX_GOLD, "M04020000");
         assertThat(goldAfter.isActive()).isTrue();

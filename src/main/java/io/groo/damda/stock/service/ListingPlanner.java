@@ -41,8 +41,9 @@ import java.util.function.Function;
  * <h2>칸별 정본</h2>
  * <ul>
  *   <li>한글명 — 국내는 KIS. 해외는 NH 한글명에 한글이 있으면 NH, 없으면 KIS 한글명(한글이 있을 때), 그것도 없으면 영문명
- *       (NH → KIS). 출처는 {@code name_source} 에 KIS · NH · EN 으로 남긴다</li>
- *   <li>영문명 — NH, 없으면 KIS</li>
+ *       (KIS → NH). 출처는 {@code name_source} 에 KIS · NH · EN 으로 남긴다</li>
+ *   <li>영문명 — KIS, 없으면 NH. NH 영문명은 모음을 뺀 약칭(GENERL MOTOR ORD)이라 뒤로 둔다.
+ *       KIS 국내 파일엔 영문명이 없어 국내는 사실상 NH 다</li>
  *   <li>거래소 — 미국은 NH 거래소(NQQ→NASDAQ · NYY→NYSE · ASQ→NYSE_AMERICAN · BTQ→CBOE · PNK→OTC · TXQ→TXSE),
  *       NH 가 없으면 KIS(NAS→NASDAQ · NYS→NYSE · AMS→NYSE_AMERICAN). 그 밖은 시장코드 그대로</li>
  *   <li>유형 — KIS 4종. KIS 가 없는 상장은 NH 를 4종으로 접는다({@link MasterSecurityTypes})</li>
@@ -160,7 +161,7 @@ final class ListingPlanner {
         SourceFact nhPrimary = us ? primaryNhUs(nh) : first(nh);
         SourceFact kisPrimary = first(kis);
 
-        String nameEn = firstNonNull(nhPrimary, kisPrimary, SourceFact::nameEn);
+        String nameEn = firstNonNull(kisPrimary, nhPrimary, SourceFact::nameEn);
         String[] name = domestic ? domesticName(kisPrimary, nhPrimary, nameEn) : overseasName(kisPrimary, nhPrimary, nameEn);
         String currency = firstNonNull(kisPrimary, nhPrimary, SourceFact::currency);
         if (name == null || currency == null) {
@@ -200,7 +201,7 @@ final class ListingPlanner {
     }
 
     /**
-     * 해외 한글명 — NH 한글명에 한글이 있으면 NH, 없으면 KIS 한글명(한글이 있을 때), 그것도 없으면 영문명(NH → KIS).
+     * 해외 한글명 — NH 한글명에 한글이 있으면 NH, 없으면 KIS 한글명(한글이 있을 때), 그것도 없으면 영문명(KIS → NH).
      * 영문명도 없으면 한글이 없더라도 남은 한글명 칸(NH → KIS)을 쓴다 — 행을 못 만드는 것보다 낫다.
      */
     private static String[] overseasName(SourceFact kis, SourceFact nh, String nameEn) {

@@ -159,7 +159,7 @@ class ListingPlannerTest {
 
             assertThat(v.nameKr()).isEqualTo("컬런/프로스트 뱅커스");
             assertThat(v.nameSource()).isEqualTo("NH");
-            assertThat(v.nameEn()).isEqualTo("CULLEN FROST ORD");
+            assertThat(v.nameEn()).isEqualTo("CULLEN FROST BANKERS");
         }
 
         @Test
@@ -172,29 +172,30 @@ class ListingPlannerTest {
 
             assertThat(v.nameKr()).isEqualTo("아버 리얼티 트러스트 우선주 D");
             assertThat(v.nameSource()).isEqualTo("KIS");
-            assertThat(v.nameEn()).isEqualTo("ARBOR REALTY PRF");
+            assertThat(v.nameEn()).isEqualTo("ARBOR REALTY TRUST INC");
         }
 
         @Test
-        @DisplayName("③ 둘 다 한글이 없으면 영문명(나무 → 한투) — 출처 EN")
+        @DisplayName("③ 둘 다 한글이 없으면 영문명(한투 → 나무) — 출처 EN")
         void english() {
             StockMasterValues v = only(ListingPlanner.plan(List.of(
                 kisUs(MasterFile.KIS_AMS, "SPY", "SS SPDR S&P 500 TRUST", "STATE STREET SPDR S&P 500 ETF", "3"),
                 nhUs("NYY", "SPY", "SPDR S&P500 ETF", "STATE STREET SPDR S&P 500 TRUST ETF", "12"))), StockMarket.US);
 
-            assertThat(v.nameKr()).isEqualTo("STATE STREET SPDR S&P 500 TRUST ETF");
+            assertThat(v.nameKr()).isEqualTo("STATE STREET SPDR S&P 500 ETF");
+            assertThat(v.nameEn()).isEqualTo("STATE STREET SPDR S&P 500 ETF");
             assertThat(v.nameSource()).isEqualTo(ListingPlanner.NAME_SOURCE_EN);
         }
 
         @Test
-        @DisplayName("③ 나무 영문명이 없으면 한투 영문명")
-        void englishFromKis() {
+        @DisplayName("③ 한투 영문명이 없으면 나무 영문명")
+        void englishFromNh() {
             StockMasterValues v = only(ListingPlanner.plan(List.of(
-                kisUs(MasterFile.KIS_NAS, "XYZ", "XYZ CORP", "XYZ CORPORATION", "2"),
-                nhUs("NQQ", "XYZ", "XYZ", null, "01"))), StockMarket.US);
+                kisUs(MasterFile.KIS_NAS, "XYZ", "XYZ CORP", null, "2"),
+                nhUs("NQQ", "XYZ", "XYZ", "XYZ CORP ORD", "01"))), StockMarket.US);
 
-            assertThat(v.nameKr()).isEqualTo("XYZ CORPORATION");
-            assertThat(v.nameEn()).isEqualTo("XYZ CORPORATION");
+            assertThat(v.nameKr()).isEqualTo("XYZ CORP ORD");
+            assertThat(v.nameEn()).isEqualTo("XYZ CORP ORD");
             assertThat(v.nameSource()).isEqualTo("EN");
         }
 
@@ -232,6 +233,44 @@ class ListingPlannerTest {
             assertThat(ListingPlanner.hasHangul("APPLE 1")).isFalse();
             assertThat(ListingPlanner.hasHangul("騰訊")).isFalse();
             assertThat(ListingPlanner.hasHangul(null)).isFalse();
+        }
+    }
+
+    @Nested
+    @DisplayName("영문명 — 한투 기본, 없으면 나무")
+    class EnglishNames {
+
+        @Test
+        @DisplayName("두 소스 다 있으면 한투 — 나무 영문명은 모음을 뺀 약칭이다")
+        void kisFirst() {
+            StockMasterValues v = only(ListingPlanner.plan(List.of(
+                kisUs(MasterFile.KIS_NYS, "GM", "제너럴 모터스", "GENERAL MOTORS CO", "2"),
+                nhUs("NYY", "GM", "제너럴모터스", "GENERL MOTOR ORD", "01"))), StockMarket.US);
+
+            assertThat(v.nameEn()).isEqualTo("GENERAL MOTORS CO");
+            assertThat(v.nameKr()).isEqualTo("제너럴모터스");
+            assertThat(v.nameSource()).isEqualTo("NH");
+        }
+
+        @Test
+        @DisplayName("나무에만 있으면 나무 영문명")
+        void nhOnly() {
+            StockMasterValues v = only(ListingPlanner.plan(List.of(
+                nhUs("NYY", "HLT", "힐튼 월드와이드", "HILTN WRLDWD ORD", "01"))), StockMarket.US);
+
+            assertThat(v.nameEn()).isEqualTo("HILTN WRLDWD ORD");
+        }
+
+        @Test
+        @DisplayName("한글명이 없는 해외 상장은 한글명 칸도 한투 영문명으로 채운다 — 출처 EN")
+        void nameKrFallsBackToKisEnglish() {
+            StockMasterValues v = only(ListingPlanner.plan(List.of(
+                kisUs(MasterFile.KIS_NYS, "BRK/B", "BERKSHIRE HATHAWAY B", "BERKSHIRE HATHAWAY INC", "2"),
+                nhUs("NYY", "BRK/B", "BERKSHRE CL B", "BERKSHRE CL B", "01"))), StockMarket.US);
+
+            assertThat(v.nameEn()).isEqualTo("BERKSHIRE HATHAWAY INC");
+            assertThat(v.nameKr()).isEqualTo("BERKSHIRE HATHAWAY INC");
+            assertThat(v.nameSource()).isEqualTo(ListingPlanner.NAME_SOURCE_EN);
         }
     }
 
@@ -311,7 +350,7 @@ class ListingPlannerTest {
             StockMasterValues b = only(ListingPlanner.plan(facts), StockMarket.US);
 
             assertThat(a).isEqualTo(b);
-            assertThat(of(ListingPlanner.plan(facts), StockMarket.US, "SPY").nameEn()).isEqualTo("SPDR NH");
+            assertThat(of(ListingPlanner.plan(facts), StockMarket.US, "SPY").nameEn()).isEqualTo("SPDR KIS");
         }
     }
 }

@@ -12,7 +12,7 @@ import io.groo.damda.stock.type.StockSecurityType;
  * @param standardCode  ISIN — 국내는 KIS, 해외는 NH
  * @param nameKr        한글명 — {@code nameSource} 가 어디서 왔는지 말한다
  * @param nameSource    한글명 출처 {@code KIS} · {@code NH} · {@code EN}(영문명으로 채움)
- * @param nameEn        영문명 — NH, 없으면 KIS
+ * @param nameEn        영문명 — KIS, 없으면 NH
  * @param securityType  유형 — KIS, KIS 가 없으면 NH 를 4종으로 접은 값
  * @param currency      거래 통화 — KIS, 없으면 NH
  * @param exchangeCode  거래소 — 미국은 NASDAQ · NYSE …, 그 밖은 시장코드와 같은 값
