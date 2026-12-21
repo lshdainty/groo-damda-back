@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 원천 레코드 파싱 — 실제 파일에서 떼어 낸 행(바이트 그대로, CP949)으로 본다.
  *
  * <p>픽스처: {@code src/test/resources/stock/master/} — 2026-12-15 배포본에서 포맷마다 몇 행씩 잘라 왔다.
+ * {@code m_gtsstock.mst} 만 구조 개정(166바이트, {@code @spec v2026.12.20}) 뒤 배포본에서 같은 종목 행으로 다시 떼었다.
  * 손으로 만든 행은 필드 경계가 맞는지 증명하지 못한다. 진짜 행에서 상장일자 · 대주가능 같은 끝 필드가
  * 제자리에 떨어지면 앞 필드 길이가 전부 맞다는 뜻이다.
  */
@@ -189,7 +190,7 @@ class MasterFileSourceParsingTest {
         assertThat(parsed.sources()).hasSize(13);
         SourceRecord aeco = parsed.sources().stream()
             .filter(s -> s.sourceMarket().equals("TXQ") && s.sourceSymbol().equals("AECO")).findFirst().orElseThrow();
-        assertThat(aeco.payload()).hasSize(20).containsEntry("sNationCode", "USA").doesNotContainKey("dummy");
+        assertThat(aeco.payload()).hasSize(22).containsEntry("sNationCode", "USA").doesNotContainKey("dummy");
         assertThat(parsed.instruments()).noneMatch(r -> r.symbol().equals("AECO"));
 
         SourceRecord brk = source(parsed, "BRK.B");
@@ -198,6 +199,50 @@ class MasterFileSourceParsingTest {
         assertThat(brk.standardCode()).startsWith("US");
         assertThat(parsed.instruments()).filteredOn(r -> r.symbol().equals("BRK.B"))
             .singleElement().extracting(InstrumentRecord::market).isEqualTo(StockMarket.NYS);
+    }
+
+    @Test
+    @DisplayName("NH 해외 166바이트 — 끝에 붙은 실시간 소수점 2필드까지 원천에 담고, 앞 필드는 개정 전과 같은 값이 나온다")
+    void nhOverseas166KeepsLeadingFields() {
+        ParsedMasterFile parsed = parse(MasterFile.NH_OVERSEAS, "m_gtsstock.mst");
+
+        SourceRecord aapl = source(parsed, "AAPL");
+        assertThat(aapl.sourceMarket()).isEqualTo("NQQ");
+        assertThat(aapl.nameKr()).isEqualTo("애플");
+        assertThat(aapl.nameEn()).isEqualTo("APPLE INC");
+        assertThat(aapl.standardCode()).isEqualTo("US0378331005");
+        // 끝 필드가 제자리에 떨어지면 앞 필드 길이가 전부 맞다는 뜻이다
+        assertThat(aapl.payload())
+            .containsEntry("sDecimalPoint", "4")
+            .containsEntry("sTradePoint", "N")
+            .containsEntry("sRealTradePointBuy", "Y")
+            .containsEntry("sRealTradePointSell", "Y")
+            .doesNotContainKey("dummy");
+        assertThat(parsed.instruments()).filteredOn(r -> r.symbol().equals("AAPL"))
+            .singleElement().satisfies(r -> {
+                assertThat(r.market()).isEqualTo(StockMarket.NAS);
+                assertThat(r.nhGic()).isEqualTo("USAAAPL");
+                assertThat(r.priceDecimals()).isEqualTo(4);
+                assertThat(r.standardCode()).isEqualTo("US0378331005");
+            });
+    }
+
+    @Test
+    @DisplayName("NH 해외 개정 전 164바이트 파일은 경계 검사에서 걸려 한 건도 만들지 않는다")
+    void nhOverseasRejectsOld164Layout() {
+        byte[] current = fixture("m_gtsstock.mst");
+        int records = current.length / 166;
+        // 개정 전 배치 = 종단자 앞 2바이트(실시간 소수점 매수·매도)가 없는 행
+        byte[] old = new byte[records * 164];
+        for (int i = 0; i < records; i++) {
+            System.arraycopy(current, i * 166, old, i * 164, 163);
+            old[i * 164 + 163] = current[i * 166 + 165];
+        }
+
+        ParsedMasterFile parsed = parsers.parseFull(MasterFile.NH_OVERSEAS, old);
+
+        assertThat(parsed.sources()).isEmpty();
+        assertThat(parsed.instruments()).isEmpty();
     }
 
     @Test

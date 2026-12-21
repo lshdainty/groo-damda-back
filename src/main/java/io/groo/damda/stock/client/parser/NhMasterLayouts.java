@@ -74,8 +74,12 @@ final class NhMasterLayouts {
         "dummy", 1           // LF
     );
 
-    /** {@code m_gtsstock.mst} — 해외주식. {@code @record 164}, 21필드. */
-    static final FixedWidthLayout OVERSEAS = FixedWidthLayout.of(164,
+    /**
+     * {@code m_gtsstock.mst} — 해외주식. {@code @record 166}, 23필드({@code @spec v2026.12.20}).
+     *
+     * <p>2026-12-20 개정으로 종단자 앞에 실시간 소수점 매수·매도 여부 2바이트가 들어왔다. 앞 필드 오프셋은 그대로다.
+     */
+    static final FixedWidthLayout OVERSEAS = FixedWidthLayout.of(166,
         "sGIC", 15,          // 해외종목 통합코드 — 나무 WebSocket tr_key 용. REST 시세는 티커로 문다
         "sKorName", 40,
         "sEngName", 40,
@@ -96,6 +100,8 @@ final class NhMasterLayouts {
         "sOriginCurrency", 3,
         "sDecimalPoint", 1,  // 가격 소수점 자릿수
         "sTradePoint", 1,
+        "sRealTradePointBuy", 1,  // 실시간 소수점매수여부 — 원천에만 담는다
+        "sRealTradePointSell", 1, // 실시간 소수점매도여부 — 원천에만 담는다
         "dummy", 1           // LF
     );
 }
