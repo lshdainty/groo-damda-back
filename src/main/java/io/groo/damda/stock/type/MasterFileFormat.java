@@ -18,6 +18,6 @@ public enum MasterFileFormat {
     /** NH 국내 주식(m_new_stock.mst) — 237바이트 고정 레코드, LF 종단 */
     NH_DOMESTIC_STOCK,
 
-    /** NH 해외 주식(m_gtsstock.mst) — 164바이트 고정 레코드, LF 종단. 거래소코드가 레코드 안에 있다 */
+    /** NH 해외 주식(m_gtsstock.mst) — 166바이트 고정 레코드, LF 종단. 거래소코드가 레코드 안에 있다 */
     NH_OVERSEAS
 }

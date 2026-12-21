@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * NH 해외 주식({@code m_gtsstock.mst}) — 164바이트 고정 레코드.
+ * NH 해외 주식({@code m_gtsstock.mst}) — 166바이트 고정 레코드.
  *
  * <p>거래소 15곳이 한 파일에 있고 {@code sStockCode} 로 갈린다. 오프셋은
  * {@link NhMasterLayouts#OVERSEAS} 가 {@code .h} 대로 들고 있다.

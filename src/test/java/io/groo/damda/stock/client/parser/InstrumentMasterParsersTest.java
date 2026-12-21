@@ -256,7 +256,7 @@ class InstrumentMasterParsersTest {
     @DisplayName("레이아웃은 필드 길이 합이 레코드 크기와 같아야 한다 — .h 의 MST_ASSERT_SIZE 와 같은 장치")
     void layoutSelfChecks() {
         assertThat(NhMasterLayouts.DOMESTIC_STOCK.recordSize()).isEqualTo(237);
-        assertThat(NhMasterLayouts.OVERSEAS.recordSize()).isEqualTo(164);
+        assertThat(NhMasterLayouts.OVERSEAS.recordSize()).isEqualTo(166);
 
         assertThatThrownBy(() -> FixedWidthLayout.of(10, "a", 3, "b", 3))
             .isInstanceOf(IllegalStateException.class)
