@@ -7,13 +7,12 @@ import java.util.Map;
 /**
  * 마스터파일 1행을 <b>버리는 것 없이</b> 옮긴 원천 레코드. {@code stock_master_source} 한 행이 된다.
  *
- * <p>{@link InstrumentRecord} 는 종목 마스터가 쓰는 몇 필드로 줄인 값이고, 이쪽은 파일이 준 전 필드를 그대로 든다.
- * 그래서 파서가 시장을 못 정해 {@code InstrumentRecord} 를 만들지 않는 행(NH 의 모르는 거래소 등)도 여기에는 남는다.
+ * <p>파일이 준 전 필드를 그대로 든다. 대사가 상장으로 묶지 못하는 행(NH 의 모르는 거래소 등)도 여기에는 남는다.
  *
  * <p>승격 칸(시장 · 심볼 · 이름 · 유형 · 통화)은 검색 · 대사용으로 꺼내 둔 <b>사본</b>이다. 원본은 {@code payload} 에
  * 전부 있다(행 종단 LF 만 뺀다) — 나중에 다른 필드가 필요해져도 파일을 다시 받지 않고 여기서 꺼낸다.
  *
- * @param sourceMarket 원천 시장 · 거래소 코드. KIS 는 파일의 시장(KOSPI · NAS …), NH 해외는 거래소코드({@code sStockCode}
+ * @param sourceMarket 원천 시장 · 거래소 코드. KIS 는 파일의 원천 시장 코드(KOSPI · NAS …), NH 해외는 거래소코드({@code sStockCode}
  *                     NQQ · BTQ · TXQ …), NH 국내는 시장구분({@code sMarket} 1 · 4 · A)
  * @param sourceSymbol 파일에 적힌 그대로의 종목코드 (KIS ETN {@code Q500067}, NH {@code BRK.B} · {@code ABR_PD})
  * @param standardCode 표준코드(ISIN). 파일이 안 주면 null

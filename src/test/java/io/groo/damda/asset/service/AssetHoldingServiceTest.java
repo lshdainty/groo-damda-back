@@ -511,11 +511,11 @@ class AssetHoldingServiceTest {
     @DisplayName("보유 저장 — 클라가 보낸 시장코드가 그대로 실린다")
     void savesClientMarketCode() {
         given(userRepository.findById(USER_ID)).willReturn(Optional.of(user(USER_ID)));
-        given(stockMasterResolver.confirmMarketCode("NAS", "SPY")).willReturn("NAS");
+        given(stockMasterResolver.confirmMarketCode("US", "SPY")).willReturn("US");
 
-        sut.createAsset(createCommand(AssetType.INVESTMENT, List.of(linkedHolding("NAS", "SPY", 3L))));
+        sut.createAsset(createCommand(AssetType.INVESTMENT, List.of(linkedHolding("US", "SPY", 3L))));
 
-        assertThat(savedHolding(0, 1).getMarketCode()).isEqualTo("NAS");
+        assertThat(savedHolding(0, 1).getMarketCode()).isEqualTo("US");
     }
 
     @Test
@@ -561,16 +561,16 @@ class AssetHoldingServiceTest {
     void updateRewritesMarketCode() {
         Asset asset = investment(5L, USER_ID);
         given(assetRepository.findById(5L)).willReturn(Optional.of(asset));
-        AssetHolding old = AssetHolding.create(asset, HoldingType.STOCK, YNType.Y, "AMS", "SPY",
+        AssetHolding old = AssetHolding.create(asset, HoldingType.STOCK, YNType.Y, "LSE", "SPY",
             BigDecimal.TEN, null, null, 0L, 0);
         ReflectionTestUtils.setField(old, "rowId", 77L);
         given(assetHoldingRepository.findActiveByAsset(5L)).willReturn(List.of(old));
-        given(stockMasterResolver.confirmMarketCode("NAS", "SPY")).willReturn("NAS");
+        given(stockMasterResolver.confirmMarketCode("US", "SPY")).willReturn("US");
 
         sut.updateAsset(5L, USER_ID, updateCommand(List.of(new AssetServiceDto.HoldingCommand(
-            77L, HoldingType.STOCK, true, "NAS", "SPY", BigDecimal.TEN, null, null, null, null))));
+            77L, HoldingType.STOCK, true, "US", "SPY", BigDecimal.TEN, null, null, null, null))));
 
-        assertThat(old.getMarketCode()).isEqualTo("NAS");
+        assertThat(old.getMarketCode()).isEqualTo("US");
         assertThat(old.getIsDeleted()).isEqualTo(YNType.N);
     }
 
@@ -578,11 +578,11 @@ class AssetHoldingServiceTest {
     @DisplayName("응답에 시장코드가 실린다 — 편집 폼이 그대로 돌려보낼 수 있어야 한다")
     void marketCodeRoundTripsInResponse() {
         given(userRepository.findById(USER_ID)).willReturn(Optional.of(user(USER_ID)));
-        given(stockMasterResolver.confirmMarketCode("NAS", "SPY")).willReturn("NAS");
+        given(stockMasterResolver.confirmMarketCode("US", "SPY")).willReturn("US");
 
         AssetServiceDto.AssetInfo info =
-            sut.createAsset(createCommand(AssetType.INVESTMENT, List.of(linkedHolding("NAS", "SPY", 3L))));
+            sut.createAsset(createCommand(AssetType.INVESTMENT, List.of(linkedHolding("US", "SPY", 3L))));
 
-        assertThat(info.holdings().get(0).marketCode()).isEqualTo("NAS");
+        assertThat(info.holdings().get(0).marketCode()).isEqualTo("US");
     }
 }

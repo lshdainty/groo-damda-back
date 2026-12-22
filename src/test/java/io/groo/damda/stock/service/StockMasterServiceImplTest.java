@@ -1,13 +1,12 @@
 package io.groo.damda.stock.service;
 
-import io.groo.damda.stock.client.dto.InstrumentRecord;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.repository.StockMasterSearchCondition;
 import io.groo.damda.stock.service.dto.StockServiceDto;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -36,8 +35,7 @@ class StockMasterServiceImplTest {
     @Test
     @DisplayName("검색 결과를 StockInfo 로 매핑해 돌려준다")
     void searchMapsEntityToInfo() {
-        StockMaster apple = StockMaster.create(MasterSource.KIS,
-            InstrumentRecord.kis(StockMarket.NAS, "AAPL", null, "NASAAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD"));
+        StockMaster apple = StockMasterFixtures.stock(StockMarket.US, "AAPL", null, "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
         StockMasterSearchCondition condition = new StockMasterSearchCondition("애플", null, null);
         Pageable pageable = PageRequest.of(0, 20);
         given(stockMasterRepository.search(eq(condition), any(Pageable.class)))
@@ -48,7 +46,7 @@ class StockMasterServiceImplTest {
         assertThat(page.getTotalElements()).isEqualTo(1);
         StockServiceDto.StockInfo info = page.getContent().get(0);
         assertThat(info.symbol()).isEqualTo("AAPL");
-        assertThat(info.marketCode()).isEqualTo(StockMarket.NAS);
+        assertThat(info.marketCode()).isEqualTo(StockMarket.US);
         assertThat(info.countryCode()).isEqualTo("US");
         assertThat(info.nameKr()).isEqualTo("애플");
         assertThat(info.nameEn()).isEqualTo("APPLE INC");

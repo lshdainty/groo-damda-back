@@ -106,7 +106,7 @@ class NamuMarketQueryServiceImplTest {
         up = new NamuUpstreamFixture(USER, OTHER);
         up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
         up.givenMaster("069500", StockMarket.KOSPI, StockSecurityType.ETF, "KRW");
-        up.givenMaster("MOA", StockMarket.NAS, StockSecurityType.STOCK, "USD");
+        up.givenMaster("MOA", StockMarket.US, StockSecurityType.STOCK, "USD");
         namuQueryService = org.mockito.Mockito.mock(NamuQueryService.class);
         org.mockito.BDDMockito.given(namuQueryService.resolveAccountNo(USER, null)).willReturn("33333333301");
         sut = legacy(up);
@@ -370,7 +370,7 @@ class NamuMarketQueryServiceImplTest {
             assertThat(sut.getGbQuote(OTHER, "MOA").marketState()).isEqualTo("PRE");
 
             NamuUpstreamFixture other = new NamuUpstreamFixture(USER);
-            other.givenMaster("MOA", StockMarket.NAS, StockSecurityType.STOCK, "USD");
+            other.givenMaster("MOA", StockMarket.US, StockSecurityType.STOCK, "USD");
             other.expect(GB_CURRENT).andRespond(withSuccess(GB_JSON.formatted("3", "0"),
                 org.springframework.http.MediaType.APPLICATION_JSON));
             assertThat(legacy(other).getGbQuote(USER, "MOA").marketState()).isEqualTo("DAYTIME");

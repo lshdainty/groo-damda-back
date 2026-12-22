@@ -1,10 +1,8 @@
 package io.groo.damda.stock.client.parser;
 
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterFileFormat;
-import io.groo.damda.stock.type.StockSecurityType;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -15,7 +13,7 @@ import java.util.Map;
 /**
  * KIS 국내 업종지수(idxcode.mst) — 시장플래그(1) + 업종코드(4) + 업종명. 업종코드는 전 시장 유니크다.
  *
- * <p>파일 끝의 {@code 99999} 행은 이름이 빈 채움 행이라 종목도 원천도 만들지 않는다.
+ * <p>파일 끝의 {@code 99999} 행은 이름이 빈 채움 행이라 원천을 만들지 않는다.
  */
 @Component
 public class KisDomesticIndexParser extends AbstractMasterFileParser {
@@ -26,8 +24,8 @@ public class KisDomesticIndexParser extends AbstractMasterFileParser {
     }
 
     @Override
-    protected List<ParsedRow> parseRows(MasterFile file, byte[] raw, Counters counters) {
-        List<ParsedRow> rows = new ArrayList<>();
+    protected List<SourceRecord> parseRows(MasterFile file, byte[] raw, Counters counters) {
+        List<SourceRecord> rows = new ArrayList<>();
         for (String line : lines(raw)) {
             if (line.length() <= 5) {
                 counters.skip();
@@ -44,10 +42,7 @@ public class KisDomesticIndexParser extends AbstractMasterFileParser {
             payload.put(KisMasterLayouts.INDEX_MARKET_FLAG, flag.trim());
             payload.put(KisMasterLayouts.INDEX_CODE, symbol);
             payload.put(KisMasterLayouts.INDEX_NAME, nameKr);
-            rows.add(new ParsedRow(
-                new SourceRecord(file.getMarket().name(), symbol, null, nameKr, null, null, "KRW", payload),
-                InstrumentRecord.kis(file.getMarket(), symbol, null, null,
-                    nameKr, null, StockSecurityType.INDEX, "KRW")));
+            rows.add(new SourceRecord(file.getSourceMarket(), symbol, null, nameKr, null, null, "KRW", payload));
         }
         return rows;
     }

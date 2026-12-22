@@ -32,7 +32,7 @@ import java.util.Objects;
  * <p>유니크 키는 (source, master_file, source_market, source_symbol). 지우지 않는다 — 파일에서 사라지면
  * {@code isActive = N} 으로만 바꾼다.
  *
- * <p>이 PR 단계에서는 <b>그림자 기록</b>이다. 대응 결과는 종목 마스터에 아무 영향도 주지 않는다.
+ * <p>종목 마스터는 이 원천에서 파생된다(원천 → 대사 → 마스터, {@code StockMasterDeriver}).
  */
 @Entity
 @Table(name = "stock_master_source")

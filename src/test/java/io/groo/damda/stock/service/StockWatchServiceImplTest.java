@@ -3,8 +3,6 @@ package io.groo.damda.stock.service;
 import io.groo.core.exception.DuplicateException;
 import io.groo.core.exception.EntityNotFoundException;
 import io.groo.core.exception.InvalidValueException;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.domain.StockWatchGroup;
 import io.groo.damda.stock.domain.StockWatchItem;
@@ -15,6 +13,7 @@ import io.groo.damda.stock.service.dto.StockWatchServiceDto;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
 import io.groo.damda.support.exception.ConstraintViolations;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -55,9 +54,8 @@ class StockWatchServiceImplTest {
     private static final long USER = 1L;
 
     private StockMaster master(StockMarket market, String symbol, String nameKr) {
-        return StockMaster.create(MasterSource.KIS,
-            InstrumentRecord.kis(market, symbol, null, null, nameKr, null, StockSecurityType.STOCK,
-                market.getCountryCode().equals("KR") ? "KRW" : "USD"));
+        return StockMasterFixtures.stock(market, symbol, null, nameKr, null, StockSecurityType.STOCK,
+                market.getCountryCode().equals("KR") ? "KRW" : "USD");
     }
 
     private StockWatchGroup ownedGroup() {
@@ -141,13 +139,13 @@ class StockWatchServiceImplTest {
     @DisplayName("종목 추가 — 이미 담긴 종목은 저장 없이 그대로 돌려준다 (멱등)")
     void addItem_isIdempotentForActiveItem() {
         given(groupRepository.findActiveByIdAndUser(10L, USER)).willReturn(Optional.of(ownedGroup()));
-        StockMaster apple = master(StockMarket.NAS, "AAPL", "애플");
-        given(stockMasterRepository.findActiveByMarketAndSymbol(StockMarket.NAS, "AAPL"))
+        StockMaster apple = master(StockMarket.US, "AAPL", "애플");
+        given(stockMasterRepository.findActiveByMarketAndSymbol(StockMarket.US, "AAPL"))
             .willReturn(Optional.of(apple));
         StockWatchItem active = StockWatchItem.create(10L, null, 0);
         given(itemRepository.findByGroupAndStockIncludingDeleted(any(), any())).willReturn(Optional.of(active));
 
-        StockWatchServiceDto.ItemInfo info = service.addItem(USER, 10L, "AAPL", StockMarket.NAS);
+        StockWatchServiceDto.ItemInfo info = service.addItem(USER, 10L, "AAPL", StockMarket.US);
 
         assertThat(info.symbol()).isEqualTo("AAPL");
         verify(itemRepository, never()).save(any());
@@ -157,8 +155,8 @@ class StockWatchServiceImplTest {
     @DisplayName("종목 추가 — 삭제했던 종목은 새 행 대신 되살린다 (유니크 제약 방어)")
     void addItem_restoresDeletedItem() {
         given(groupRepository.findActiveByIdAndUser(10L, USER)).willReturn(Optional.of(ownedGroup()));
-        StockMaster apple = master(StockMarket.NAS, "AAPL", "애플");
-        given(stockMasterRepository.findActiveByMarketAndSymbol(StockMarket.NAS, "AAPL"))
+        StockMaster apple = master(StockMarket.US, "AAPL", "애플");
+        given(stockMasterRepository.findActiveByMarketAndSymbol(StockMarket.US, "AAPL"))
             .willReturn(Optional.of(apple));
         StockWatchItem deleted = StockWatchItem.create(10L, null, 0);
         deleted.delete();
@@ -166,7 +164,7 @@ class StockWatchServiceImplTest {
         given(itemRepository.countActiveByGroup(10L)).willReturn(3L);
         given(itemRepository.findAllActiveByGroup(10L)).willReturn(List.of());
 
-        service.addItem(USER, 10L, "AAPL", StockMarket.NAS);
+        service.addItem(USER, 10L, "AAPL", StockMarket.US);
 
         assertThat(deleted.isDeleted()).isFalse();
         verify(itemRepository, never()).save(any());
@@ -176,13 +174,13 @@ class StockWatchServiceImplTest {
     @DisplayName("종목 추가 — 그룹당 상한(100개)을 넘으면 거부한다")
     void addItem_rejectsOverItemLimit() {
         given(groupRepository.findActiveByIdAndUser(10L, USER)).willReturn(Optional.of(ownedGroup()));
-        StockMaster apple = master(StockMarket.NAS, "AAPL", "애플");
-        given(stockMasterRepository.findActiveByMarketAndSymbol(StockMarket.NAS, "AAPL"))
+        StockMaster apple = master(StockMarket.US, "AAPL", "애플");
+        given(stockMasterRepository.findActiveByMarketAndSymbol(StockMarket.US, "AAPL"))
             .willReturn(Optional.of(apple));
         given(itemRepository.findByGroupAndStockIncludingDeleted(any(), any())).willReturn(Optional.empty());
         given(itemRepository.countActiveByGroup(10L)).willReturn(100L);
 
-        assertThatThrownBy(() -> service.addItem(USER, 10L, "AAPL", StockMarket.NAS))
+        assertThatThrownBy(() -> service.addItem(USER, 10L, "AAPL", StockMarket.US))
             .isInstanceOf(InvalidValueException.class);
     }
 

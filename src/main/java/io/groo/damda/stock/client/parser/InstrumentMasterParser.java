@@ -1,13 +1,12 @@
 package io.groo.damda.stock.client.parser;
 
-import io.groo.damda.stock.client.dto.InstrumentRecord;
-import io.groo.damda.stock.client.dto.ParsedMasterFile;
+import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
 
 import java.util.List;
 
 /**
- * 마스터파일 하나를 종목 레코드로 정규화한다.
+ * 마스터파일 하나를 원천 레코드(파일의 전 행 · 전 필드)로 옮긴다.
  *
  * <p><b>왜 나눠 두는가</b> — 예전에는 파일 하나에 국내주식·업종지수·해외 규칙이 {@code switch}
  * 로 뒤엉켜 있었다. 소스가 하나뿐일 땐 견뎠지만 NH 포맷 두 개가 더 들어오면 한 포맷을 고칠 때
@@ -31,12 +30,5 @@ public interface InstrumentMasterParser {
     int priority();
 
     /** 원본 바이트를 그대로 받는다 — 문자열로 먼저 바꾸면 고정폭 바이트 경계가 깨진다. */
-    List<InstrumentRecord> parse(MasterFile file, byte[] raw);
-
-    /**
-     * {@link #parse} 결과에 <b>원천 레코드</b>(파일의 전 행 · 전 필드)를 함께 돌려준다.
-     *
-     * <p>{@code instruments} 는 {@link #parse} 와 같다 — 종목 마스터 동기화는 이 호출로 바뀌어도 동작이 같다.
-     */
-    ParsedMasterFile parseFull(MasterFile file, byte[] raw);
+    List<SourceRecord> parse(MasterFile file, byte[] raw);
 }

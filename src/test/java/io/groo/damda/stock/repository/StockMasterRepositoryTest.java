@@ -4,11 +4,10 @@ import io.groo.core.type.YNType;
 import io.groo.damda.common.config.QueryDslConfig;
 import io.groo.damda.common.config.database.JpaAuditingConfig;
 import io.groo.damda.common.config.database.LoginUserAuditorAware;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,8 +40,7 @@ class StockMasterRepositoryTest {
 
     private StockMaster persist(StockMarket market, String symbol, String nameKr, String nameEn,
                                 StockSecurityType type, String currency) {
-        StockMaster stock = StockMaster.create(MasterSource.KIS,
-            InstrumentRecord.kis(market, symbol, null, market.name() + symbol, nameKr, nameEn, type, currency));
+        StockMaster stock = StockMasterFixtures.stock(market, symbol, null, nameKr, nameEn, type, currency);
         return em.persist(stock);
     }
 
@@ -53,7 +51,7 @@ class StockMasterRepositoryTest {
     @Test
     @DisplayName("한글명·영문명·심볼 어느 쪽으로도 부분 일치 검색된다")
     void searchesByNameKrNameEnAndSymbol() {
-        persist(StockMarket.NAS, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.US, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
         persist(StockMarket.KOSPI, "005930", "삼성전자", null, StockSecurityType.STOCK, "KRW");
         em.flush();
         em.clear();
@@ -71,9 +69,9 @@ class StockMasterRepositoryTest {
     @Test
     @DisplayName("검색어의 공백 · 대소문자는 무시한다 — '삼성 전자' 로 '삼성전자' 를, 'A APL' 로 AAPL 을 찾는다")
     void ignoresWhitespaceAndCase() {
-        persist(StockMarket.NAS, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.US, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
         persist(StockMarket.KOSPI, "005930", "삼성전자", null, StockSecurityType.STOCK, "KRW");
-        persist(StockMarket.NAS, "BRKB", "버크셔 해서웨이", "BERKSHIRE HATHAWAY", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.US, "BRKB", "버크셔 해서웨이", "BERKSHIRE HATHAWAY", StockSecurityType.STOCK, "USD");
         em.flush();
         em.clear();
 
@@ -88,8 +86,8 @@ class StockMasterRepositoryTest {
     @Test
     @DisplayName("정확 일치가 부분 일치보다 먼저 온다 — '애플' 검색 시 애플(AAPL)이 최상단")
     void ranksExactMatchFirst() {
-        persist(StockMarket.NYS, "APLE", "애플 하스피탤리티 리츠", "APPLE HOSPITALITY REIT", StockSecurityType.STOCK, "USD");
-        persist(StockMarket.NAS, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.US, "APLE", "애플 하스피탤리티 리츠", "APPLE HOSPITALITY REIT", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.US, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
         em.flush();
         em.clear();
 
@@ -102,9 +100,9 @@ class StockMasterRepositoryTest {
     @Test
     @DisplayName("국가·종목유형 필터가 함께 적용된다")
     void filtersByCountryAndSecurityType() {
-        persist(StockMarket.NAS, "QQQ", "인베스코 QQQ", "INVESCO QQQ", StockSecurityType.ETF, "USD");
+        persist(StockMarket.US, "QQQ", "인베스코 QQQ", "INVESCO QQQ", StockSecurityType.ETF, "USD");
         persist(StockMarket.KOSPI, "069500", "KODEX 200", null, StockSecurityType.ETF, "KRW");
-        persist(StockMarket.NAS, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.US, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
         em.flush();
         em.clear();
 
@@ -118,11 +116,11 @@ class StockMasterRepositoryTest {
     @Test
     @DisplayName("비활성(상장폐지)·삭제 종목은 검색에서 빠진다")
     void excludesInactiveAndDeleted() {
-        StockMaster delisted = persist(StockMarket.NAS, "GONE", "상장폐지종목", "GONE INC", StockSecurityType.STOCK, "USD");
+        StockMaster delisted = persist(StockMarket.US, "GONE", "상장폐지종목", "GONE INC", StockSecurityType.STOCK, "USD");
         delisted.deactivate();
-        StockMaster deleted = persist(StockMarket.NAS, "DEL", "삭제종목", "DEL INC", StockSecurityType.STOCK, "USD");
+        StockMaster deleted = persist(StockMarket.US, "DEL", "삭제종목", "DEL INC", StockSecurityType.STOCK, "USD");
         ReflectionTestUtils.setField(deleted, "isDeleted", YNType.Y);
-        persist(StockMarket.NAS, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.US, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
         em.flush();
         em.clear();
 
@@ -135,15 +133,15 @@ class StockMasterRepositoryTest {
     @Test
     @DisplayName("동기화 대조 조회는 비활성 행까지 포함하고, countFileSourced 는 마스터파일 시장 행만 센다(금 행 제외)")
     void findAllByMarketIncludesInactive() {
-        StockMaster delisted = persist(StockMarket.NAS, "GONE", "상장폐지종목", "GONE INC", StockSecurityType.STOCK, "USD");
+        StockMaster delisted = persist(StockMarket.US, "GONE", "상장폐지종목", "GONE INC", StockSecurityType.STOCK, "USD");
         delisted.deactivate();
-        persist(StockMarket.NAS, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.US, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
         persist(StockMarket.KOSPI, "005930", "삼성전자", null, StockSecurityType.STOCK, "KRW");
         persist(StockMarket.KRX_GOLD, "M04020000", "금 99.99_1Kg", "Gold 99.99 1kg", StockSecurityType.COMMODITY, "KRW");
         em.flush();
         em.clear();
 
-        assertThat(repository.findAllByMarketIncludingInactive(StockMarket.NAS))
+        assertThat(repository.findAllByMarketIncludingInactive(StockMarket.US))
             .extracting(StockMaster::getSymbol)
             .containsExactlyInAnyOrder("GONE", "AAPL");
         // 금 두 행만 먼저 들어간 새 DB 에서도 기동 백필이 "비었다" 고 판단해야 한다.
@@ -184,41 +182,23 @@ class StockMasterRepositoryTest {
 
         assertThat(page.getTotalElements()).isEqualTo(2);
     }
+
     @Test
     @DisplayName("findAllActiveBySymbolIn — 여러 심볼을 한 번에, 비활성 · 삭제는 빼고, 빈 목록은 빈 결과")
     void findAllActiveBySymbolIn() {
-        persist(StockMarket.NAS, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.US, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
         persist(StockMarket.KOSPI, "005930", "삼성전자", null, StockSecurityType.STOCK, "KRW");
-        persist(StockMarket.NYS, "SPY", "SPDR", "SPDR", StockSecurityType.ETF, "USD");
-        StockMaster inactive = persist(StockMarket.AMS, "SPY", "옛 SPY", "OLD SPY", StockSecurityType.ETF, "USD");
+        persist(StockMarket.US, "SPY", "SPDR", "SPDR", StockSecurityType.ETF, "USD");
+        StockMaster inactive = persist(StockMarket.LSE, "SPY", "런던 SPY", "SPY LSE", StockSecurityType.ETF, "GBP");
         ReflectionTestUtils.setField(inactive, "isActive", YNType.N);
-        persist(StockMarket.NAS, "MSFT", "마이크로소프트", "MICROSOFT", StockSecurityType.STOCK, "USD");
+        persist(StockMarket.US, "MSFT", "마이크로소프트", "MICROSOFT", StockSecurityType.STOCK, "USD");
         em.flush();
         em.clear();
 
         assertThat(repository.findAllActiveBySymbolIn(java.util.Set.of("AAPL", "005930", "SPY", "NOPE")))
             .extracting(s -> s.getMarketCode().name() + ":" + s.getSymbol())
-            .containsExactlyInAnyOrder("NAS:AAPL", "KOSPI:005930", "NYS:SPY");
+            .containsExactlyInAnyOrder("US:AAPL", "KOSPI:005930", "US:SPY");
         assertThat(repository.findAllActiveBySymbolIn(java.util.List.of())).isEmpty();
-    }
-
-    @Test
-    @DisplayName("existsByMarketIn — 비활성 · 삭제 행도 센다(옛 미국 시장코드 행이 남았는지 동기화 경로 판정용)")
-    void existsByMarketIn() {
-        persist(StockMarket.US, "AAPL", "애플", "APPLE INC", StockSecurityType.STOCK, "USD");
-        em.flush();
-        em.clear();
-
-        assertThat(repository.existsByMarketIn(StockMarket.LEGACY_US)).isFalse();
-        assertThat(repository.existsByMarketIn(java.util.List.of())).isFalse();
-
-        StockMaster pnk = persist(StockMarket.PNK, "OLD", "옛 장외", null, StockSecurityType.STOCK, "USD");
-        ReflectionTestUtils.setField(pnk, "isActive", YNType.N);
-        em.flush();
-        em.clear();
-
-        assertThat(repository.existsByMarketIn(StockMarket.LEGACY_US)).isTrue();
-        assertThat(repository.existsByMarketIn(java.util.List.of(StockMarket.US))).isTrue();
     }
 
     @Test

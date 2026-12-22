@@ -18,7 +18,6 @@ import io.groo.damda.stock.type.StockSecurityType;
  * @param exchangeCode  거래소 — 미국은 NASDAQ · NYSE …, 그 밖은 시장코드와 같은 값
  * @param priceDecimals 가격 소수점 자릿수 — NH, 없으면 KIS 해외 {@code float position}
  * @param nxtTradable   NXT 거래 가능 — NH 국내만
- * @param creator       새 행에만 쓰는 옛 {@code source} 칸 값(NOT NULL 이라 채운다). 기존 행은 갱신하지 않는다 — PR-E 에서 칸째 지운다
  */
 public record StockMasterValues(
     StockMarket market,
@@ -31,7 +30,6 @@ public record StockMasterValues(
     String currency,
     String exchangeCode,
     Integer priceDecimals,
-    YNType nxtTradable,
-    String creator
+    YNType nxtTradable
 ) {
 }

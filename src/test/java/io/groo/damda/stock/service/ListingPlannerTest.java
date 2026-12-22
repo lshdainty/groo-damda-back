@@ -324,7 +324,6 @@ class ListingPlannerTest {
             assertThat(v.standardCode()).isEqualTo("CNE000000040");
             assertThat(v.priceDecimals()).isEqualTo(2);
             assertThat(v.exchangeCode()).isEqualTo("SZS");
-            assertThat(v.creator()).isEqualTo("KIS");
         }
 
         @ParameterizedTest(name = "gIssue {0} → {1}")
@@ -335,7 +334,6 @@ class ListingPlannerTest {
                 StockMarket.US);
 
             assertThat(v.securityType()).isEqualTo(expected);
-            assertThat(v.creator()).isEqualTo("NH");
             assertThat(v.currency()).isEqualTo("USD");
         }
 

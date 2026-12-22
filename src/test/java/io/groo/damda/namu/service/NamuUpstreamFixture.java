@@ -12,13 +12,12 @@ import io.groo.damda.securities.config.SecuritiesCacheProperties;
 import io.groo.damda.securities.service.cache.SecuritiesAccountCache;
 import io.groo.damda.securities.support.StockMasterStubs;
 import io.groo.damda.securities.type.SecuritiesBroker;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.service.StockMasterResolver;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -126,7 +125,6 @@ final class NamuUpstreamFixture {
     }
 
     void givenMaster(String symbol, StockMarket market, StockSecurityType type, String currency) {
-        masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-            market, symbol, null, null, symbol, symbol, type, currency)));
+        masters.add(StockMasterFixtures.stock(market, symbol, null, symbol, symbol, type, currency));
     }
 }

@@ -22,15 +22,14 @@ import io.groo.damda.common.config.database.LoginUserAuditorAware;
 import io.groo.damda.expense.repository.ExpenseRepository;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
 import io.groo.damda.securities.service.SecuritiesMarketService;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.repository.StockMasterQueryDslRepository;
 import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.service.StockMasterResolver;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import io.groo.damda.user.domain.User;
 import io.groo.damda.user.repository.UserRepository;
 import jakarta.persistence.EntityManagerFactory;
@@ -109,8 +108,7 @@ class HoldingMasterNamesQueryTest {
     }
 
     private StockMaster master(StockMarket market, String symbol, String nameKr, String nameEn) {
-        return em.persist(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-            market, symbol, null, market.name() + symbol, nameKr, nameEn, StockSecurityType.STOCK, "KRW")));
+        return em.persist(StockMasterFixtures.stock(market, symbol, null, nameKr, nameEn, StockSecurityType.STOCK, "KRW"));
     }
 
     private Asset account(String name) {
@@ -177,15 +175,15 @@ class HoldingMasterNamesQueryTest {
     void matchesByMarketThenPriority() {
         master(StockMarket.KOSPI, "005930", "삼성전자", null);
         // 미국 종목은 한글명 칸에 영문이 든 경우가 많다 — 가공 없이 그대로 내린다.
-        master(StockMarket.AMS, "SPY", "SPDR S&P 500 ETF TRUST", "SPDR S&P 500 ETF TRUST");
+        master(StockMarket.US, "SPY", "SPDR S&P 500 ETF TRUST", "SPDR S&P 500 ETF TRUST");
         master(StockMarket.LSE, "SPY", "런던 SPY", "SPY LONDON");
-        master(StockMarket.NAS, "AAPL", "애플", "APPLE INC");
+        master(StockMarket.US, "AAPL", "애플", "APPLE INC");
 
         Asset acc = account("섞임");
         linked(acc, "KOSPI", "005930", 0);
         linked(acc, "LSE", "SPY", 1);            // 시장을 알면 그 시장의 이름
         linked(acc, null, "AAPL", 2);            // 시장 미확정 — 우선순위로 하나
-        linked(acc, "NAS", "ZZZZ", 3);           // 마스터에 없음
+        linked(acc, "US", "ZZZZ", 3);           // 마스터에 없음
         holdingRepository.save(AssetHolding.create(acc, HoldingType.GOLD, YNType.N, null, null,
             BigDecimal.TEN, "금괴", 1_000_000L, 0L, 4));
 
@@ -208,7 +206,7 @@ class HoldingMasterNamesQueryTest {
     @DisplayName("미국 통합 시장 US — 보유가 US 로 연결되고 응답에 거래소(exchangeCode)가 marketCode 와 나란히 실린다")
     void usHoldingCarriesExchangeCode() {
         em.persist(StockMaster.derive(new io.groo.damda.stock.domain.StockMasterValues(StockMarket.US, "AAPL",
-            "US0378331005", "애플", "NH", "APPLE INC", StockSecurityType.STOCK, "USD", "NASDAQ", 4, null, "KIS")));
+            "US0378331005", "애플", "NH", "APPLE INC", StockSecurityType.STOCK, "USD", "NASDAQ", 4, null)));
         master(StockMarket.KOSPI, "005930", "삼성전자", null);
         Asset acc = account("미국");
         linked(acc, "US", "AAPL", 0);
@@ -229,7 +227,7 @@ class HoldingMasterNamesQueryTest {
     @DisplayName("시장 미확정 심볼이 여러 시장에 걸리면 KIS 소유 · 미국 시장 쪽 이름")
     void ambiguousSymbolFollowsResolverPriority() {
         master(StockMarket.LSE, "SPY", "런던 SPY", "SPY LONDON");
-        master(StockMarket.AMS, "SPY", "SPDR S&P 500 ETF TRUST", "SPDR S&P 500 ETF TRUST");
+        master(StockMarket.US, "SPY", "SPDR S&P 500 ETF TRUST", "SPDR S&P 500 ETF TRUST");
         Asset acc = account("모호");
         linked(acc, null, "SPY", 0);
 

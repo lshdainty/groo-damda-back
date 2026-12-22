@@ -2,14 +2,17 @@ package io.groo.damda.stock.service;
 
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.repository.StockMasterRepository;
+import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -24,15 +27,15 @@ import java.util.stream.Collectors;
  * <p>관심목록과 자산 평가가 각자 다른 규칙으로 풀면, 사용자가 관심목록에 담은 SPY 와 자산에
  * 연결한 SPY 가 다른 행을 가리키게 된다. 그래서 규칙을 한 곳에 둔다.
  *
- * <p><b>왜 이 규칙인가</b> — NH 소스를 붙이며 시장이 6개 늘었다(ASX·GER·LSE·JKT·BTQ·PNK).
+ * <p><b>왜 이 규칙인가</b> — NH 소스를 붙이며 시장이 늘었다(ASX·GER·LSE·JKT).
  * 그 결과 같은 티커가 여러 시장에 걸리는 경우가 크게 늘었다(SPY·IVV·JEPI·SOXL 등).
  * 시장을 안 알려주면 후보 중 하나를 골라야 하는데, 아무거나 고르면 런던 상장 SPY 시세로
  * 미국 보유분을 평가하게 된다.
  *
  * <ol>
  *   <li><b>시장을 알려주면 그걸 쓴다</b> — 유일하게 확실한 정보다.</li>
- *   <li>모르면 <b>NH 만 주는 시장(ASX · GER · LSE · JKT · BTQ · PNK)이 아닌 곳</b>을 먼저 본다. NH 가 시장을 늘리기
- *       전부터 있던 것들(+ 그 미국을 합친 {@code US})이라 그때 만들어진 연결의 의도가 여기 있다. KRX 금시장은 뒤로 뺀다.</li>
+ *   <li>모르면 <b>KIS 파일이 주는 시장</b>(NH 만 주는 ASX · GER · LSE · JKT 가 아닌 곳)을 먼저 본다. NH 가 시장을
+ *       늘리기 전부터 있던 것들(미국은 {@code US})이라 그때 만들어진 연결의 의도가 여기 있다. KRX 금시장은 뒤로 뺀다.</li>
  *   <li>그중에서도 국내·미국을 먼저 본다(서비스가 실제로 다루는 대부분).</li>
  *   <li>그래도 남으면 <b>시장 enum 선언 순서</b>로 고정한다. DB 반환 순서에 기대면
  *       같은 질의가 배포마다 다른 답을 낼 수 있다.</li>
@@ -184,8 +187,14 @@ public class StockMasterResolver {
             .thenComparingInt(s -> PREFERRED_COUNTRIES.contains(s.getCountryCode()) ? 0 : 1)
             .thenComparing(s -> s.getMarketCode().ordinal());
 
-    /** 0 = NH 가 시장을 늘리기 전부터 있던 시장과 {@code US}, 1 = NH 만 주는 시장 · 파일 밖 시장(KRX 금시장). */
+    /** KIS 파일이 주는 시장 — NH 가 시장을 늘리기 전부터 있던 시장과 {@code US}. */
+    private static final Set<StockMarket> KIS_FILE_MARKETS = Arrays.stream(MasterFile.values())
+        .filter(f -> f.getSource() == MasterSource.KIS && f.getMarket() != null)
+        .map(MasterFile::getMarket)
+        .collect(Collectors.toCollection(() -> EnumSet.noneOf(StockMarket.class)));
+
+    /** 0 = KIS 파일이 주는 시장, 1 = NH 만 주는 시장 · 파일 밖 시장(KRX 금시장). */
     private static int baseRank(StockMarket market) {
-        return market.isFileSourced() && market.getOwner() != MasterSource.NH ? 0 : 1;
+        return KIS_FILE_MARKETS.contains(market) ? 0 : 1;
     }
 }

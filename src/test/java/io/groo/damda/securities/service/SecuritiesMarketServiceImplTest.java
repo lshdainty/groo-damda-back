@@ -23,13 +23,12 @@ import io.groo.damda.securities.type.MarketRegion;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.securities.type.SecuritiesCapability;
 import io.groo.damda.securities.type.SecuritiesMarketState;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.service.StockMasterResolver;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -96,8 +95,7 @@ class SecuritiesMarketServiceImplTest {
     }
 
     private void givenMaster(String symbol, StockMarket market, String currency) {
-        masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-            market, symbol, null, null, symbol, symbol, StockSecurityType.STOCK, currency)));
+        masters.add(StockMasterFixtures.stock(market, symbol, null, symbol, symbol, StockSecurityType.STOCK, currency));
     }
 
     @Nested
@@ -109,9 +107,9 @@ class SecuritiesMarketServiceImplTest {
         @SuppressWarnings("unchecked")
         void resolvesOnce() {
             givenMaster("005930", StockMarket.KOSPI, "KRW");
-            givenMaster("AAPL", StockMarket.NAS, "USD");
+            givenMaster("AAPL", StockMarket.US, "USD");
 
-            sut.getPrices(USER, List.of(InstrumentRef.of("005930"), InstrumentRef.of("NAS", "AAPL"),
+            sut.getPrices(USER, List.of(InstrumentRef.of("005930"), InstrumentRef.of("US", "AAPL"),
                 InstrumentRef.of("NOPE")), null);
 
             verify(repository, times(1)).findAllActiveBySymbolIn(anyCollection());
@@ -119,7 +117,7 @@ class SecuritiesMarketServiceImplTest {
             verify(toss).getPrices(eq(USER), captor.capture(), any());
             assertThat(captor.getValue()).containsExactly(
                 new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK, "STOCK", null),
-                new ResolvedInstrument("NAS", "AAPL", "US", "USD", InstrumentKind.STOCK, "STOCK", null),
+                new ResolvedInstrument("US", "AAPL", "US", "USD", InstrumentKind.STOCK, "STOCK", null),
                 ResolvedInstrument.unresolved("NOPE"));
         }
 
@@ -128,7 +126,7 @@ class SecuritiesMarketServiceImplTest {
         @SuppressWarnings("unchecked")
         void carriesExchangeCode() {
             masters.add(StockMaster.derive(new io.groo.damda.stock.domain.StockMasterValues(StockMarket.US, "AAPL",
-                "US0378331005", "애플", "NH", "APPLE INC", StockSecurityType.STOCK, "USD", "NASDAQ", 4, null, "KIS")));
+                "US0378331005", "애플", "NH", "APPLE INC", StockSecurityType.STOCK, "USD", "NASDAQ", 4, null)));
 
             sut.getPrices(USER, List.of(InstrumentRef.of("US", "AAPL")), null);
 
@@ -179,8 +177,8 @@ class SecuritiesMarketServiceImplTest {
 
         @BeforeEach
         void goldMaster() {
-            masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(StockMarket.KRX_GOLD, GOLD_1KG,
-                null, null, "금 99.99_1Kg", "Gold 99.99 1kg", StockSecurityType.COMMODITY, "KRW")));
+            masters.add(StockMasterFixtures.stock(StockMarket.KRX_GOLD, GOLD_1KG,
+                null, "금 99.99_1Kg", "Gold 99.99 1kg", StockSecurityType.COMMODITY, "KRW"));
             givenMaster("005930", StockMarket.KOSPI, "KRW");
             given(namu.instrumentKinds()).willReturn(EnumSet.of(InstrumentKind.STOCK, InstrumentKind.GOLD));
             given(toss.instrumentKinds()).willReturn(EnumSet.of(InstrumentKind.STOCK));

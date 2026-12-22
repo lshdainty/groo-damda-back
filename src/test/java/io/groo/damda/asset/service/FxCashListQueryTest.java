@@ -22,15 +22,14 @@ import io.groo.damda.common.config.database.LoginUserAuditorAware;
 import io.groo.damda.expense.repository.ExpenseRepository;
 import io.groo.damda.securities.service.SecuritiesCredentialService;
 import io.groo.damda.securities.service.SecuritiesMarketService;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.repository.StockMasterQueryDslRepository;
 import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.service.StockMasterResolver;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
 import io.groo.damda.subscription.service.SubscriptionEntitlementService;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import io.groo.damda.user.domain.User;
 import io.groo.damda.user.repository.UserRepository;
 import jakarta.persistence.EntityManagerFactory;
@@ -108,8 +107,7 @@ class FxCashListQueryTest {
     }
 
     private StockMaster master(StockMarket market, String symbol, String nameKr, String nameEn) {
-        return em.persist(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-            market, symbol, null, market.name() + symbol, nameKr, nameEn, StockSecurityType.STOCK, "KRW")));
+        return em.persist(StockMasterFixtures.stock(market, symbol, null, nameKr, nameEn, StockSecurityType.STOCK, "KRW"));
     }
 
     private Asset account(String name) {

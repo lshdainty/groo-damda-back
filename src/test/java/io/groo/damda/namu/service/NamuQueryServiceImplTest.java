@@ -16,9 +16,7 @@ import io.groo.damda.namu.client.NamuJson;
 import io.groo.damda.namu.dto.NamuAccountDto;
 import io.groo.damda.securities.service.dto.PriceQuote;
 import io.groo.damda.securities.service.dto.InstrumentRef;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.domain.StockMaster;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
 import io.groo.damda.securities.client.ratelimit.ManualClock;
@@ -30,6 +28,7 @@ import io.groo.damda.securities.type.SecuritiesMarketState;
 import io.groo.damda.securities.type.NamuEnvironment;
 import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.service.StockMasterResolver;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -193,10 +192,9 @@ class NamuQueryServiceImplTest {
     class Batch {
 
         private void givenMaster(String symbol, String country) {
-            StockMaster stock = StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-                "KR".equals(country) ? StockMarket.KOSPI : StockMarket.NAS,
-                symbol, null, null, symbol, symbol, StockSecurityType.STOCK,
-                "KR".equals(country) ? "KRW" : "USD"));
+            StockMaster stock = StockMasterFixtures.stock("KR".equals(country) ? StockMarket.KOSPI : StockMarket.US,
+                symbol, null, symbol, symbol, StockSecurityType.STOCK,
+                "KR".equals(country) ? "KRW" : "USD");
             masters.add(stock);
         }
 
@@ -271,8 +269,7 @@ class NamuQueryServiceImplTest {
         @BeforeEach
         void setUp() {
             for (String sym : List.of("A", "B", "C", "D")) {
-                StockMaster stock = StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-                    StockMarket.KOSPI, sym, null, null, sym, sym, StockSecurityType.STOCK, "KRW"));
+                StockMaster stock = StockMasterFixtures.stock(StockMarket.KOSPI, sym, null, sym, sym, StockSecurityType.STOCK, "KRW");
                 masters.add(stock);
             }
             given(namuHttpClient.call(eq(USER), eq(KR_PATH), any(), any(), any()))
@@ -429,8 +426,7 @@ class NamuQueryServiceImplTest {
     class PricesWithMarketState {
 
         private void givenMaster(String symbol, StockMarket market, String currency) {
-            StockMaster stock = StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-                market, symbol, null, null, symbol, symbol, StockSecurityType.STOCK, currency));
+            StockMaster stock = StockMasterFixtures.stock(market, symbol, null, symbol, symbol, StockSecurityType.STOCK, currency);
             masters.add(stock);
         }
 
@@ -438,7 +434,7 @@ class NamuQueryServiceImplTest {
         @DisplayName("국내는 market_status, 미국은 marketperiod_cls 가 장 상태 어휘로 붙는다 — 공통 PriceQuote 한 모양")
         void carriesMarketState() {
             givenMaster("005930", StockMarket.KOSPI, "KRW");
-            givenMaster("AAPL", StockMarket.NAS, "USD");
+            givenMaster("AAPL", StockMarket.US, "USD");
             given(namuHttpClient.call(
                     eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
                 .willReturn(krPrice("70000", "69500", "2", "500", "0.72", "A"));
@@ -498,8 +494,7 @@ class NamuQueryServiceImplTest {
     class PreviousClose {
 
         private void givenKrPrice(NamuKrStockQuoteApiDto.CurrentPriceResponse p) {
-            masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-                StockMarket.KOSPI, "005930", null, null, "005930", "005930", StockSecurityType.STOCK, "KRW")));
+            masters.add(StockMasterFixtures.stock(StockMarket.KOSPI, "005930", null, "005930", "005930", StockSecurityType.STOCK, "KRW"));
             given(namuHttpClient.call(
                     eq(USER), eq("/krstock/quote/v1/currentPrice"), any(), any(), any()))
                 .willReturn(p);
@@ -548,8 +543,7 @@ class NamuQueryServiceImplTest {
         @Test
         @DisplayName("해외도 base_prc 를 그대로 쓰고 통화를 함께 싣는다")
         void overseasUsesBasePrice() {
-            masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-                StockMarket.NAS, "AAPL", null, null, "AAPL", "AAPL", StockSecurityType.STOCK, "USD")));
+            masters.add(StockMasterFixtures.stock(StockMarket.US, "AAPL", null, "AAPL", "AAPL", StockSecurityType.STOCK, "USD"));
             given(namuHttpClient.call(
                     eq(USER), eq("/gbstock/quote/v1/current"), any(), any(), any()))
                 .willReturn(gbPrice("185.70", "184.00", "2", "1.70", "0.92", "USD", "1383.50", null));

@@ -1,6 +1,5 @@
 package io.groo.damda.stock.client.parser;
 
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterFileFormat;
@@ -12,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * KIS 해외(.cod) — 탭 구분 24컬럼. 종목 마스터가 쓰는 컬럼: 심볼(4), 실시간심볼(5), 한글명(6), 영문명(7),
+ * KIS 해외(.cod) — 탭 구분 24컬럼. 승격 칸으로 꺼내는 컬럼: 심볼(4), 한글명(6), 영문명(7),
  * 종목유형(8, 1:지수/2:주식/3:ETP/4:워런트), 통화(9). 원천 레코드에는 24컬럼 전부를 이름과 함께 담는다
  * ({@link KisMasterLayouts#OVERSEAS_COLUMNS}).
  *
@@ -30,8 +29,8 @@ public class KisOverseasParser extends AbstractMasterFileParser {
     }
 
     @Override
-    protected List<ParsedRow> parseRows(MasterFile file, byte[] raw, Counters counters) {
-        List<ParsedRow> rows = new ArrayList<>();
+    protected List<SourceRecord> parseRows(MasterFile file, byte[] raw, Counters counters) {
+        List<SourceRecord> rows = new ArrayList<>();
         for (String line : lines(raw)) {
             String[] cols = line.split("\t", -1);
             if (cols.length < MIN_COLUMNS) {
@@ -43,19 +42,12 @@ public class KisOverseasParser extends AbstractMasterFileParser {
                 counters.skip();
                 continue;
             }
-            String rawNameKr = cols[6].trim();
+            String nameKr = cols[6].trim();
             String nameEn = cols[7].trim();
             String type = cols[8].trim();
             String currency = cols[9].trim();
-            SourceRecord source = new SourceRecord(file.getMarket().name(), symbol, null,
-                rawNameKr, nameEn, type, currency, payload(cols));
-
-            // 한글명이 비면 영문명으로 채운다. name_kr 이 NOT NULL 이고 검색 기본 표기라서다.
-            String nameKr = rawNameKr.isEmpty() ? nameEn : rawNameKr;
-            InstrumentRecord instrument = nameKr.isEmpty() ? null
-                : InstrumentRecord.kis(file.getMarket(), symbol, null,
-                    emptyToNull(cols[5].trim()), nameKr, emptyToNull(nameEn), MasterSecurityTypes.kisOverseas(type), currency);
-            rows.add(new ParsedRow(source, instrument));
+            rows.add(new SourceRecord(file.getSourceMarket(), symbol, null,
+                nameKr, nameEn, type, currency, payload(cols)));
         }
         return rows;
     }

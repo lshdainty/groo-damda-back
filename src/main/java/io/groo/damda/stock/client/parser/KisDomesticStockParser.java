@@ -1,6 +1,5 @@
 package io.groo.damda.stock.client.parser;
 
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterFileFormat;
@@ -16,11 +15,11 @@ import java.util.Map;
  * 뒤는 시장마다 길이가 다른 고정영역(tail)이며 첫 2자가 증권그룹구분코드다.
  *
  * <p>tail 의 필드 이름 · 길이는 KIS 공식 정제 스크립트를 옮긴 {@link KisMasterLayouts} 에 있다.
- * 종목 마스터는 그중 그룹코드 하나만 쓰고, 원천 레코드에는 전 필드를 담는다.
+ * 그중 그룹코드는 원천 유형 칸으로 꺼내 두고, 원천 레코드에는 전 필드를 담는다.
  *
  * <p>ETN 단축코드에는 {@code Q} 접두사가 붙는다("Q500061"). 벗기지 않으면 같은 종목을
  * NH 와 대사할 때 전량이 어긋난다 — 실측 373건이 통째로 "서로 없는 종목" 으로 나왔다.
- * 종목 레코드는 벗긴 코드를, 원천 레코드는 파일 그대로의 코드를 든다({@link MasterSymbols}).
+ * 원천 레코드는 파일 그대로의 코드를 들고, 벗기는 건 대사 심볼을 만들 때다({@link MasterSymbols}).
  */
 @Component
 public class KisDomesticStockParser extends AbstractMasterFileParser {
@@ -34,8 +33,8 @@ public class KisDomesticStockParser extends AbstractMasterFileParser {
     }
 
     @Override
-    protected List<ParsedRow> parseRows(MasterFile file, byte[] raw, Counters counters) {
-        List<ParsedRow> rows = new ArrayList<>();
+    protected List<SourceRecord> parseRows(MasterFile file, byte[] raw, Counters counters) {
+        List<SourceRecord> rows = new ArrayList<>();
         FixedWidthLayout tailLayout = KisMasterLayouts.domesticTailOf(file);
         int tail = tailLayout.recordSize();
 
@@ -49,7 +48,6 @@ public class KisDomesticStockParser extends AbstractMasterFileParser {
                 counters.skip();
                 continue;
             }
-            String symbol = MasterSymbols.stripDomesticPrefix(rawSymbol);
             String standardCode = line.substring(9, NAME_START).trim();
             String nameKr = line.substring(NAME_START, line.length() - tail).trim();
             Map<String, String> tailFields = tailLayout.readAll(line.substring(line.length() - tail));
@@ -61,13 +59,8 @@ public class KisDomesticStockParser extends AbstractMasterFileParser {
             payload.put(KisMasterLayouts.DOMESTIC_STANDARD_CODE, standardCode);
             payload.put(KisMasterLayouts.DOMESTIC_NAME, nameKr);
             payload.putAll(tailFields);
-            SourceRecord source = new SourceRecord(file.getMarket().name(), rawSymbol, standardCode,
-                nameKr, null, groupCode, "KRW", payload);
-
-            InstrumentRecord instrument = nameKr.isEmpty() ? null
-                : InstrumentRecord.kis(file.getMarket(), symbol, emptyToNull(standardCode), null,
-                    nameKr, null, MasterSecurityTypes.kisDomestic(groupCode), "KRW");
-            rows.add(new ParsedRow(source, instrument));
+            rows.add(new SourceRecord(file.getSourceMarket(), rawSymbol, standardCode,
+                nameKr, null, groupCode, "KRW", payload));
         }
         return rows;
     }

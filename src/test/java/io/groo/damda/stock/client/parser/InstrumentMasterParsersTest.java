@@ -1,9 +1,7 @@
 package io.groo.damda.stock.client.parser;
 
-import io.groo.damda.stock.client.dto.InstrumentRecord;
+import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
-import io.groo.damda.stock.type.StockMarket;
-import io.groo.damda.stock.type.StockSecurityType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -97,31 +95,34 @@ class InstrumentMasterParsersTest {
     class Kis {
 
         @Test
-        @DisplayName("국내 주식 — 고정폭에서 잘라내고 그룹코드로 유형을 가른다")
+        @DisplayName("국내 주식 — 고정폭에서 잘라내고 그룹코드를 원천 유형으로 꺼낸다")
         void domesticStock() {
             byte[] raw = bytes(String.join("\n",
                 kisDomesticLine(MasterFile.KIS_KOSPI, "005930", "KR7005930003", "삼성전자", "ST"),
                 kisDomesticLine(MasterFile.KIS_KOSPI, "069500", "KR7069500007", "KODEX 200", "EF")));
 
-            List<InstrumentRecord> records = parsers.parse(MasterFile.KIS_KOSPI, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.KIS_KOSPI, raw);
 
             assertThat(records).hasSize(2);
-            assertThat(records.get(0).symbol()).isEqualTo("005930");
+            assertThat(records.get(0).sourceMarket()).isEqualTo("KOSPI");
+            assertThat(records.get(0).sourceSymbol()).isEqualTo("005930");
             assertThat(records.get(0).standardCode()).isEqualTo("KR7005930003");
-            assertThat(records.get(0).securityType()).isEqualTo(StockSecurityType.STOCK);
-            assertThat(records.get(0).market()).isEqualTo(StockMarket.KOSPI);
-            assertThat(records.get(1).securityType()).isEqualTo(StockSecurityType.ETF);
+            assertThat(records.get(0).nameKr()).isEqualTo("삼성전자");
+            assertThat(records.get(0).sourceType()).isEqualTo("ST");
+            assertThat(records.get(1).sourceType()).isEqualTo("EF");
         }
 
         @Test
-        @DisplayName("ETN 단축코드의 Q 접두사를 벗긴다 — 안 벗기면 NH 와 한 종목도 안 맞는다")
-        void stripsEtnPrefix() {
+        @DisplayName("ETN 단축코드의 Q 접두사는 원천에 그대로 남고, 벗기는 건 대사 심볼이다")
+        void keepsEtnPrefix() {
             byte[] raw = bytes(kisDomesticLine(MasterFile.KIS_KOSPI, "Q500061", "KRG500000614", "신한 인버스 ETN", "EN"));
 
-            List<InstrumentRecord> records = parsers.parse(MasterFile.KIS_KOSPI, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.KIS_KOSPI, raw);
 
-            assertThat(records).singleElement()
-                .extracting(InstrumentRecord::symbol).isEqualTo("500061");
+            assertThat(records).singleElement().satisfies(r -> {
+                assertThat(r.sourceSymbol()).isEqualTo("Q500061");
+                assertThat(MasterSymbols.stripDomesticPrefix(r.sourceSymbol())).isEqualTo("500061");
+            });
         }
 
         @Test
@@ -129,25 +130,27 @@ class InstrumentMasterParsersTest {
         void domesticIndex() {
             byte[] raw = bytes("10001코스피");
 
-            List<InstrumentRecord> records = parsers.parse(MasterFile.KIS_KRX_IDX, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.KIS_KRX_IDX, raw);
 
             assertThat(records).singleElement().satisfies(r -> {
-                assertThat(r.symbol()).isEqualTo("0001");
+                assertThat(r.sourceMarket()).isEqualTo("KRX_IDX");
+                assertThat(r.sourceSymbol()).isEqualTo("0001");
                 assertThat(r.nameKr()).isEqualTo("코스피");
-                assertThat(r.securityType()).isEqualTo(StockSecurityType.INDEX);
             });
         }
 
         @Test
-        @DisplayName("해외 — 한글명이 비면 영문명으로 채운다 (name_kr 이 NOT NULL 이라서)")
-        void overseasFallsBackToEnglishName() {
+        @DisplayName("해외 — 미국 파일은 시장이 US 하나여도 원천 시장 코드는 파일 고유값(NAS)이다")
+        void overseasKeepsFileSourceMarket() {
             byte[] raw = bytes(kisOverseasLine("AAPL", "NASAAPL", "", "APPLE INC", "2", "USD"));
 
-            List<InstrumentRecord> records = parsers.parse(MasterFile.KIS_NAS, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.KIS_NAS, raw);
 
             assertThat(records).singleElement().satisfies(r -> {
-                assertThat(r.nameKr()).isEqualTo("APPLE INC");
-                assertThat(r.realtimeSymbol()).isEqualTo("NASAAPL");
+                assertThat(r.sourceMarket()).isEqualTo("NAS");
+                assertThat(r.nameKr()).isNull();
+                assertThat(r.nameEn()).isEqualTo("APPLE INC");
+                assertThat(r.sourceType()).isEqualTo("2");
                 assertThat(r.currency()).isEqualTo("USD");
             });
         }
@@ -176,68 +179,57 @@ class InstrumentMasterParsersTest {
                 "sCode", "005930", "sMarket", "1",
                 "sKorName", "*삼성전자", "sEngName", "*SamsungElec", "nxt_yn", "Y"));
 
-            List<InstrumentRecord> records = parsers.parse(MasterFile.NH_DOMESTIC, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.NH_DOMESTIC, raw);
 
             assertThat(records).singleElement().satisfies(r -> {
                 assertThat(r.nameKr()).isEqualTo("삼성전자");
                 assertThat(r.nameEn()).isEqualTo("SamsungElec");
-                assertThat(r.market()).isEqualTo(StockMarket.KOSPI);
-                // KIS 가 안 주는 값 — 나무 국내시세 market_cd 판단의 유일한 근거다.
-                assertThat(r.nxtTradable()).isTrue();
+                assertThat(r.sourceMarket()).isEqualTo("1");
+                // KIS 가 안 주는 값 — 나무 국내시세 market_cd 판단의 유일한 근거다. 원천 payload 에 남는다.
+                assertThat(r.payload()).containsEntry("nxt_yn", "Y");
             });
         }
 
         @Test
-        @DisplayName("국내 — 시장구분으로 코스피/코스닥을 가르고 ETN(A)은 코스피 상장으로 본다")
-        void domesticResolvesMarket() {
+        @DisplayName("국내 — 시장구분(4 · A)은 원천 시장 칸에 그대로 남는다")
+        void domesticKeepsMarketFlag() {
             byte[] raw = concat(
                 nhRecord(NhMasterLayouts.DOMESTIC_STOCK, values("sCode", "247540", "sMarket", "4", "sKorName", "에코프로비엠")),
                 nhRecord(NhMasterLayouts.DOMESTIC_STOCK, values("sCode", "500023", "sMarket", "A", "sKorName", "신한 콩 선물 ETN")));
 
-            List<InstrumentRecord> records = parsers.parse(MasterFile.NH_DOMESTIC, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.NH_DOMESTIC, raw);
 
-            assertThat(records).extracting(InstrumentRecord::market)
-                .containsExactly(StockMarket.KOSDAQ, StockMarket.KOSPI);
-            assertThat(records.get(1).securityType()).isEqualTo(StockSecurityType.ETF);
+            assertThat(records).extracting(SourceRecord::sourceMarket).containsExactly("4", "A");
         }
 
         @Test
-        @DisplayName("해외 — 거래소코드로 시장을 정하고 KIS 가 안 주는 GIC·소수점자릿수를 싣는다")
+        @DisplayName("해외 — 거래소코드를 원천 시장으로, KIS 가 안 주는 소수점자릿수는 payload 에 싣는다")
         void overseasCarriesEnrichment() {
             byte[] raw = nhRecord(NhMasterLayouts.OVERSEAS, values(
                 "sGIC", "USAAAPL", "sKorName", "애플", "sEngName", "APPLE INC",
                 "sNationCode", "USA", "sSymbol", "AAPL", "sStockCode", "NQQ",
                 "sStandardCode", "US0378331005", "gPayMoney", "USD", "sDecimalPoint", "4"));
 
-            List<InstrumentRecord> records = parsers.parse(MasterFile.NH_OVERSEAS, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.NH_OVERSEAS, raw);
 
             assertThat(records).singleElement().satisfies(r -> {
-                assertThat(r.market()).isEqualTo(StockMarket.NAS);
-                assertThat(r.nhGic()).isEqualTo("USAAAPL");
-                assertThat(r.priceDecimals()).isEqualTo(4);
+                assertThat(r.sourceMarket()).isEqualTo("NQQ");
+                assertThat(r.sourceSymbol()).isEqualTo("AAPL");
                 assertThat(r.standardCode()).isEqualTo("US0378331005");
+                assertThat(r.currency()).isEqualTo("USD");
+                assertThat(r.payload()).containsEntry("sDecimalPoint", "4");
             });
         }
 
         @Test
-        @DisplayName("해외 — KIS 에 없는 거래소(독일)도 시장으로 잡는다")
-        void overseasResolvesNhOnlyMarket() {
-            byte[] raw = nhRecord(NhMasterLayouts.OVERSEAS, values(
-                "sKorName", "지멘스", "sSymbol", "SIE", "sStockCode", "GER",
-                "sNationCode", "DEU", "gPayMoney", "EUR"));
-
-            assertThat(parsers.parse(MasterFile.NH_OVERSEAS, raw))
-                .singleElement()
-                .satisfies(r -> assertThat(r.market()).isEqualTo(StockMarket.GER));
-        }
-
-        @Test
-        @DisplayName("해외 — 모르는 거래소는 버린다. 시장을 못 정하면 어느 행에 넣을지 알 수 없다")
-        void overseasDropsUnknownExchange() {
+        @DisplayName("해외 — 모르는 거래소도 원천에는 남는다. 묶을지는 대사가 정한다")
+        void overseasKeepsUnknownExchange() {
             byte[] raw = nhRecord(NhMasterLayouts.OVERSEAS, values(
                 "sKorName", "정체불명", "sSymbol", "XXX", "sStockCode", "ZZZ"));
 
-            assertThat(parsers.parse(MasterFile.NH_OVERSEAS, raw)).isEmpty();
+            assertThat(parsers.parse(MasterFile.NH_OVERSEAS, raw))
+                .singleElement()
+                .satisfies(r -> assertThat(r.key()).isEqualTo("ZZZ:XXX"));
         }
 
         @Test

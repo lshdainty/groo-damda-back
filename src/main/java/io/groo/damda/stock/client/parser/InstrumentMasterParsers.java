@@ -1,7 +1,6 @@
 package io.groo.damda.stock.client.parser;
 
-import io.groo.damda.stock.client.dto.InstrumentRecord;
-import io.groo.damda.stock.client.dto.ParsedMasterFile;
+import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.exception.KisMasterFileException;
 import io.groo.damda.stock.type.MasterFile;
 import jakarta.annotation.PostConstruct;
@@ -47,13 +46,9 @@ public class InstrumentMasterParsers {
         log.info("마스터파일 파서 {}개 등록 — 파일 {}개 커버", parsers.size(), MasterFile.values().length);
     }
 
-    public List<InstrumentRecord> parse(MasterFile file, byte[] raw) {
+    /** 원천 레코드. 일일 동기화가 쓴다. */
+    public List<SourceRecord> parse(MasterFile file, byte[] raw) {
         return require(file).parse(file, raw);
-    }
-
-    /** 종목 레코드 + 원천 레코드. 일일 동기화가 쓴다. */
-    public ParsedMasterFile parseFull(MasterFile file, byte[] raw) {
-        return require(file).parseFull(file, raw);
     }
 
     private InstrumentMasterParser require(MasterFile file) {

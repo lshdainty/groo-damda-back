@@ -3,7 +3,6 @@ package io.groo.damda.stock.service;
 import io.groo.core.time.ServiceClock;
 import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.domain.StockMasterSource;
-import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.repository.StockMasterSourceRepository;
 import io.groo.damda.stock.repository.StockMasterSourceRepository.StatusCount;
 import io.groo.damda.stock.repository.StockMasterSourceRepository.SyncState;
@@ -37,12 +36,11 @@ import java.util.stream.Collectors;
 /**
  * 마스터파일 1개의 원천 레코드를 {@code stock_master_source} 와 맞춘다.
  *
- * <p><b>종목 마스터는 건드리지 않는다.</b> 옛 경로에서는 새 대사 규칙으로 그림자 대사해 원천 행의
- * {@code stock_master_row_id} · {@code match_status} 에만 남긴다. 새 경로에서는 대사를 하지 않고 원천만 맞춘다 —
- * 실제 대사 · 마스터 반영은 17개 파일이 다 끝난 뒤 {@link StockMasterDeriver} 가 한다.
+ * <p><b>종목 마스터는 건드리지 않고 대사도 하지 않는다.</b> 원천만 맞춘다 — 실제 대사 · 마스터 반영은 17개 파일이
+ * 다 끝난 뒤 {@link StockMasterDeriver} 가 한다. 그래서 기존 행의 대사 결과는 그대로 두고 새 행은 {@code UNMATCHED} 로
+ * 넣는다(두 번 적으면 매일 값이 왔다 갔다 해 수정 이력이 쌓인다).
  *
- * <p>맞추는 방식은 {@link MasterFileSynchronizer} 와 같다 — 파일 하나당 트랜잭션 하나, (원천 시장, 원천 심볼) 키로 대조해
- * <b>달라진 행만</b> 고치고(값은 {@code payload_hash} 로 비교), 파일에서 사라진 행은 지우지 않고 비활성으로 돌린다.
+ * <p>파일 하나당 트랜잭션 하나, (원천 시장, 원천 심볼) 키로 대조해 <b>달라진 행만</b> 고치고(값은 {@code payload_hash} 로 비교), 파일에서 사라진 행은 지우지 않고 비활성으로 돌린다.
  * 빈 파일이면 아무것도 하지 않는다 — 비정상 응답 하나에 전 행이 비활성이 되면 안 된다.
  * 파일에 있는 행의 {@code last_seen_date} 는 한 문장으로 올린다.
  *
@@ -66,26 +64,15 @@ public class StockMasterSourceSynchronizer {
         .toList();
 
     private final StockMasterSourceRepository sourceRepository;
-    private final StockMasterRepository stockMasterRepository;
     private final ServiceClock serviceClock;
 
-    /**
-     * @param shadowMatch true 면 옛 경로 — 지금의 종목 마스터와 새 대사 규칙으로 그림자 대사해 대사 결과 칸에 적는다.
-     *                    false 면 새 경로 — 대사는 17개 파일이 다 끝난 뒤 {@link StockMasterDeriver} 가 실제 결과로
-     *                    적는다. 여기서는 기존 행의 대사 결과를 그대로 두고 새 행은 {@code UNMATCHED} 로 넣는다
-     *                    (두 번 적으면 매일 값이 왔다 갔다 해 수정 이력이 쌓인다)
-     */
     @Transactional
-    public StockMasterSourceSyncResult sync(MasterFile file, List<SourceRecord> records, boolean shadowMatch) {
+    public StockMasterSourceSyncResult sync(MasterFile file, List<SourceRecord> records) {
         if (records.isEmpty()) {
             log.warn("종목 원천 동기화 - 파일에 데이터 없음, 기존 데이터 유지: file={}", file);
             return StockMasterSourceSyncResult.failed(file);
         }
         LocalDate today = serviceClock.today();
-        SourceMatcher matcher = shadowMatch
-            ? SourceMatcher.of(
-                stockMasterRepository.findAllActiveMatchKeysByCountryCodeIn(SourceMatcher.countriesFor(file)))
-            : null;
 
         // 기존 행은 payload 없이 투영으로만 들고 있는다. 엔티티는 고칠 행만 덩어리로 읽는다.
         List<SyncState> existing = sourceRepository.findSyncStates(file);
@@ -101,9 +88,7 @@ public class StockMasterSourceSynchronizer {
             fileKeys.add(record.key());
             String matchSymbol = SourceMatcher.matchSymbol(file, record);
             SyncState state = byKey.get(record.key());
-            SourceMatcher.Result match = matcher != null
-                ? matcher.match(file, record, matchSymbol)
-                : state == null ? SourceMatcher.Result.UNMATCHED
+            SourceMatcher.Result match = state == null ? SourceMatcher.Result.UNMATCHED
                 : new SourceMatcher.Result(state.stockMasterRowId(), state.matchStatus());
             statuses.merge(match.status(), 1, Integer::sum);
 

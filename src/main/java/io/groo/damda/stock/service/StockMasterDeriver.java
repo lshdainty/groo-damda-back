@@ -14,7 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 새 동기화 경로 — <b>원천 → 대사 → 마스터</b>. 17개 파일의 원천 동기화가 다 끝난 뒤 한 번 돈다(두 소스의 합집합이 필요해서).
+ * 종목 마스터 파생 — <b>원천 → 대사 → 마스터</b>. 17개 파일의 원천 동기화가 다 끝난 뒤 한 번 돈다(두 소스의 합집합이 필요해서).
  *
  * <ol>
  *   <li>모든 파일의 활성 원천 행을 읽는다(오늘 받기에 실패한 파일은 어제까지의 원천이 그대로 활성이다)</li>
@@ -23,7 +23,7 @@ import java.util.List;
  *       어느 소스에든 활성으로 있으면 행을 만들거나 고치고, 활성 원천이 하나도 없는 파일 출처 행은 비활성으로 돌린다.
  *       KRX 금시장은 파일 출처가 아니라 손대지 않는다</li>
  * </ol>
- * 옛 경로의 소유 · 보강 개념은 쓰지 않는다 — 두 소스가 같은 상장을 주면 칸마다 정본 소스를 고른다.
+ * 두 소스가 같은 상장을 주면 칸마다 정본 소스를 고른다.
  */
 @Slf4j
 @Component
@@ -57,7 +57,7 @@ public class StockMasterDeriver {
         int ignored = plan.ignored().size();
         int failed = 0;
         for (StockMarket market : StockMarket.values()) {
-            if (!market.isFileSourced() || market.isLegacyUs()) {
+            if (!market.isFileSourced()) {
                 continue;
             }
             List<ListingPlanner.Listing> listings = plan.listingsOf(market);

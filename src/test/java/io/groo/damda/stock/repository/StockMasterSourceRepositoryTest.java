@@ -4,18 +4,13 @@ import io.groo.core.type.YNType;
 import io.groo.damda.common.config.QueryDslConfig;
 import io.groo.damda.common.config.database.JpaAuditingConfig;
 import io.groo.damda.common.config.database.LoginUserAuditorAware;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.client.dto.SourceRecord;
-import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.domain.StockMasterSource;
-import io.groo.damda.stock.repository.StockMasterRepository.MatchKey;
 import io.groo.damda.stock.repository.StockMasterSourceRepository.StatusCount;
 import io.groo.damda.stock.repository.StockMasterSourceRepository.SyncState;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.SourceMatchStatus;
-import io.groo.damda.stock.type.StockMarket;
-import io.groo.damda.stock.type.StockSecurityType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,12 +31,11 @@ import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * 원천 리포지토리 슬라이스 — H2 실제 SQL 로 대조 조회 · last_seen_date 일괄 갱신 · 요약 집계를 본다.
- * 원천 대사가 쓰는 종목 마스터 키 투영도 여기서 함께 본다.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({QueryDslConfig.class, JpaAuditingConfig.class, LoginUserAuditorAware.class,
-        StockMasterSourceQueryDslRepository.class, StockMasterQueryDslRepository.class})
+        StockMasterSourceQueryDslRepository.class})
 @ActiveProfiles("test")
 class StockMasterSourceRepositoryTest {
 
@@ -49,7 +43,6 @@ class StockMasterSourceRepositoryTest {
 
     @Autowired private TestEntityManager em;
     @Autowired private StockMasterSourceRepository repository;
-    @Autowired private StockMasterRepository stockMasterRepository;
 
     private StockMasterSource persist(MasterFile file, String market, String symbol, SourceMatchStatus status,
                                       LocalDate lastSeen) {
@@ -166,23 +159,5 @@ class StockMasterSourceRepositoryTest {
             .containsExactlyInAnyOrder("AAPL", "NEW");
         assertThat(repository.findActiveMatchSymbols(List.of(MasterFile.NH_OVERSEAS), Set.of("NYY", "ZZZ")))
             .containsExactly("BRK/B");
-    }
-
-    @Test
-    @DisplayName("종목 마스터 키 투영 — 국가로 거르고 비활성 · 삭제 행은 뺀다")
-    void stockMasterMatchKeys() {
-        StockMaster aapl = em.persist(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(StockMarket.NAS, "AAPL",
-            null, "NASAAPL", "애플", "APPLE", StockSecurityType.STOCK, "USD")));
-        StockMaster gone = em.persist(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(StockMarket.NYS, "GONE",
-            null, null, "없음", null, StockSecurityType.STOCK, "USD")));
-        gone.deactivate();
-        em.persist(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(StockMarket.KOSPI, "005930",
-            null, null, "삼성전자", null, StockSecurityType.STOCK, "KRW")));
-        em.flush();
-        em.clear();
-
-        assertThat(stockMasterRepository.findAllActiveMatchKeysByCountryCodeIn(Set.of("US")))
-            .containsExactly(new MatchKey(aapl.getRowId(), "US", StockMarket.NAS, "AAPL", StockSecurityType.STOCK, "KIS"));
-        assertThat(stockMasterRepository.findAllActiveMatchKeysByCountryCodeIn(Set.of())).isEmpty();
     }
 }

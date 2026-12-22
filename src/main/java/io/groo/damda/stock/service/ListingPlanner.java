@@ -73,7 +73,6 @@ final class ListingPlanner {
         MasterFile.KIS_NYS, "NYSE",
         MasterFile.KIS_AMS, "NYSE_AMERICAN"));
 
-    private static final String US = "US";
     private static final String KR = "KR";
 
     private ListingPlanner() {}
@@ -131,8 +130,7 @@ final class ListingPlanner {
     static StockMarket marketOf(SourceFact fact, Map<String, StockMarket> kisDomesticMarket) {
         MasterFile file = fact.file();
         return switch (file.getFormat()) {
-            case KIS_DOMESTIC_STOCK, KIS_DOMESTIC_INDEX -> file.getMarket();
-            case KIS_OVERSEAS -> US.equals(file.getMarket().getCountryCode()) ? StockMarket.US : file.getMarket();
+            case KIS_DOMESTIC_STOCK, KIS_DOMESTIC_INDEX, KIS_OVERSEAS -> file.getMarket();
             case NH_DOMESTIC_STOCK -> {
                 StockMarket nh = switch (fact.sourceMarket() == null ? "" : fact.sourceMarket()) {
                     case "1", "A" -> StockMarket.KOSPI;
@@ -145,9 +143,7 @@ final class ListingPlanner {
                 if (NH_US_EXCHANGE.containsKey(fact.sourceMarket())) {
                     yield StockMarket.US;
                 }
-                StockMarket mapped = StockMarket.byNhExchange(fact.sourceMarket());
-                // 옛 미국 코드로 풀리는 거래소는 위에서 다 걸렀다 — 여기 오면 미국 밖이다.
-                yield mapped == null || mapped.isLegacyUs() ? null : mapped;
+                yield StockMarket.byNhExchange(fact.sourceMarket());
             }
         };
     }
@@ -185,8 +181,7 @@ final class ListingPlanner {
             currency,
             exchangeOf(market, kis, nhPrimary),
             firstNonNull(nhPrimary, kisPrimary, SourceFact::priceDecimals),
-            nxt,
-            (kisPrimary != null ? MasterSource.KIS : MasterSource.NH).name());
+            nxt);
     }
 
     /** 국내 한글명 — KIS, 없으면 NH, 그것도 없으면 영문명. */

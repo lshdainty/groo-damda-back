@@ -14,13 +14,12 @@ import io.groo.damda.securities.service.dto.CandleQuery;
 import io.groo.damda.securities.service.dto.SecuritiesCandle;
 import io.groo.damda.securities.type.CandleInterval;
 import io.groo.damda.securities.type.SecuritiesBroker;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.service.StockMasterResolver;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -101,8 +100,7 @@ class NamuCandleQueryTest {
     }
 
     private void givenMaster(String symbol, StockMarket market, String currency) {
-        masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-            market, symbol, null, null, symbol, symbol, StockSecurityType.STOCK, currency)));
+        masters.add(StockMasterFixtures.stock(market, symbol, null, symbol, symbol, StockSecurityType.STOCK, currency));
     }
 
     private org.springframework.test.web.client.ResponseActions expect(String path) {
@@ -331,7 +329,7 @@ class NamuCandleQueryTest {
         @Test
         @DisplayName("해외 주기구분 4(주) — 일봉의 3 이 아니다")
         void gbWeekUsesGubun4() {
-            givenMaster("AAPL", StockMarket.NAS, "USD");
+            givenMaster("AAPL", StockMarket.US, "USD");
             respond(expect(GB_PERIOD)
                     .andExpect(jsonPath("$.Input_0.gubun").value("4"))
                     .andExpect(jsonPath("$.Input_0.xtick").value("0001")), """
@@ -355,7 +353,7 @@ class NamuCandleQueryTest {
         @Test
         @DisplayName("주기구분 3(일) — 국내의 1 과 다르다. 필수 8개를 모두 태운다")
         void overseasUsesDifferentGubun() {
-            givenMaster("AAPL", StockMarket.NAS, "USD");
+            givenMaster("AAPL", StockMarket.US, "USD");
             String today = DateTimeFormatter.BASIC_ISO_DATE.format(LocalDate.now(ZoneId.of("America/New_York")));
             respond(expect(GB_PERIOD)
                     .andExpect(jsonPath("$.Input_0.iem_cd").value("AAPL"))
@@ -390,7 +388,7 @@ class NamuCandleQueryTest {
         @Test
         @DisplayName("분봉은 주기구분 2 — 국내의 5 와 다르다")
         void overseasMinuteGubun() {
-            givenMaster("AAPL", StockMarket.NAS, "USD");
+            givenMaster("AAPL", StockMarket.US, "USD");
             respond(expect(GB_PERIOD).andExpect(jsonPath("$.Input_0.gubun").value("2")),
                 """
                 {"rsp_cd":"00000","rsp_msg":"정상처리 되었습니다.","Output_0":[],
