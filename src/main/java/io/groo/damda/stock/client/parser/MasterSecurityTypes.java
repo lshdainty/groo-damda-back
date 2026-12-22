@@ -5,8 +5,8 @@ import io.groo.damda.stock.type.StockSecurityType;
 import java.util.Set;
 
 /**
- * 소스마다 다른 원본 종목 구분값 → 종목 유형 4종({@link StockSecurityType}). 파서(옛 경로)와 원천 → 마스터 파생(새 경로)이
- * 같은 판정을 쓰게 한 자리에 둔다.
+ * 소스마다 다른 원본 종목 구분값 → 종목 유형 4종({@link StockSecurityType}). 원천 → 마스터 파생({@code ListingPlanner})이
+ * 원천 유형 칸을 종목 유형으로 접을 때 쓴다.
  */
 public final class MasterSecurityTypes {
 

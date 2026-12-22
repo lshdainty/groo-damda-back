@@ -58,16 +58,16 @@ class AssetHoldingMarketCodeTest {
         Asset asset = persistInvestment();
 
         AssetHolding saved = holdingRepository.save(AssetHolding.create(
-            asset, HoldingType.STOCK, YNType.Y, "NAS", "SPY",
+            asset, HoldingType.STOCK, YNType.Y, "US", "SPY",
             BigDecimal.valueOf(3), null, null, 0L, 0));
         em.flush();
         em.clear();
 
-        assertThat(rawMarketCode("asset_holding", saved.getRowId())).isEqualTo("NAS");
+        assertThat(rawMarketCode("asset_holding", saved.getRowId())).isEqualTo("US");
         assertThat(holdingRepository.findById(saved.getRowId()))
             .get()
             .extracting(AssetHolding::getMarketCode, AssetHolding::getSymbol)
-            .containsExactly("NAS", "SPY");
+            .containsExactly("US", "SPY");
     }
 
     @Test
@@ -75,16 +75,16 @@ class AssetHoldingMarketCodeTest {
     void updateHoldingRewritesColumn() {
         Asset asset = persistInvestment();
         AssetHolding holding = holdingRepository.save(AssetHolding.create(
-            asset, HoldingType.STOCK, YNType.Y, "AMS", "SPY",
+            asset, HoldingType.STOCK, YNType.Y, "LSE", "SPY",
             BigDecimal.valueOf(3), null, null, 0L, 0));
         em.flush();
 
-        holding.updateHolding(HoldingType.STOCK, YNType.Y, "NAS", "SPY",
+        holding.updateHolding(HoldingType.STOCK, YNType.Y, "US", "SPY",
             BigDecimal.valueOf(5), null, null, null, 0, null);
         em.flush();
         em.clear();
 
-        assertThat(rawMarketCode("asset_holding", holding.getRowId())).isEqualTo("NAS");
+        assertThat(rawMarketCode("asset_holding", holding.getRowId())).isEqualTo("US");
     }
 
     @Test

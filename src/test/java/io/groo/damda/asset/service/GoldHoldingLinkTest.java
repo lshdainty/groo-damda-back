@@ -16,12 +16,11 @@ import io.groo.damda.securities.service.SecuritiesMarketService;
 import io.groo.damda.securities.service.dto.InstrumentRef;
 import io.groo.damda.securities.support.TestQuotes;
 import io.groo.damda.securities.type.SecuritiesBroker;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.service.StockMasterResolver;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import io.groo.damda.user.domain.User;
 import io.groo.damda.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -86,9 +85,8 @@ class GoldHoldingLinkTest {
 
     @InjectMocks private AssetServiceImpl sut;
 
-    private final StockMaster goldMaster = StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-        StockMarket.KRX_GOLD, GOLD_1KG, null, null, "금 99.99_1Kg", "Gold 99.99 1kg",
-        StockSecurityType.COMMODITY, "KRW"));
+    private final StockMaster goldMaster = StockMasterFixtures.stock(StockMarket.KRX_GOLD, GOLD_1KG, null, "금 99.99_1Kg", "Gold 99.99 1kg",
+        StockSecurityType.COMMODITY, "KRW");
 
     @BeforeEach
     void setUp() {

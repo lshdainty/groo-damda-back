@@ -8,7 +8,6 @@ import io.groo.damda.common.config.database.LoginUserAuditorAware;
 import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.domain.StockMasterSource;
 import io.groo.damda.stock.repository.StockMasterQueryDslRepository;
-import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.repository.StockMasterSourceQueryDslRepository;
 import io.groo.damda.stock.repository.StockMasterSourceRepository;
 import io.groo.damda.stock.service.dto.StockMasterSourceSyncResult;
@@ -58,7 +57,6 @@ class StockMasterSourceChunkTest {
     private static final LocalDate DAY2 = DAY1.plusDays(1);
 
     @Autowired private TestEntityManager em;
-    @Autowired private StockMasterRepository stockMasterRepository;
     @Autowired private StockMasterSourceRepository sourceRepository;
     @Autowired private StockMasterDeriver deriver;
 
@@ -73,7 +71,7 @@ class StockMasterSourceChunkTest {
                 return today;
             }
         };
-        synchronizer = new StockMasterSourceSynchronizer(sourceRepository, stockMasterRepository, clock);
+        synchronizer = new StockMasterSourceSynchronizer(sourceRepository, clock);
     }
 
     private static SourceRecord record(String symbol, String name) {
@@ -88,7 +86,7 @@ class StockMasterSourceChunkTest {
     }
 
     private StockMasterSourceSyncResult sync(List<SourceRecord> records) {
-        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, records, false);
+        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, records);
         // 덩어리마다 떼어냈으니 영속성 컨텍스트에 원천 엔티티가 남지 않아야 한다.
         assertThat(em.getEntityManager().unwrap(Session.class).getStatistics().getEntityCount()).isZero();
         em.clear();

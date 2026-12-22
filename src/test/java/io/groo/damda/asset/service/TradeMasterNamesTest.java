@@ -13,13 +13,12 @@ import io.groo.damda.asset.type.AssetType;
 import io.groo.damda.asset.type.HoldingType;
 import io.groo.damda.asset.type.TradeType;
 import io.groo.damda.expense.repository.ExpenseRepository;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.service.StockMasterResolver;
 import io.groo.damda.stock.service.StockMasterResolver.MarketSymbol;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import io.groo.damda.user.domain.User;
 import io.groo.damda.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -96,8 +95,7 @@ class TradeMasterNamesTest {
     }
 
     private static StockMaster master(StockMarket market, String symbol, String nameKr, String nameEn) {
-        return StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-            market, symbol, null, market.name() + symbol, nameKr, nameEn, StockSecurityType.STOCK, "KRW"));
+        return StockMasterFixtures.stock(market, symbol, null, nameKr, nameEn, StockSecurityType.STOCK, "KRW");
     }
 
     @Test
@@ -118,7 +116,7 @@ class TradeMasterNamesTest {
         given(tradeRepository.findActiveByAsset(ASSET_ID, YNType.N)).willReturn(trades);
         given(stockMasterResolver.resolveAll(any())).willReturn(Map.of(
             new MarketSymbol("LSE", "SPY"), master(StockMarket.LSE, "SPY", "런던 SPY", "SPY LONDON"),
-            new MarketSymbol(null, "AAPL"), master(StockMarket.NAS, "AAPL", "애플", "APPLE INC")));
+            new MarketSymbol(null, "AAPL"), master(StockMarket.US, "AAPL", "애플", "APPLE INC")));
 
         List<AssetTradeServiceDto.TradeInfo> infos = sut.getTrades(ASSET_ID, USER_ID);
 
@@ -168,7 +166,7 @@ class TradeMasterNamesTest {
     @Test
     @DisplayName("수동 거래 — 지워진 보유 행의 코드 · 시장 · 별칭을 읽고, 아이디 없는 옛 거래는 같은 이름의 활성 행을 본다")
     void manualTradeReadsHoldingRow() {
-        AssetHolding gone = AssetHolding.create(asset, HoldingType.STOCK, YNType.N, "NAS", "AAPL",
+        AssetHolding gone = AssetHolding.create(asset, HoldingType.STOCK, YNType.N, "US", "AAPL",
             BigDecimal.ZERO, "APPLE INC", null, 0L, 0);
         ReflectionTestUtils.setField(gone, "rowId", 601L);
         gone.changeAlias("내 애플");
@@ -180,13 +178,13 @@ class TradeMasterNamesTest {
         given(tradeRepository.findActiveByAsset(ASSET_ID, YNType.N))
             .willReturn(List.of(trade("APPLE INC", false, 601L), trade("삼전", false, null)));
         given(stockMasterResolver.resolveAll(any())).willReturn(Map.of(
-            new MarketSymbol("NAS", "AAPL"), master(StockMarket.NAS, "AAPL", "애플", "APPLE INC"),
+            new MarketSymbol("US", "AAPL"), master(StockMarket.US, "AAPL", "애플", "APPLE INC"),
             new MarketSymbol("KOSPI", "005930"), master(StockMarket.KOSPI, "005930", "삼성전자", null)));
 
         List<AssetTradeServiceDto.TradeInfo> infos = sut.getTrades(ASSET_ID, USER_ID);
 
         assertThat(infos.get(0).symbol()).isEqualTo("AAPL");
-        assertThat(infos.get(0).marketCode()).isEqualTo("NAS");
+        assertThat(infos.get(0).marketCode()).isEqualTo("US");
         assertThat(infos.get(0).holdingAlias()).isEqualTo("내 애플");
         assertThat(infos.get(0).nameKr()).isEqualTo("애플");
         assertThat(infos.get(1).symbol()).isEqualTo("005930");

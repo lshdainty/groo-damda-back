@@ -74,7 +74,7 @@ class SecuritiesApiControllerTest {
                 new PriceQuote("005930", new BigDecimal("70000"), "KRW", new BigDecimal("69500"), "KOSPI",
                     null,
                     SecuritiesMarketState.REGULAR, "2026-12-14T10:00:00+09:00", false),
-                new PriceQuote("AAPL", new BigDecimal("185.70"), "USD", null, "NAS", null, null,
+                new PriceQuote("AAPL", new BigDecimal("185.70"), "USD", null, "US", null, null,
                     "2026-12-14T10:00:00+09:00", true)));
 
         mockMvc.perform(get("/api/v1/securities/prices").param("symbols", "005930,AAPL"))

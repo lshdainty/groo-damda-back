@@ -254,7 +254,7 @@ class InvestmentCashBalanceKeyTest {
     @Test
     @DisplayName("종목명을 붙여도 수량 · 평단가 BigDecimal 정밀도가 그대로다")
     void withNamesKeepsDecimalPrecision() {
-        var info = new AssetServiceDto.HoldingInfo(1L, HoldingType.CRYPTO, true, "NAS", "BTC",
+        var info = new AssetServiceDto.HoldingInfo(1L, HoldingType.CRYPTO, true, "US", "BTC",
             new BigDecimal("0.00012345"), null, null, 900_000L, new BigDecimal("7290000000.00000000"), 0,
             null, null, null, null);
 

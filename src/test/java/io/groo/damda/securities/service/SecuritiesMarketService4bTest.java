@@ -18,13 +18,12 @@ import io.groo.damda.securities.support.StockMasterStubs;
 import io.groo.damda.securities.support.TestConnections;
 import io.groo.damda.securities.type.SecuritiesBroker;
 import io.groo.damda.securities.type.SecuritiesCapability;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.domain.StockMaster;
 import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.service.StockMasterResolver;
-import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -77,8 +76,8 @@ class SecuritiesMarketService4bTest {
             TestConnections.service(SecuritiesBroker.NAMU));
         sut = new SecuritiesMarketServiceImpl(gateways, new SecuritiesQuoteCache(properties, clock),
             new StockMasterResolver(repository), properties, clock);
-        masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(StockMarket.KOSPI, "005930", null, null,
-            "005930", "005930", StockSecurityType.STOCK, "KRW")));
+        masters.add(StockMasterFixtures.stock(StockMarket.KOSPI, "005930", null,
+            "005930", "005930", StockSecurityType.STOCK, "KRW"));
     }
 
     private static QuoteBundle bundle(String price, boolean withOrderbook) {
@@ -173,9 +172,9 @@ class SecuritiesMarketService4bTest {
         @DisplayName("캐시에 없는 것만 한 번에 묻고 6시간 기억한다 · 결과는 요청 순서 · 못 받은 종목은 빠진다")
         @SuppressWarnings("unchecked")
         void infoCache() {
-            masters.add(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(StockMarket.NAS, "AAPL", null, null,
-                "AAPL", "AAPL", StockSecurityType.STOCK, "USD")));
-            InstrumentInfo apple = new InstrumentInfo("AAPL", "NAS", null, "애플", "STOCK", "USD", null, null, null, null,
+            masters.add(StockMasterFixtures.stock(StockMarket.US, "AAPL", null,
+                "AAPL", "AAPL", StockSecurityType.STOCK, "USD"));
+            InstrumentInfo apple = new InstrumentInfo("AAPL", "US", null, "애플", "STOCK", "USD", null, null, null, null,
                 null, List.of());
             given(namu.getInstrumentInfo(eq(USER), anyList())).willReturn(List.of(apple));
 

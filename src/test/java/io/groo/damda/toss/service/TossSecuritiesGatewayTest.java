@@ -70,7 +70,7 @@ class TossSecuritiesGatewayTest {
     private static final ResolvedInstrument SAMSUNG =
         new ResolvedInstrument("KOSPI", "005930", "KR", "KRW", InstrumentKind.STOCK);
     private static final ResolvedInstrument APPLE =
-        new ResolvedInstrument("NAS", "AAPL", "US", "USD", InstrumentKind.STOCK);
+        new ResolvedInstrument("US", "AAPL", "US", "USD", InstrumentKind.STOCK);
 
     private Deadline later() {
         return new Deadline(now.millis() + 4_000);

@@ -310,7 +310,7 @@ class SecuritiesQuoteCacheTest {
         @DisplayName("시장이 다르면 다른 종목이다 — 같은 티커가 여러 시장에 걸린다")
         void perMarket() {
             prices("SPY", "500");
-            sut.load(namu, USER, List.of(new ResolvedInstrument("AMS", "SPY", "US", "USD", InstrumentKind.STOCK)), true);
+            sut.load(namu, USER, List.of(new ResolvedInstrument("US", "SPY", "US", "USD", InstrumentKind.STOCK)), true);
             sut.load(namu, USER, List.of(new ResolvedInstrument("LSE", "SPY", "GB", "GBP", InstrumentKind.STOCK)), true);
 
             assertThat(namu.called).containsExactly("SPY", "SPY");

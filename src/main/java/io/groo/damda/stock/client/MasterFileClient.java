@@ -1,6 +1,6 @@
 package io.groo.damda.stock.client;
 
-import io.groo.damda.stock.client.dto.ParsedMasterFile;
+import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.client.parser.InstrumentMasterParsers;
 import io.groo.damda.stock.config.MasterFileProperties;
 import io.groo.damda.stock.exception.KisMasterFileException;
@@ -13,11 +13,12 @@ import org.springframework.web.client.RestTemplate;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * 마스터파일을 내려받아 종목 레코드와 원천 레코드로 돌려준다.
+ * 마스터파일을 내려받아 원천 레코드로 돌려준다.
  *
  * <p>인증이 없는 공개 다운로드라 사용자 크리덴셜과 무관하게 서버가 직접 받는다.
  * KIS 는 zip 1개에 엔트리 1개, NH 는 비압축이다 — 그 차이는 {@code MasterSource} 가 안다.
@@ -41,7 +42,7 @@ public class MasterFileClient {
         this.parsers = parsers;
     }
 
-    public ParsedMasterFile fetch(MasterFile file) {
+    public List<SourceRecord> fetch(MasterFile file) {
         String baseUrl = properties.baseUrlOf(file.getSource());
         if (baseUrl == null) {
             throw new KisMasterFileException("마스터파일 base URL 미설정: source=" + file.getSource());
@@ -58,10 +59,10 @@ public class MasterFileClient {
         }
 
         byte[] raw = file.getSource().isZipped() ? unzipFirstEntry(file, body) : body;
-        ParsedMasterFile parsed = parsers.parseFull(file, raw);
-        log.debug("마스터파일 수신: file={}, 수신={}bytes, 본문={}bytes, 종목={}건, 원천={}건",
-            file, body.length, raw.length, parsed.instruments().size(), parsed.sources().size());
-        return parsed;
+        List<SourceRecord> sources = parsers.parse(file, raw);
+        log.debug("마스터파일 수신: file={}, 수신={}bytes, 본문={}bytes, 원천={}건",
+            file, body.length, raw.length, sources.size());
+        return sources;
     }
 
     private byte[] unzipFirstEntry(MasterFile file, byte[] zip) {

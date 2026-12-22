@@ -1,10 +1,8 @@
 package io.groo.damda.stock.client.parser;
 
-import io.groo.damda.stock.client.dto.InstrumentRecord;
 import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterFileFormat;
-import io.groo.damda.stock.type.StockMarket;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -23,7 +21,7 @@ import java.util.Map;
  * {@code market_cd}(KRX/NXT/UNT)를 정하는 유일한 근거다.
  *
  * <p>원천 레코드에는 {@code .h} 의 39필드 전부(LF 종단자만 빼고)를 담는다. 시장구분이 1/4/A 가 아닌 행도
- * 원천에는 남는다 — 종목 레코드만 안 만든다.
+ * 원천에는 남는다 — 상장으로 묶지 않는 것은 대사({@code ListingPlanner})가 정한다.
  */
 @Component
 public class NhDomesticStockParser extends AbstractMasterFileParser {
@@ -34,9 +32,9 @@ public class NhDomesticStockParser extends AbstractMasterFileParser {
     }
 
     @Override
-    protected List<ParsedRow> parseRows(MasterFile file, byte[] raw, Counters counters) {
+    protected List<SourceRecord> parseRows(MasterFile file, byte[] raw, Counters counters) {
         FixedWidthLayout layout = NhMasterLayouts.DOMESTIC_STOCK;
-        List<ParsedRow> rows = new ArrayList<>();
+        List<SourceRecord> rows = new ArrayList<>();
 
         for (byte[] record : records(file, raw, layout.recordSize())) {
             Map<String, String> fields = NhMasterLayouts.payloadOf(layout, record);
@@ -49,27 +47,8 @@ public class NhDomesticStockParser extends AbstractMasterFileParser {
             // 종목명 선두 1바이트는 지수 마커(* KOSPI200 / # 코스닥150)다. 붙은 채로 두면 검색이 안 맞는다.
             String nameKr = stripIndexMarker(fields.get("sKorName"));
             String nameEn = stripIndexMarker(fields.get("sEngName"));
-            SourceRecord source = new SourceRecord(marketFlag, symbol, null, nameKr, nameEn, null, "KRW", fields);
-
-            StockMarket market = market(marketFlag);
-            InstrumentRecord instrument = nameKr.isEmpty() || market == null ? null
-                : new InstrumentRecord(
-                    market, symbol, null, null, nameKr, emptyToNull(nameEn),
-                    MasterSecurityTypes.nhDomestic(marketFlag), "KRW",
-                    null,
-                    "Y".equals(fields.get("nxt_yn")),
-                    null);
-            rows.add(new ParsedRow(source, instrument));
+            rows.add(new SourceRecord(marketFlag, symbol, null, nameKr, nameEn, null, "KRW", fields));
         }
         return rows;
-    }
-
-    /** 시장구분 1:코스피 4:코스닥 A:ETN. ETN 은 코스피 상장이라 KOSPI 로 본다. */
-    private static StockMarket market(String marketFlag) {
-        return switch (marketFlag) {
-            case "1", "A" -> StockMarket.KOSPI;
-            case "4" -> StockMarket.KOSDAQ;
-            default -> null;
-        };
     }
 }

@@ -41,12 +41,12 @@ class HoldingRequestCompatTest {
     @DisplayName("새 앱이 보낸 marketCode 는 커맨드까지 그대로 간다")
     void newPayloadCarriesMarketCode() throws Exception {
         String json = """
-            {"holdingType":"STOCK","linked":true,"marketCode":"NAS","tossSymbol":"SPY","quantity":"3"}
+            {"holdingType":"STOCK","linked":true,"marketCode":"US","tossSymbol":"SPY","quantity":"3"}
             """;
 
         AssetApiDto.HoldingRequest req = mapper.readValue(json, AssetApiDto.HoldingRequest.class);
 
-        assertThat(req.toCommand().marketCode()).isEqualTo("NAS");
+        assertThat(req.toCommand().marketCode()).isEqualTo("US");
         assertThat(req.toCommand().holdingType()).isEqualTo(HoldingType.STOCK);
     }
 
@@ -64,7 +64,7 @@ class HoldingRequestCompatTest {
             {"rowId":3,"linked":false,"tossSymbol":"","holdingAlias":"","holdingName":"APPLE INC","holdingValue":1}
             """, AssetApiDto.HoldingRequest.class);
         AssetApiDto.HoldingRequest set = mapper.readValue("""
-            {"linked":false,"marketCode":"NAS","tossSymbol":"AAPL","holdingAlias":"내 애플",
+            {"linked":false,"marketCode":"US","tossSymbol":"AAPL","holdingAlias":"내 애플",
              "holdingName":"APPLE INC","holdingValue":1}
             """, AssetApiDto.HoldingRequest.class);
 
@@ -76,7 +76,7 @@ class HoldingRequestCompatTest {
         assertThat(clear.toCommand().symbol()).isEmpty();
         assertThat(clear.toCommand().holdingAlias()).isEmpty();
         assertThat(set.toCommand().symbol()).isEqualTo("AAPL");
-        assertThat(set.toCommand().marketCode()).isEqualTo("NAS");
+        assertThat(set.toCommand().marketCode()).isEqualTo("US");
         assertThat(set.toCommand().holdingAlias()).isEqualTo("내 애플");
     }
 

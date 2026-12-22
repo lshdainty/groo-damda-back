@@ -176,7 +176,7 @@ class NamuQueryResponseShapeTest {
             NamuUpstreamFixture up = new NamuUpstreamFixture(USER);
             up.givenMaster("005930", StockMarket.KOSPI, StockSecurityType.STOCK, "KRW");
             up.givenMaster("069500", StockMarket.KOSPI, StockSecurityType.ETF, "KRW");
-            up.givenMaster("AAPL", StockMarket.NAS, StockSecurityType.STOCK, "USD");
+            up.givenMaster("AAPL", StockMarket.US, StockSecurityType.STOCK, "USD");
 
             for (JsonNode recorded : golden.get("responses")) {
                 String operationId = recorded.get("operationId").asString();

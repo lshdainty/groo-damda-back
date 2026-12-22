@@ -1,10 +1,7 @@
 package io.groo.damda.stock.client.parser;
 
-import io.groo.damda.stock.client.dto.InstrumentRecord;
-import io.groo.damda.stock.client.dto.ParsedMasterFile;
 import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.type.MasterFile;
-import io.groo.damda.stock.type.StockMarket;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -45,12 +42,12 @@ class MasterFileSourceParsingTest {
         }
     }
 
-    private ParsedMasterFile parse(MasterFile file, String fixture) {
-        return parsers.parseFull(file, fixture(fixture));
+    private List<SourceRecord> parse(MasterFile file, String fixture) {
+        return parsers.parse(file, fixture(fixture));
     }
 
-    private static SourceRecord source(ParsedMasterFile parsed, String symbol) {
-        return parsed.sources().stream().filter(s -> s.sourceSymbol().equals(symbol)).findFirst().orElseThrow();
+    private static SourceRecord source(List<SourceRecord> parsed, String symbol) {
+        return parsed.stream().filter(s -> s.sourceSymbol().equals(symbol)).findFirst().orElseThrow();
     }
 
     @Nested
@@ -60,7 +57,7 @@ class MasterFileSourceParsingTest {
         @Test
         @DisplayName("코스피 — 앞 3필드 + tail 70필드, 끝 필드(대주가능)까지 제자리")
         void kospi() {
-            ParsedMasterFile parsed = parse(MasterFile.KIS_KOSPI, "kospi_code.mst");
+            List<SourceRecord> parsed = parse(MasterFile.KIS_KOSPI, "kospi_code.mst");
 
             SourceRecord samsung = source(parsed, "005930");
             assertThat(samsung.sourceMarket()).isEqualTo("KOSPI");
@@ -77,29 +74,28 @@ class MasterFileSourceParsingTest {
         }
 
         @Test
-        @DisplayName("ETN — 원천은 파일 코드(Q500067) 그대로, 종목 레코드는 접두사를 벗긴다")
+        @DisplayName("ETN — 원천은 파일 코드(Q500067) 그대로, 대사 심볼에서 접두사를 벗긴다")
         void etnKeepsRawCode() {
-            ParsedMasterFile parsed = parse(MasterFile.KIS_KOSPI, "kospi_code.mst");
+            List<SourceRecord> parsed = parse(MasterFile.KIS_KOSPI, "kospi_code.mst");
 
             SourceRecord etn = source(parsed, "Q500067");
             assertThat(etn.payload()).containsEntry("단축코드", "Q500067").containsEntry("상장일자", "20220613");
-            assertThat(parsed.instruments()).extracting(InstrumentRecord::symbol).contains("500067")
-                .doesNotContain("Q500067");
+            assertThat(MasterSymbols.stripDomesticPrefix(etn.sourceSymbol())).isEqualTo("500067");
             // 9자리 펀드코드는 접두사 규칙 대상이 아니다
-            assertThat(parsed.instruments()).extracting(InstrumentRecord::symbol).contains("F70100034");
+            assertThat(MasterSymbols.stripDomesticPrefix(source(parsed, "F70100034").sourceSymbol())).isEqualTo("F70100034");
         }
 
         @Test
         @DisplayName("코스닥 · 코넥스 — 시장마다 다른 배치(64 · 38필드)")
         void kosdaqAndKonex() {
-            SourceRecord kosdaq = parse(MasterFile.KIS_KOSDAQ, "kosdaq_code.mst").sources().get(0);
+            SourceRecord kosdaq = parse(MasterFile.KIS_KOSDAQ, "kosdaq_code.mst").get(0);
             assertThat(kosdaq.sourceSymbol()).isEqualTo("900110");
             assertThat(kosdaq.sourceType()).isEqualTo("FS");
             assertThat(kosdaq.payload()).hasSize(3 + 64)
                 .containsEntry("주식 상장 일자", "20100423")
                 .containsEntry("대주가능여부", "N");
 
-            SourceRecord konex = parse(MasterFile.KIS_KONEX, "konex_code.mst").sources().get(0);
+            SourceRecord konex = parse(MasterFile.KIS_KONEX, "konex_code.mst").get(0);
             assertThat(konex.sourceSymbol()).isEqualTo("0061P0");
             assertThat(konex.sourceMarket()).isEqualTo("KONEX");
             assertThat(konex.payload()).hasSize(3 + 38)
@@ -125,19 +121,18 @@ class MasterFileSourceParsingTest {
     @Test
     @DisplayName("KIS 업종지수 — 채움 행 99999 는 원천에도 넣지 않는다")
     void kisIndex() {
-        ParsedMasterFile parsed = parse(MasterFile.KIS_KRX_IDX, "idxcode.mst");
+        List<SourceRecord> parsed = parse(MasterFile.KIS_KRX_IDX, "idxcode.mst");
 
-        assertThat(parsed.sources()).extracting(SourceRecord::sourceSymbol).containsExactly("0001", "0002", "0003");
-        assertThat(parsed.sources().get(0).payload())
+        assertThat(parsed).extracting(SourceRecord::sourceSymbol).containsExactly("0001", "0002", "0003");
+        assertThat(parsed.get(0).payload())
             .containsExactly(Map.entry("시장구분", "0"), Map.entry("업종코드", "0001"), Map.entry("업종명", "종합"));
-        assertThat(parsed.sources().get(0).sourceMarket()).isEqualTo("KRX_IDX");
-        assertThat(parsed.instruments()).hasSize(3);
+        assertThat(parsed.get(0).sourceMarket()).isEqualTo("KRX_IDX");
     }
 
     @Test
     @DisplayName("KIS 해외 — 24컬럼 전부를 스크립트 컬럼명으로")
     void kisOverseas() {
-        ParsedMasterFile parsed = parse(MasterFile.KIS_AMS, "amsmst.cod");
+        List<SourceRecord> parsed = parse(MasterFile.KIS_AMS, "amsmst.cod");
 
         SourceRecord spy = source(parsed, "SPY");
         assertThat(spy.sourceMarket()).isEqualTo("AMS");
@@ -155,22 +150,21 @@ class MasterFileSourceParsingTest {
     void kisOverseasColumnCount() {
         String shortLine = "US\t22\tNAS\t나스닥\tAAPL\tNASAAPL\t애플\tAPPLE INC\t2\tUSD\t4\t\t\t\t\t\t\t\t\t\t\t\t\t";
         String longLine = "US\t22\tNAS\t나스닥\tMSFT\tNASMSFT\t\tMICROSOFT\t2\tUSD" + "\tx".repeat(15);
-        ParsedMasterFile parsed = parsers.parseFull(MasterFile.KIS_NAS,
+        List<SourceRecord> parsed = parsers.parse(MasterFile.KIS_NAS,
             (shortLine + "\n" + longLine).getBytes(java.nio.charset.Charset.forName("MS949")));
 
         assertThat(source(parsed, "AAPL").payload()).hasSize(24).containsEntry("Tick size type 상세", "");
         SourceRecord msft = source(parsed, "MSFT");
         assertThat(msft.payload()).hasSize(25).containsEntry("column25", "x");
-        // 한글명이 빈 원천은 null 로 남기고, 종목 레코드만 영문명으로 채운다
+        // 한글명이 빈 원천은 null 로 남긴다 — 영문명으로 채우는 건 파생(ListingPlanner)이다
         assertThat(msft.nameKr()).isNull();
-        assertThat(parsed.instruments()).filteredOn(r -> r.symbol().equals("MSFT"))
-            .singleElement().extracting(InstrumentRecord::nameKr).isEqualTo("MICROSOFT");
+        assertThat(msft.nameEn()).isEqualTo("MICROSOFT");
     }
 
     @Test
     @DisplayName("NH 국내 — .h 39필드 중 종단자만 빼고 전부, 이름의 지수 마커는 뗀다")
     void nhDomestic() {
-        ParsedMasterFile parsed = parse(MasterFile.NH_DOMESTIC, "m_new_stock.mst");
+        List<SourceRecord> parsed = parse(MasterFile.NH_DOMESTIC, "m_new_stock.mst");
 
         SourceRecord samsung = source(parsed, "005930");
         assertThat(samsung.sourceMarket()).isEqualTo("1");
@@ -179,32 +173,29 @@ class MasterFileSourceParsingTest {
             .containsEntry("sKorName", "*삼성전자")
             .containsEntry("nxt_yn", "Y")
             .doesNotContainKey("dummy");
-        assertThat(parsed.sources()).extracting(SourceRecord::sourceMarket).contains("A", "4");
+        assertThat(parsed).extracting(SourceRecord::sourceMarket).contains("A", "4");
     }
 
     @Test
-    @DisplayName("NH 해외 — 모르는 거래소(TXQ)는 종목 레코드는 안 만들지만 원천에는 남는다")
+    @DisplayName("NH 해외 — 종목 마스터 시장이 없는 거래소(TXQ)도 원천에 남는다")
     void nhOverseasKeepsUnknownExchange() {
-        ParsedMasterFile parsed = parse(MasterFile.NH_OVERSEAS, "m_gtsstock.mst");
+        List<SourceRecord> parsed = parse(MasterFile.NH_OVERSEAS, "m_gtsstock.mst");
 
-        assertThat(parsed.sources()).hasSize(13);
-        SourceRecord aeco = parsed.sources().stream()
+        assertThat(parsed).hasSize(13);
+        SourceRecord aeco = parsed.stream()
             .filter(s -> s.sourceMarket().equals("TXQ") && s.sourceSymbol().equals("AECO")).findFirst().orElseThrow();
         assertThat(aeco.payload()).hasSize(22).containsEntry("sNationCode", "USA").doesNotContainKey("dummy");
-        assertThat(parsed.instruments()).noneMatch(r -> r.symbol().equals("AECO"));
 
         SourceRecord brk = source(parsed, "BRK.B");
         assertThat(brk.sourceMarket()).isEqualTo("NYY");
         assertThat(brk.currency()).isEqualTo("USD");
         assertThat(brk.standardCode()).startsWith("US");
-        assertThat(parsed.instruments()).filteredOn(r -> r.symbol().equals("BRK.B"))
-            .singleElement().extracting(InstrumentRecord::market).isEqualTo(StockMarket.NYS);
     }
 
     @Test
     @DisplayName("NH 해외 166바이트 — 끝에 붙은 실시간 소수점 2필드까지 원천에 담고, 앞 필드는 개정 전과 같은 값이 나온다")
     void nhOverseas166KeepsLeadingFields() {
-        ParsedMasterFile parsed = parse(MasterFile.NH_OVERSEAS, "m_gtsstock.mst");
+        List<SourceRecord> parsed = parse(MasterFile.NH_OVERSEAS, "m_gtsstock.mst");
 
         SourceRecord aapl = source(parsed, "AAPL");
         assertThat(aapl.sourceMarket()).isEqualTo("NQQ");
@@ -218,13 +209,6 @@ class MasterFileSourceParsingTest {
             .containsEntry("sRealTradePointBuy", "Y")
             .containsEntry("sRealTradePointSell", "Y")
             .doesNotContainKey("dummy");
-        assertThat(parsed.instruments()).filteredOn(r -> r.symbol().equals("AAPL"))
-            .singleElement().satisfies(r -> {
-                assertThat(r.market()).isEqualTo(StockMarket.NAS);
-                assertThat(r.nhGic()).isEqualTo("USAAAPL");
-                assertThat(r.priceDecimals()).isEqualTo(4);
-                assertThat(r.standardCode()).isEqualTo("US0378331005");
-            });
     }
 
     @Test
@@ -239,10 +223,7 @@ class MasterFileSourceParsingTest {
             old[i * 164 + 163] = current[i * 166 + 165];
         }
 
-        ParsedMasterFile parsed = parsers.parseFull(MasterFile.NH_OVERSEAS, old);
-
-        assertThat(parsed.sources()).isEmpty();
-        assertThat(parsed.instruments()).isEmpty();
+        assertThat(parsers.parse(MasterFile.NH_OVERSEAS, old)).isEmpty();
     }
 
     @Test
@@ -253,7 +234,7 @@ class MasterFileSourceParsingTest {
         System.arraycopy(one, 0, twice, 0, one.length);
         System.arraycopy(one, 0, twice, one.length, one.length);
 
-        assertThat(parsers.parseFull(MasterFile.KIS_NAS, twice).sources()).hasSize(1);
+        assertThat(parsers.parse(MasterFile.KIS_NAS, twice)).hasSize(1);
     }
 
     @Test
@@ -272,7 +253,7 @@ class MasterFileSourceParsingTest {
     }
 
     @Test
-    @DisplayName("새 동기화 경로가 payload 에서 꺼내는 칸 이름이 레이아웃에 실제로 있다")
+    @DisplayName("파생이 payload 에서 꺼내는 칸 이름이 레이아웃에 실제로 있다")
     void payloadKeysExist() {
         assertThat(source(parse(MasterFile.KIS_NAS, "nasmst.cod"), "AAPL").payload())
             .containsEntry(MasterPayloadKeys.KIS_OVERSEAS_FLOAT_POSITION, "4");

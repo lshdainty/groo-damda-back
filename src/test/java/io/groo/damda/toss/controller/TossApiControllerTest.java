@@ -90,7 +90,7 @@ class TossApiControllerTest {
     @DisplayName("GET /toss/prices — 공통 파사드를 토스로 부르고 예전 모양으로 낸다(lastPrice 문자열 · 자릿수 그대로)")
     void getPrices() throws Exception {
         given(marketService.getPrices(eq(1L), any(), eq(SecuritiesBroker.TOSS))).willReturn(List.of(
-                new PriceQuote("AAPL", new BigDecimal("185.70"), "USD", new BigDecimal("183.20"), "NAS", null, null,
+                new PriceQuote("AAPL", new BigDecimal("185.70"), "USD", new BigDecimal("183.20"), "US", null, null,
                     "2026-12-14T10:00:00+09:00", false)));
 
         mockMvc.perform(get("/api/v1/toss/prices").param("symbols", "005930, AAPL"))

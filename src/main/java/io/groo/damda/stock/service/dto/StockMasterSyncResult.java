@@ -7,9 +7,9 @@ import io.groo.damda.stock.type.MasterFile;
  *
  * @param file        동기화 대상 파일
  * @param failed      다운로드·파싱·DB 오류로 해당 파일을 통째로 건너뛰었는지
- * @param inserted    새로 적재한 건수
- * @param updated     파일 값이 달라져 갱신한 건수 (재활성·타 소스 보강 포함)
- * @param deactivated 파일에서 사라져 비활성 처리한 건수
+ * @param inserted    새로 적재한 원천 행 수
+ * @param updated     파일 값이 달라져 갱신한 원천 행 수 (재활성 포함)
+ * @param deactivated 파일에서 사라져 비활성 처리한 원천 행 수
  * @param unchanged   변경 없이 넘어간 건수
  */
 public record StockMasterSyncResult(

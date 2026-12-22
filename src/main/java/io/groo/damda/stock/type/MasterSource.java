@@ -3,13 +3,9 @@ package io.groo.damda.stock.type;
 /**
  * 종목 마스터파일을 주는 곳. 둘 다 인증 없는 공개 다운로드다.
  *
- * <p><b>시장코드 축은 KIS 로 고정한다.</b> 두 소스를 실제로 대사해 보면 같은 종목을 다르게
- * 분류한다 — KIS {@code AMSMST.COD} 4,657건 중 NH 는 2,700건을 NYY(NYSE), 1,599건을 BTQ 로
- * 넣는다. {@code stock_master} 의 유니크 키가 (market_code, symbol) 이라 NH 코드를 그대로
- * 적재하면 같은 종목이 두 행으로 갈라지고, 사용자가 자산에 연결해 둔 종목이 어느 행을
- * 가리키는지 깨진다.
- *
- * <p>그래서 NH 는 두 가지로만 쓴다 — ① KIS 가 안 주는 필드 보강 ② KIS 에 아예 없는 시장 추가.
+ * <p>두 소스를 실제로 대사해 보면 같은 종목을 다르게 분류한다 — KIS {@code AMSMST.COD} 4,657건 중 NH 는
+ * 2,700건을 NYY(NYSE), 1,599건을 BTQ 로 넣는다. 그래서 미국은 거래소와 상관없이 시장 하나({@code US})로 묶고,
+ * 두 소스의 원천을 상장 하나로 대사한 뒤 칸마다 정본 소스를 고른다({@code ListingPlanner}).
  */
 public enum MasterSource {
 

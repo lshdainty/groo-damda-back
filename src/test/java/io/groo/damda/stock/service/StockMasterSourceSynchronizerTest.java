@@ -3,8 +3,6 @@ package io.groo.damda.stock.service;
 import io.groo.core.time.ServiceClock;
 import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.domain.StockMasterSource;
-import io.groo.damda.stock.repository.StockMasterRepository;
-import io.groo.damda.stock.repository.StockMasterRepository.MatchKey;
 import io.groo.damda.stock.repository.StockMasterSourceRepository;
 import io.groo.damda.stock.repository.StockMasterSourceRepository.StatusCount;
 import io.groo.damda.stock.repository.StockMasterSourceRepository.SyncState;
@@ -12,8 +10,6 @@ import io.groo.damda.stock.service.dto.StockMasterSourceSyncResult;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.SourceMatchStatus;
-import io.groo.damda.stock.type.StockMarket;
-import io.groo.damda.stock.type.StockSecurityType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -46,7 +42,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
- * 원천 동기화 diff — 넣기 · 해시가 바뀐 행만 고치기 · 사라진 행 비활성 · 빈 파일 방어 · 그림자 대사 기록.
+ * 원천 동기화 diff — 넣기 · 해시가 바뀐 행만 고치기 · 사라진 행 비활성 · 빈 파일 방어 · 대사 결과 보존.
  *
  * <p>날마다 수만 행을 다루므로 "안 바뀐 행은 손대지 않는다" 가 핵심이다. 빈 파일 하나로 전 행이 비활성이 되면
  * 원천 기록이 통째로 망가진다.
@@ -58,11 +54,8 @@ class StockMasterSourceSynchronizerTest {
     private static final LocalDate YESTERDAY = TODAY.minusDays(1);
 
     @Mock private StockMasterSourceRepository sourceRepository;
-    @Mock private StockMasterRepository stockMasterRepository;
     @Spy private ServiceClock serviceClock = new ServiceClock("Asia/Seoul");
     @InjectMocks private StockMasterSourceSynchronizer synchronizer;
-
-    private final MatchKey aapl = new MatchKey(100L, "US", StockMarket.NAS, "AAPL", StockSecurityType.STOCK, "KIS");
 
     @BeforeEach
     void setUp() {
@@ -102,18 +95,13 @@ class StockMasterSourceSynchronizerTest {
         });
     }
 
-    private void givenMaster(MatchKey... keys) {
-        given(stockMasterRepository.findAllActiveMatchKeysByCountryCodeIn(anyCollection())).willReturn(List.of(keys));
-    }
-
     @Test
-    @DisplayName("처음 보는 레코드는 넣는다 — 대사 결과 · 정규화 심볼 · payload JSON · 오늘 날짜와 함께")
+    @DisplayName("처음 보는 레코드는 넣는다 — UNMATCHED · 정규화 심볼 · payload JSON · 오늘 날짜와 함께")
     void insertsNew() {
-        givenMaster(aapl);
         givenStored();
 
         StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS,
-            List.of(record("AAPL", "APPLE INC"), record("ZZZZ", "NOBODY")), true);
+            List.of(record("AAPL", "APPLE INC"), record("ZZZZ", "NOBODY")));
 
         ArgumentCaptor<StockMasterSource> captor = ArgumentCaptor.forClass(StockMasterSource.class);
         verify(sourceRepository, org.mockito.Mockito.times(2)).save(captor.capture());
@@ -121,8 +109,8 @@ class StockMasterSourceSynchronizerTest {
         assertThat(saved.getSource()).isEqualTo(MasterSource.KIS);
         assertThat(saved.getMasterFile()).isEqualTo(MasterFile.KIS_NAS);
         assertThat(saved.getMatchSymbol()).isEqualTo("AAPL");
-        assertThat(saved.getStockMasterRowId()).isEqualTo(100L);
-        assertThat(saved.getMatchStatus()).isEqualTo(SourceMatchStatus.MATCHED);
+        assertThat(saved.getStockMasterRowId()).isNull();
+        assertThat(saved.getMatchStatus()).isEqualTo(SourceMatchStatus.UNMATCHED);
         assertThat(saved.getPayload()).isEqualTo("{\"Symbol\":\"AAPL\",\"English name\":\"APPLE INC\"}");
         assertThat(saved.getPayloadHash()).hasSize(64);
         assertThat(saved.getLastSeenDate()).isEqualTo(TODAY);
@@ -130,7 +118,7 @@ class StockMasterSourceSynchronizerTest {
         assertThat(captor.getAllValues().get(1).getMatchStatus()).isEqualTo(SourceMatchStatus.UNMATCHED);
 
         assertThat(result.inserted()).isEqualTo(2);
-        assertThat(result.statuses()).containsEntry(SourceMatchStatus.MATCHED, 1).containsEntry(SourceMatchStatus.UNMATCHED, 1);
+        assertThat(result.statuses()).containsEntry(SourceMatchStatus.UNMATCHED, 2);
         verify(sourceRepository).markSeen(MasterFile.KIS_NAS, TODAY);
     }
 
@@ -139,10 +127,9 @@ class StockMasterSourceSynchronizerTest {
     void keepsUnchanged() {
         SourceRecord apple = record("AAPL", "APPLE INC");
         StockMasterSource row = stored(apple, 100L, SourceMatchStatus.MATCHED);
-        givenMaster(aapl);
         givenStored(row);
 
-        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple), true);
+        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple));
 
         assertThat(result.unchanged()).isEqualTo(1);
         assertThat(result.hasChanges()).isFalse();
@@ -152,16 +139,15 @@ class StockMasterSourceSynchronizerTest {
     }
 
     @Test
-    @DisplayName("새 경로(그림자 대사 끔) — 종목 마스터를 읽지 않고, 있던 행은 자기 대사 결과를 지키고, 새 행은 UNMATCHED 로 넣는다")
-    void withoutShadowMatchKeepsStoredMatch() {
+    @DisplayName("대사는 하지 않는다 — 있던 행은 자기 대사 결과를 지키고, 새 행은 UNMATCHED 로 넣는다")
+    void keepsStoredMatch() {
         SourceRecord apple = record("AAPL", "APPLE INC");
         StockMasterSource row = stored(apple, 100L, SourceMatchStatus.CREATED);
         givenStored(row);
 
         StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS,
-            List.of(apple, record("MSFT", "MICROSOFT")), false);
+            List.of(apple, record("MSFT", "MICROSOFT")));
 
-        verifyNoInteractions(stockMasterRepository);
         assertThat(result.unchanged()).isEqualTo(1);
         assertThat(result.inserted()).isEqualTo(1);
         assertThat(row.getStockMasterRowId()).isEqualTo(100L);
@@ -177,10 +163,9 @@ class StockMasterSourceSynchronizerTest {
     @DisplayName("필드 값이 바뀌면(해시가 다르면) 고친다")
     void updatesOnHashChange() {
         StockMasterSource row = stored(record("AAPL", "APPLE INC"), 100L, SourceMatchStatus.MATCHED);
-        givenMaster(aapl);
         givenStored(row);
 
-        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(record("AAPL", "APPLE INC.")), true);
+        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(record("AAPL", "APPLE INC.")));
 
         assertThat(result.updated()).isEqualTo(1);
         assertThat(row.getNameEn()).isEqualTo("APPLE INC.");
@@ -189,17 +174,15 @@ class StockMasterSourceSynchronizerTest {
     }
 
     @Test
-    @DisplayName("값은 그대로여도 대사 결과가 바뀌면 고친다 — 종목 마스터 쪽 행이 생겼다")
-    void updatesOnMatchChange() {
-        SourceRecord apple = record("AAPL", "APPLE INC");
-        StockMasterSource row = stored(apple, null, SourceMatchStatus.UNMATCHED);
-        givenMaster(aapl);
+    @DisplayName("값이 바뀌어 고쳐도 대사 결과는 그대로 둔다 — 대사 결과는 파생이 적는다")
+    void updateKeepsMatch() {
+        StockMasterSource row = stored(record("AAPL", "APPLE INC"), 100L, SourceMatchStatus.CREATED);
         givenStored(row);
 
-        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple), true);
+        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(record("AAPL", "APPLE INC.")));
 
         assertThat(result.updated()).isEqualTo(1);
-        assertThat(row.getMatchStatus()).isEqualTo(SourceMatchStatus.MATCHED);
+        assertThat(row.getMatchStatus()).isEqualTo(SourceMatchStatus.CREATED);
         assertThat(row.getStockMasterRowId()).isEqualTo(100L);
     }
 
@@ -210,17 +193,16 @@ class StockMasterSourceSynchronizerTest {
         SourceRecord gone = record("GONE", "GONE CORP");
         StockMasterSource appleRow = stored(apple, 100L, SourceMatchStatus.MATCHED);
         StockMasterSource goneRow = stored(gone, null, SourceMatchStatus.UNMATCHED);
-        givenMaster(aapl);
         givenStored(appleRow, goneRow);
 
-        StockMasterSourceSyncResult first = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple), true);
+        StockMasterSourceSyncResult first = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple));
 
         assertThat(first.deactivated()).isEqualTo(1);
         assertThat(goneRow.isActive()).isFalse();
         assertThat(goneRow.getLastSeenDate()).isEqualTo(YESTERDAY);
 
         givenStored(appleRow, goneRow); // 다음 날 — 비활성으로 내려간 상태를 다시 읽는다
-        StockMasterSourceSyncResult second = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple, gone), true);
+        StockMasterSourceSyncResult second = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple, gone));
 
         assertThat(second.updated()).isEqualTo(1);
         assertThat(second.deactivated()).isZero();
@@ -234,10 +216,9 @@ class StockMasterSourceSynchronizerTest {
         SourceRecord apple = record("AAPL", "APPLE INC.");
         StockMasterSource deleted = stored(record("AAPL", "APPLE INC"), 100L, SourceMatchStatus.MATCHED);
         ReflectionTestUtils.setField(deleted, "isDeleted", io.groo.core.type.YNType.Y);
-        givenMaster(aapl);
         givenStored(deleted);
 
-        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple), true);
+        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(apple));
 
         assertThat(result.unchanged()).isEqualTo(1);
         assertThat(deleted.getNameEn()).isEqualTo("APPLE INC");
@@ -247,10 +228,10 @@ class StockMasterSourceSynchronizerTest {
     @Test
     @DisplayName("빈 파일이면 아무것도 하지 않는다 — 비정상 응답 하나로 전 행이 비활성이 되면 안 된다")
     void emptyFileKeepsData() {
-        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of(), true);
+        StockMasterSourceSyncResult result = synchronizer.sync(MasterFile.KIS_NAS, List.of());
 
         assertThat(result.failed()).isTrue();
-        verifyNoInteractions(sourceRepository, stockMasterRepository);
+        verifyNoInteractions(sourceRepository);
     }
 
     @Test

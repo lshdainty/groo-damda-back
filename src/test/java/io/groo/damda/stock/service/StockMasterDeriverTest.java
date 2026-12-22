@@ -5,8 +5,6 @@ import io.groo.core.type.YNType;
 import io.groo.damda.common.config.QueryDslConfig;
 import io.groo.damda.common.config.database.JpaAuditingConfig;
 import io.groo.damda.common.config.database.LoginUserAuditorAware;
-import io.groo.damda.stock.client.dto.InstrumentRecord;
-import io.groo.damda.stock.client.dto.ParsedMasterFile;
 import io.groo.damda.stock.client.dto.SourceRecord;
 import io.groo.damda.stock.client.parser.InstrumentMasterParsers;
 import io.groo.damda.stock.client.parser.KisDomesticIndexParser;
@@ -26,6 +24,7 @@ import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.SourceMatchStatus;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
+import io.groo.damda.support.stock.StockMasterFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -84,8 +83,7 @@ class StockMasterDeriverTest {
 
     @BeforeEach
     void setUp() {
-        sourceSynchronizer = new StockMasterSourceSynchronizer(sourceRepository, stockMasterRepository,
-            new ServiceClock("Asia/Seoul"));
+        sourceSynchronizer = new StockMasterSourceSynchronizer(sourceRepository, new ServiceClock("Asia/Seoul"));
     }
 
     private static byte[] fixture(String name) {
@@ -99,22 +97,21 @@ class StockMasterDeriverTest {
         }
     }
 
-    /** 픽스처 파일을 전부 원천으로 적재한다 — 새 경로라 그림자 대사를 하지 않는다. {@code extraNh} 는 나무 해외 파일에 덧붙인다. */
+    /** 픽스처 파일을 전부 원천으로 적재한다. {@code extraNh} 는 나무 해외 파일에 덧붙인다. */
     private void loadSources(SourceRecord... extraNh) {
         FIXTURES.forEach((file, name) -> {
-            ParsedMasterFile parsed = parsers.parseFull(file, fixture(name));
-            List<SourceRecord> sources = new java.util.ArrayList<>(parsed.sources());
+            List<SourceRecord> sources = new java.util.ArrayList<>(parsers.parse(file, fixture(name)));
             if (file == MasterFile.NH_OVERSEAS) {
                 sources.addAll(List.of(extraNh));
             }
-            sourceSynchronizer.sync(file, sources, false);
+            sourceSynchronizer.sync(file, sources);
         });
         em.flush();
     }
 
     private StockMaster persistOld(StockMarket market, String symbol, String nameKr) {
-        StockMaster stock = StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(market, symbol, null, null,
-            nameKr, null, StockSecurityType.STOCK, "USD"));
+        StockMaster stock = StockMasterFixtures.stock(market, symbol, null,
+            nameKr, null, StockSecurityType.STOCK, "USD");
         return stockMasterRepository.save(stock);
     }
 
@@ -167,7 +164,6 @@ class StockMasterDeriverTest {
         assertThat(stockMasterRepository.findAllByMarketIncludingInactive(StockMarket.US))
             .extracting(StockMaster::getSymbol)
             .containsExactlyInAnyOrder("AAPL", "BRK/B", "ABR/D", "AAC/UN", "AGM/A", "SPY", "CFR", "ET/I", "AECO", "AAAA");
-        assertThat(stockMasterRepository.existsByMarketIn(StockMarket.LEGACY_US)).isFalse();
 
         StockMaster aapl = master(StockMarket.US, "AAPL");
         assertThat(aapl.getCountryCode()).isEqualTo("US");
@@ -179,10 +175,6 @@ class StockMasterDeriverTest {
         assertThat(aapl.getCurrency()).isEqualTo("USD");
         assertThat(aapl.getPriceDecimals()).isEqualTo(4);
         assertThat(aapl.getSecurityType()).isEqualTo(StockSecurityType.STOCK);
-        assertThat(aapl.getSource()).isEqualTo("KIS");
-        // 새 경로는 옛 보강 칸을 쓰지 않는다
-        assertThat(aapl.getRealtimeSymbol()).isNull();
-        assertThat(aapl.getNhGic()).isNull();
 
         // 한글명 3단계 — 나무에 한글 없음 → 한투 / 둘 다 없음 → 영문
         assertThat(master(StockMarket.US, "ABR/D").getNameSource()).isEqualTo("KIS");
@@ -204,7 +196,6 @@ class StockMasterDeriverTest {
         assertThat(moutai.getNameKr()).isEqualTo("귀주모태주");
         assertThat(moutai.getCurrency()).isEqualTo("CNY");
         assertThat(moutai.getExchangeCode()).isEqualTo("SHS");
-        assertThat(moutai.getSource()).isEqualTo("NH");
         assertThat(master(StockMarket.HKS, "00700").getPriceDecimals()).isEqualTo(3);
         assertThat(master(StockMarket.ASX, "BRK").getCurrency()).isEqualTo("AUD");
         // 상해지수와 심천 주식은 따로
@@ -242,11 +233,9 @@ class StockMasterDeriverTest {
         StockMaster aapl = persistOld(StockMarket.US, "AAPL", "애플");
         StockMaster gone = persistOld(StockMarket.US, "GONE", "상장폐지");
         // 예전 규칙(나무 먼저)으로 채워진 영문명 — 다음 파생에서 한투 영문명으로 바뀌어야 한다
-        StockMaster oldSpy = stockMasterRepository.save(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-            StockMarket.US, "SPY", null, null, "STATE STREET SPDR S&P 500 TRUST ETF",
-            "STATE STREET SPDR S&P 500 TRUST ETF", StockSecurityType.ETF, "USD")));
-        StockMaster gold = stockMasterRepository.save(StockMaster.create(MasterSource.KIS, InstrumentRecord.kis(
-            StockMarket.KRX_GOLD, "M04020000", null, null, "금 99.99_1Kg", null, StockSecurityType.COMMODITY, "KRW")));
+        StockMaster oldSpy = stockMasterRepository.save(StockMasterFixtures.stock(StockMarket.US, "SPY", null, "STATE STREET SPDR S&P 500 TRUST ETF",
+            "STATE STREET SPDR S&P 500 TRUST ETF", StockSecurityType.ETF, "USD"));
+        StockMaster gold = stockMasterRepository.save(StockMasterFixtures.stock(StockMarket.KRX_GOLD, "M04020000", null, "금 99.99_1Kg", null, StockSecurityType.COMMODITY, "KRW"));
         em.flush();
         loadSources();
 
@@ -296,7 +285,6 @@ class StockMasterDeriverTest {
         assertThat(newx.getNameSource()).isEqualTo("EN");
         assertThat(newx.getExchangeCode()).isEqualTo("NASDAQ");
         assertThat(newx.getPriceDecimals()).isEqualTo(4);
-        assertThat(newx.getSource()).isEqualTo("NH");
         StockMaster revived = master(StockMarket.US, "AGM/A");
         assertThat(revived.isActive()).isTrue();
         assertThat(revived.getNameKr()).isEqualTo("페더럴 애그리컬처럴 모기지 A");
