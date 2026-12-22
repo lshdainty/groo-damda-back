@@ -178,7 +178,7 @@ class AgentRelayClientTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"unauthorized:401", "bad_caller:400", "bad_host:400", "unknown_field:400",
-        "too_large:413", "not_found:404", "method_not_allowed:405", "made_up:418"})
+        "too_large:413", "not_found:404", "method_not_allowed:405", "bad_history:400", "made_up:418"})
     @DisplayName("백엔드 ↔ 챗봇 사이의 일(서비스 비밀 · 머리말 · 본문 모양 · 모르는 코드)은 ASSIST_009 하나로 접는다")
     void backendSideCodesAreFolded(String pair) {
         String[] parts = pair.split(":");

@@ -62,6 +62,8 @@ class AssistantHistoryEndToEndTest {
     static final String ANSWER = "답MARK 식비는 12,000원이에요";
     /** 가짜 챗봇의 대화 id(32글자) — 손님에게 가는 어떤 바이트에도 나오면 안 된다. */
     static final String AGENT_ID = "agentMARK" + "q".repeat(23);
+    /** 다시 심은 뒤 가짜 챗봇이 주는 새 대화 id. */
+    static final String NEW_AGENT_ID = "agentMARK" + "r".repeat(23);
     static final String ORIGIN = "http://localhost:3000";
     static final long ALICE = 31L;
     static final long BOB = 32L;
@@ -102,7 +104,7 @@ class AssistantHistoryEndToEndTest {
 
     private final HttpClient http = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();
     private final JsonMapper json = JsonMapper.builder().build();
-    private final List<String> responses = new ArrayList<>();
+    private final List<String> responses = java.util.Collections.synchronizedList(new ArrayList<>());
     private ListAppender<ILoggingEvent> logs;
     private Level savedLevel;
     private String alice;
@@ -179,7 +181,7 @@ class AssistantHistoryEndToEndTest {
     }
 
     @Test
-    @DisplayName("묻기 → 목록 → 읽기 → 이어 묻기(흘려보내기) → 닫힘 → 지우기 — 챗봇 id 는 어떤 응답에도 없다 · 본문은 로그에 없다")
+    @DisplayName("묻기 → 목록 → 읽기 → 이어 묻기(흘려보내기) → 잊음 · 다시 심기 → 지우기 — 챗봇 id 는 어떤 응답에도 없다 · 본문은 로그에 없다")
     void wholeLife() throws Exception {
         // 묻기(한 번에) — 새 대화. 답의 conversation 은 백엔드의 표시
         AGENT.replyChat(FakeAgentServer.Reply.json(200, answerJson("answered")));
@@ -218,33 +220,118 @@ class AssistantHistoryEndToEndTest {
         assertThat(continued.body()).contains("\"conversation\":\"" + AGENT_ID + "\"");
         assertThat(data(send("GET", "/api/v1/assistant/conversations/" + id, null, alice)).get("turns")).hasSize(2);
 
-        // 닫힘 — 챗봇이 그 대화를 모른다(30분 · 재시작) → ASSIST_013 · 그 뒤로는 챗봇을 부르지 않는다
-        AGENT.replyChat(FakeAgentServer.Reply.json(404, "{\"error\":\"unknown_conversation\",\"message\":\"x\"}"));
-        HttpResponse<String> closed = send("POST", "/api/v1/assistant/chat",
+        // 챗봇이 잊었다(재배포 직후) — 닫지 않고 앞 턴을 다시 심어 한 번 더 보낸다 · 새 챗봇 id 로 갈아 끼운다
+        AGENT.replyChatOnce(FakeAgentServer.Reply.json(404, "{\"error\":\"unknown_conversation\",\"message\":\"x\"}"));
+        AGENT.replyChat(FakeAgentServer.Reply.json(200, answerJson("answered").replace(AGENT_ID, NEW_AGENT_ID)));
+        int seenBefore = AGENT.seen().size();
+        HttpResponse<String> reseeded = send("POST", "/api/v1/assistant/chat",
             json.writeValueAsString(Map.of("question", "또MARK", "conversation", id)), alice);
+        assertThat(reseeded.statusCode()).isEqualTo(200);
+        assertThat(data(reseeded).get("conversation").asString()).isEqualTo(id);
+        List<Seen> tries = AGENT.seen().subList(seenBefore, AGENT.seen().size());
+        assertThat(tries).hasSize(2);
+        assertThat(tries.get(0).body()).contains("\"conversation\":\"" + AGENT_ID + "\"");
+        JsonNode seed = json.readTree(tries.get(1).body());
+        assertThat(seed.propertyNames()).containsExactlyInAnyOrder("question", "history");
+        assertThat(seed.get("question").asString()).isEqualTo("또MARK");
+        assertThat(seed.get("history")).hasSize(2);
+        assertThat(seed.get("history").get(0).get("question").asString()).isEqualTo(QUESTION);
+        assertThat(seed.get("history").get(0).get("answer").asString()).isEqualTo(ANSWER);
+        assertThat(seed.get("history").get(1).get("question").asString()).isEqualTo("이어서MARK");
+
+        // 다음 턴은 새 챗봇 id 로 지금 길 · 턴 번호는 이어진다
+        HttpResponse<String> next = send("POST", "/api/v1/assistant/chat",
+            json.writeValueAsString(Map.of("question", "다음MARK", "conversation", id)), alice);
+        assertThat(next.statusCode()).isEqualTo(200);
+        assertThat(AGENT.last().body()).contains("\"conversation\":\"" + NEW_AGENT_ID + "\"");
+        JsonNode afterRead = data(send("GET", "/api/v1/assistant/conversations/" + id, null, alice));
+        assertThat(afterRead.get("turns")).extracting(t -> t.get("turnNo").asInt()).containsExactly(1, 2, 3, 4);
+
+        // 30분이 지난 대화 — 처음부터 다시 심는 길(챗봇 한 번 · conversation 칸 없음)
+        jdbc.update("update user_assistant_conversation set last_turn_at = ? where public_id = ?",
+            java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusHours(1), id);
+        seenBefore = AGENT.seen().size();
+        assertThat(send("POST", "/api/v1/assistant/chat",
+            json.writeValueAsString(Map.of("question", "한참 뒤MARK", "conversation", id)), alice).statusCode()).isEqualTo(200);
+        assertThat(AGENT.seen()).hasSize(seenBefore + 1);
+        JsonNode stale = json.readTree(AGENT.last().body());
+        assertThat(stale.has("conversation")).isFalse();
+        assertThat(stale.get("history")).hasSize(4);
+        assertThat(stale.get("history").get(3).get("question").asString()).isEqualTo("다음MARK");
+
+        // 다시 보낸 것도 대화 오류면 ASSIST_013 — 대화는 닫히지 않는다(다음 묻기는 다시 이어진다)
+        AGENT.replyChatOnce(FakeAgentServer.Reply.json(404, "{\"error\":\"unknown_conversation\",\"message\":\"x\"}"));
+        AGENT.replyChatOnce(FakeAgentServer.Reply.json(409, "{\"error\":\"conversation_full\",\"message\":\"x\"}"));
+        HttpResponse<String> closed = send("POST", "/api/v1/assistant/chat",
+            json.writeValueAsString(Map.of("question", "또", "conversation", id)), alice);
         assertThat(closed.statusCode()).isEqualTo(409);
         assertThat(json.readTree(closed.body()).get("code").asString()).isEqualTo("ASSIST_013");
-        int seenBefore = AGENT.seen().size();
-        HttpResponse<String> again = send("POST", "/api/v1/assistant/chat",
-            json.writeValueAsString(Map.of("question", "또", "conversation", id)), alice);
-        assertThat(json.readTree(again.body()).get("code").asString()).isEqualTo("ASSIST_013");
-        assertThat(AGENT.seen()).hasSize(seenBefore);
         JsonNode closedRead = data(send("GET", "/api/v1/assistant/conversations/" + id, null, alice));
-        assertThat(closedRead.get("closed").asBoolean()).isTrue();
-        assertThat(closedRead.get("turns")).hasSize(2);
+        assertThat(closedRead.get("closed").asBoolean()).isFalse();
+        assertThat(closedRead.get("canContinue").asBoolean()).isTrue();
+        assertThat(closedRead.get("turns")).hasSize(5);
 
-        // 지우기 — 닫힌 대화라 챗봇의 지우기는 부르지 않는다. 지운 뒤에는 없는 것과 같다
-        long deletesBefore = AGENT.seen().stream().filter(s -> "DELETE".equals(s.method())).count();
+        // 흘려보내기 — 시작 전 거절(unknown)이면 손님에게 쓰기 전에 다시 심어 연다
+        AGENT.refuseStreamOnce(FakeAgentServer.Reply.json(404, "{\"error\":\"unknown_conversation\",\"message\":\"x\"}"));
+        seenBefore = AGENT.seen().size();
+        HttpResponse<String> streamedAgain = send("POST", "/api/v1/assistant/chat/stream",
+            json.writeValueAsString(Map.of("question", "흘려MARK", "conversation", id)), alice);
+        assertThat(streamedAgain.statusCode()).isEqualTo(200);
+        assertThat(streamedAgain.body()).contains("\"conversation\":\"" + id + "\"").doesNotContain("unknown_conversation");
+        assertThat(AGENT.seen().subList(seenBefore, AGENT.seen().size())).hasSize(2)
+            .last().satisfies(s -> assertThat(s.body()).contains("\"history\":").doesNotContain("\"conversation\""));
+
+        // 지우기 — 살아 있는 챗봇 기억(마지막 턴의 챗봇 id)도 지운다. 지운 뒤에는 없는 것과 같다
         assertThat(send("DELETE", "/api/v1/assistant/conversations/" + id, null, alice).statusCode()).isEqualTo(200);
-        assertThat(AGENT.seen().stream().filter(s -> "DELETE".equals(s.method())).count()).isEqualTo(deletesBefore);
+        assertThat(AGENT.last().method()).isEqualTo("DELETE");
+        assertThat(AGENT.last().path()).isEqualTo("/chat/" + AGENT_ID);
         assertThat(send("GET", "/api/v1/assistant/conversations/" + id, null, alice).statusCode()).isEqualTo(404);
         assertThat(send("DELETE", "/api/v1/assistant/conversations/" + id, null, alice).statusCode()).isEqualTo(200);
 
         // 챗봇 id 는 손님이 받은 어떤 응답에도 없다 · 질문 · 답 · 표시는 로그에 없다(새 문 넷 포함)
-        assertThat(String.join("\n", responses)).doesNotContain(AGENT_ID, "agentMARK");
-        assertThat(allLogs()).doesNotContain("MARK", AGENT_ID, id,
+        assertThat(String.join("\n", responses)).doesNotContain(AGENT_ID, NEW_AGENT_ID, "agentMARK");
+        assertThat(allLogs()).doesNotContain("MARK", AGENT_ID, NEW_AGENT_ID, id,
             "/api/v1/assistant/conversations |", "/api/v1/assistant/chat |");
         assertThat(slots.inUse()).isZero();
+    }
+
+    @Test
+    @DisplayName("같은 묵은 대화에 겹친 둘 — 둘째는 conversation_busy(챗봇 호출 1번) · 끝난 뒤에는 다시 이어진다")
+    void overlappingRequestsOnOneConversation() throws Exception {
+        AGENT.replyChat(FakeAgentServer.Reply.json(200, answerJson("answered")));
+        String id = data(send("POST", "/api/v1/assistant/chat",
+            json.writeValueAsString(Map.of("question", QUESTION)), alice)).get("conversation").asString();
+        jdbc.update("update user_assistant_conversation set last_turn_at = ? where public_id = ?",
+            java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusHours(1), id);
+
+        java.util.concurrent.CountDownLatch inside = new java.util.concurrent.CountDownLatch(1);
+        AGENT.onChat(seen -> inside.countDown());
+        AGENT.delayChat(1_500);
+        int seenBefore = AGENT.seen().size();
+        String body = json.writeValueAsString(Map.of("question", "겹침", "conversation", id));
+        java.util.concurrent.CompletableFuture<HttpResponse<String>> first =
+            java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try {
+                    return send("POST", "/api/v1/assistant/chat", body, alice);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+        try {
+            assertThat(inside.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            HttpResponse<String> second = send("POST", "/api/v1/assistant/chat", body, alice);
+            assertThat(second.statusCode()).isEqualTo(429);
+            assertThat(json.readTree(second.body()).get("code").asString()).isEqualTo("conversation_busy");
+            assertThat(first.get(20, java.util.concurrent.TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        } finally {
+            AGENT.delayChat(0);
+            AGENT.onChat(seen -> { });
+        }
+        assertThat(AGENT.seen()).hasSize(seenBefore + 1);
+        assertThat(slots.inUse()).isZero();
+        assertThat(slots.conversationsInUse()).isZero();
+        assertThat(send("POST", "/api/v1/assistant/chat", body, alice).statusCode()).isEqualTo(200);
+        assertThat(data(send("GET", "/api/v1/assistant/conversations/" + id, null, alice)).get("turns")).hasSize(3);
     }
 
     @Test

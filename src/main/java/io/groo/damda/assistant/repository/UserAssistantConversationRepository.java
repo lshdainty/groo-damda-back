@@ -26,9 +26,12 @@ public interface UserAssistantConversationRepository extends JpaRepository<UserA
     @Query("select c.rowId from UserAssistantConversation c where c.userRowId = :userRowId")
     List<Long> findRowIdsByUserRowId(@Param("userRowId") Long userRowId);
 
-    /** 전부 지우기 — 아직 챗봇 기억이 살아 있을 수 있는 대화의 챗봇 id(마지막 턴이 since 뒤 · 닫히지 않음). */
+    /**
+     * 전부 지우기 — 아직 챗봇 기억이 살아 있을 수 있는 대화의 챗봇 id(마지막 턴이 since 뒤 · id 있음). 옛 {@code is_closed} 는
+     * 보지 않는다 — 닫힘(20턴)이어도 챗봇 기억은 30분 동안 살아 있을 수 있다.
+     */
     @Query("select c.agentConversationId from UserAssistantConversation c where c.userRowId = :userRowId"
-        + " and c.lastTurnAt >= :since and c.isClosed = io.groo.core.type.YNType.N and c.agentConversationId is not null")
+        + " and c.lastTurnAt >= :since and c.agentConversationId is not null")
     List<String> findLiveAgentIds(@Param("userRowId") Long userRowId, @Param("since") LocalDateTime since);
 
     /** 90일 삭제 — 마지막 턴이 cutoff 앞인 대화의 행 번호(한 번에 limit 개까지). */

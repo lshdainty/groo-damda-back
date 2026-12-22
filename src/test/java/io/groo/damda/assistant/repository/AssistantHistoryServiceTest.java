@@ -5,6 +5,7 @@ import io.groo.damda.assistant.domain.UserAssistantConversation;
 import io.groo.damda.assistant.domain.UserAssistantTurn;
 import io.groo.damda.assistant.service.AssistantHistoryService;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Detail;
+import io.groo.damda.assistant.service.dto.AssistantHistoryDto.PastTurn;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Summary;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Thread;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnView;
@@ -183,7 +184,7 @@ class AssistantHistoryServiceTest {
     }
 
     @Test
-    @DisplayName("답 글이 상한을 넘으면 저장하지 않는다(자르지 않는다) · 20턴이면 닫힘")
+    @DisplayName("답 글이 상한을 넘으면 저장하지 않는다(자르지 않는다) · 20턴이면 닫힘(이어 묻기 ASSIST_013 · closed · !canContinue)")
     void limits() {
         String big = "가".repeat(AssistantHistoryService.ANSWER_MAX_BYTES / 3 + 1);
         assertThat(sut.record(ALICE, null, sut.newPublicId(),
@@ -192,6 +193,7 @@ class AssistantHistoryServiceTest {
 
         String id = open(ALICE, "q", AGENT_A);
         for (int i = 2; i <= AssistantHistoryService.AGENT_TURNS; i++) {
+            assertThat(sut.read(ALICE, id).canContinue()).isTrue();
             assertThat(sut.record(ALICE, sut.resolve(ALICE, id), id, turn("q" + i, AGENT_A))).isEqualTo("kept");
         }
         em.flush();
@@ -200,25 +202,123 @@ class AssistantHistoryServiceTest {
             .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
                 .isEqualTo(DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED));
         assertThat(sut.read(ALICE, id).canContinue()).isFalse();
+        assertThat(sut.read(ALICE, id).closed()).isTrue();
+        assertThat(sut.list(ALICE, PageRequest.of(0, 20)).getContent().get(0).closed()).isTrue();
     }
 
     @Test
-    @DisplayName("닫힌 대화 — 이어 묻기는 ASSIST_013, 보기는 된다 · 30분이 지나면 이어 묻기 어림이 거짓")
-    void closedConversation() {
+    @DisplayName("세 갈래 — 30분 안이면 챗봇 id 그대로 · 30분 지나면 null · 챗봇 id 가 없으면 null(다시 심는 길) · 닫힘은 20턴뿐")
+    void resolveBranches() {
         String id = open(ALICE, "q", AGENT_A);
-        clock.now = clock.now.plus(Duration.ofMinutes(31));
-        assertThat(sut.read(ALICE, id).canContinue()).isFalse();
+        clock.now = clock.now.plus(Duration.ofMinutes(29));
+        assertThat(sut.resolve(ALICE, id).agentId()).isEqualTo(AGENT_A);
+
+        clock.now = clock.now.plus(Duration.ofMinutes(2)); // 마지막 턴 뒤 31분
+        Thread stale = sut.resolve(ALICE, id);
+        assertThat(stale.agentId()).isNull();
+        assertThat(stale.publicId()).isEqualTo(id);
+        assertThat(sut.read(ALICE, id).canContinue()).isTrue();
         assertThat(sut.read(ALICE, id).closed()).isFalse();
 
-        sut.close(ALICE, sut.resolve(ALICE, id));
-        sut.close(BOB, new Thread(1L, id, AGENT_A)); // 남의 것은 닫지 못한다(아무 일 없음)
+        String noAgent = open(ALICE, "q", null);
+        assertThat(sut.resolve(ALICE, noAgent).agentId()).isNull();
+    }
+
+    @Test
+    @DisplayName("다시 심은 턴 — 새 챗봇 id 로 갈아 끼우고 턴 번호 · 턴 수 · 대화 표시는 이어진다")
+    void reseededTurnSwapsTheAgentId() {
+        String id = open(ALICE, "q1", AGENT_A);
+        clock.now = clock.now.plus(Duration.ofHours(2));
+        Thread stale = sut.resolve(ALICE, id);
+        assertThat(sut.record(ALICE, stale, id, turn("q2", AGENT_B))).isEqualTo("kept");
         em.flush();
         em.clear();
+
+        Thread now = sut.resolve(ALICE, id);
+        assertThat(now.agentId()).isEqualTo(AGENT_B);
+        assertThat(now.rowId()).isEqualTo(stale.rowId());
+        Detail detail = sut.read(ALICE, id);
+        assertThat(detail.id()).isEqualTo(id);
+        assertThat(detail.turns()).extracting(TurnView::turnNo).containsExactly(1, 2);
+        assertThat(sut.list(ALICE, PageRequest.of(0, 20)).getContent().get(0).turnCount()).isEqualTo(2);
+        // 지우면 새 챗봇 id 의 기억을 지운다
+        assertThat(sut.delete(ALICE, id)).isEqualTo(AGENT_B);
+    }
+
+    @Test
+    @DisplayName("옛 is_closed = Y 행(30분 · 재배포로 닫힌 것)도 20턴 안이면 다시 이어진다 — 그 칸은 읽지도 쓰지도 않는다")
+    void legacyClosedRowsReopen() {
+        String id = open(ALICE, "q", AGENT_A);
+        em.createNativeQuery("update user_assistant_conversation set is_closed = 'Y' where public_id = '" + id + "'")
+            .executeUpdate();
+        em.clear();
+
+        assertThat(sut.resolve(ALICE, id).agentId()).isEqualTo(AGENT_A);
+        assertThat(sut.read(ALICE, id).closed()).isFalse();
+        assertThat(sut.read(ALICE, id).canContinue()).isTrue();
+        assertThat(sut.list(ALICE, PageRequest.of(0, 20)).getContent().get(0).closed()).isFalse();
+        assertThat(sut.delete(ALICE, id)).isEqualTo(AGENT_A); // 살아 있을 수 있는 챗봇 기억도 지운다
+        String again = open(ALICE, "q", AGENT_B);
+        em.createNativeQuery("update user_assistant_conversation set is_closed = 'Y' where public_id = '" + again + "'")
+            .executeUpdate();
+        em.clear();
+        assertThat(sut.deleteAll(ALICE)).containsExactly(AGENT_B);
+    }
+
+    @Test
+    @DisplayName("다시 심을 앞 턴 — answered 만 · 최근 4 · 오래된 것부터 · 질문은 원문 그대로 · 쿼리 한 번")
+    void recentTurnsForTheSeed() {
+        String id = sut.newPublicId();
+        assertThat(sut.record(ALICE, null, id, new TurnRecord("  원문\n질문 1 ", "답 1", "answered", AGENT_A, "ko",
+            List.of()))).isEqualTo("kept");
+        Thread thread = sut.resolve(ALICE, id);
+        String[] outcomes = {"blocked", "answered", "refused", "answered", "answered", "empty", "answered", "limit"};
+        for (int i = 0; i < outcomes.length; i++) {
+            int no = i + 2;
+            sut.record(ALICE, thread, id, new TurnRecord("질문 " + no, "답 " + no, outcomes[i], AGENT_A, "ko", List.of()));
+        }
+        String other = open(ALICE, "남의 대화 질문", AGENT_B);
+        em.flush();
+        em.clear();
+
+        Statistics stats = emf.unwrap(SessionFactory.class).getStatistics();
+        stats.setStatisticsEnabled(true);
+        stats.clear();
+        List<PastTurn> past = sut.recentTurns(thread);
+        long queries = stats.getPrepareStatementCount();
+        stats.setStatisticsEnabled(false);
+
+        // answered 턴은 1 · 3 · 5 · 6 · 8 — 최근 넷이 오래된 것부터
+        assertThat(past).extracting(PastTurn::question).containsExactly("질문 3", "질문 5", "질문 6", "질문 8");
+        assertThat(past).extracting(PastTurn::answer).containsExactly("답 3", "답 5", "답 6", "답 8");
+        assertThat(queries).isEqualTo(1);
+        assertThat(past.get(0).toString()).doesNotContain("질문");
+
+        Thread fewer = sut.resolve(ALICE, other);
+        assertThat(sut.recentTurns(fewer)).extracting(PastTurn::question).containsExactly("남의 대화 질문");
+        String first = sut.newPublicId();
+        sut.record(ALICE, null, first, new TurnRecord("  원문\n그대로 ", "답", "answered", AGENT_A, "ko", List.of()));
+        em.flush();
+        em.clear();
+        assertThat(sut.recentTurns(sut.resolve(ALICE, first))).extracting(PastTurn::question)
+            .containsExactly("  원문\n그대로 ");
+    }
+
+    @Test
+    @DisplayName("묻는 사이 지운 대화 — 이어 묻기는 unknown_conversation · 다시 심은 턴도 되살리지 않는다")
+    void deletedWhileAsking() {
+        String id = open(ALICE, "q", AGENT_A);
+        clock.now = clock.now.plus(Duration.ofHours(1));
+        Thread stale = sut.resolve(ALICE, id);
+        sut.delete(ALICE, id);
+        em.flush();
+        em.clear();
+
+        assertThat(sut.record(ALICE, stale, id, turn("q2", AGENT_B))).isEqualTo("gone");
         assertThatThrownBy(() -> sut.resolve(ALICE, id))
             .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
-                .isEqualTo(DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED));
-        assertThat(sut.read(ALICE, id).closed()).isTrue();
-        assertThat(sut.list(ALICE, PageRequest.of(0, 20)).getContent().get(0).closed()).isTrue();
+                .isEqualTo(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION));
+        assertThat(sut.recentTurns(stale)).isEmpty();
     }
 
     @Test
