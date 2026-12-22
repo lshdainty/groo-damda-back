@@ -110,8 +110,25 @@ public final class AgentContract {
     /** 본문 상한(챗봇 {@code API_BODY_MAX_BYTES}). */
     public static final int BODY_MAX_BYTES = 8 * 1024;
 
-    /** 본문이 받는 칸(챗봇 {@code api/reply.py} 의 TAKES). */
+    /** 본문이 받는 칸(챗봇 {@code api/reply.py} 의 TAKES). 손님 → 백엔드의 본문도 이 두 칸뿐이다. */
     public static final Set<String> BODY_FIELDS = Set.of("question", "conversation");
+
+    // ── 이어 묻기를 다시 심는 본문(2026-12-22 약속) — 챗봇이 그 대화를 모를 때만 백엔드가 짓는다 ──
+
+    /**
+     * 다시 심는 본문의 칸 — {@code {"question": 글, "history": [{"question": 글, "answer": 글}, …]}}. {@code conversation}
+     * 칸은 없다(챗봇이 새 대화를 열고 새 id 를 돌려준다). 보낼 쌍이 없으면 {@code history} 칸 없이 {@code question} 만.
+     */
+    public static final Set<String> SEED_FIELDS = Set.of("question", "history");
+    /** history 항목 하나의 칸 — 정확히 이 둘. */
+    public static final Set<String> SEED_PAIR_FIELDS = Set.of("question", "answer");
+    /** history 에 싣는 쌍의 수 상한(챗봇 기억의 턴 수와 같다). 오래된 것부터 보낸다. */
+    public static final int SEED_PAIRS_MAX = 4;
+    /**
+     * 다시 심는 본문의 상한(직렬화한 UTF-8 바이트). 이 길에서만 — 평소 길은 {@link #BODY_MAX_BYTES} 그대로.
+     * 넘으면 백엔드가 오래된 쌍부터 뺀다(챗봇은 쌍마다 길이를 다시 거른다 — 백엔드는 거르지 않는다).
+     */
+    public static final int SEED_BODY_MAX_BYTES = 48 * 1024;
 
     /** 답의 outcome 닫힌 묶음(§1). */
     public static final Set<String> OUTCOMES =
@@ -198,9 +215,10 @@ public final class AgentContract {
     /**
      * 백엔드 ↔ 챗봇 사이의 일이라 <b>접는</b> 코드 — 손님에게는 {@code ASSIST_009} 하나로 보인다. 서비스 비밀 틀림
      * ({@code unauthorized} — 손님을 로그인 화면으로 보내면 안 된다) · 머리말 모양 · 본문 모양(백엔드가 먼저 보므로
-     * 여기 오면 백엔드의 버그다) · 주소 · 방법. 이 밖의 모르는 코드도 접는다.
+     * 여기 오면 백엔드의 버그다) · 다시 심는 본문의 모양({@code bad_history} — 백엔드가 짓는 칸이라 역시 백엔드의 버그) ·
+     * 주소 · 방법. 이 밖의 모르는 코드도 접는다.
      */
     public static final Set<String> FOLDED = Set.of(
         "unauthorized", "bad_caller", "bad_host", "bad_json", "unknown_field", "not_json",
-        "too_large", "too_slow", "not_found", "method_not_allowed");
+        "too_large", "too_slow", "not_found", "method_not_allowed", "bad_history");
 }

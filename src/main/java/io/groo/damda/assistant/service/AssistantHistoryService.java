@@ -7,6 +7,7 @@ import io.groo.damda.assistant.domain.UserAssistantTurn;
 import io.groo.damda.assistant.repository.UserAssistantConversationRepository;
 import io.groo.damda.assistant.repository.UserAssistantTurnRepository;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Detail;
+import io.groo.damda.assistant.service.dto.AssistantHistoryDto.PastTurn;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Summary;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Thread;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnRecord;
@@ -29,7 +30,9 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -43,7 +46,9 @@ import java.util.regex.Pattern;
  *   <li><b>저장</b>: 답이 온 턴은 outcome 과 같이 전부(H2). 질문 글 · 답 글 · 근거 목록(13-④-b — 번호 · 제목 · 출처 이름만,
  *       턴과 같은 행의 JSON 글이라 읽을 때 쿼리가 늘지 않는다). 답 글이 {@link #ANSWER_MAX_BYTES} 를 넘으면
  *       그 턴은 저장하지 않는다(자르지 않는다 — 잘린 답은 모델이 한 말이 아니다). 첫 턴이 대화 행을 만들고 제목을 정한다.</li>
- *   <li><b>닫힘</b>: 챗봇이 이 대화를 더 잇지 못한다고 하면(30분 · 재시작 · 20턴) 닫힌 것으로 표시한다(H4).</li>
+ *   <li><b>닫힘</b>: 턴이 {@link #AGENT_TURNS} 개 찼다 — 그 하나뿐이다(2026-12-22). 챗봇이 대화를 잊었으면(30분 · 재시작)
+ *       중계가 {@link #recentTurns} 로 앞 턴을 다시 심어 새 챗봇 대화로 잇고, 저장할 때 챗봇 id 를 갈아 끼운다.
+ *       옛 {@code is_closed} 칸은 읽지도 쓰지도 않는다(그 칸이 Y 인 옛 대화도 20턴 안이면 다시 이어진다).</li>
  *   <li><b>지우기</b>: 행째(H7). 사람(하나 · 전부) · 마지막 턴 뒤 90일({@link #KEEP}) · 해지.</li>
  * </ul>
  * 글 · 챗봇 id · 대화 표시는 로그 · 예외에 싣지 않는다.
@@ -67,10 +72,15 @@ public class AssistantHistoryService {
 
     /** 마지막 턴 뒤 이만큼 지나면 지운다(H6). */
     public static final Duration KEEP = Duration.ofDays(90);
-    /** 챗봇이 대화를 쥐는 시간(챗봇 {@code API_CONVERSATION_IDLE_SECONDS}) — 이어 묻기의 어림에만 쓴다. */
+    /**
+     * 챗봇이 대화를 쥐는 시간(챗봇 {@code API_CONVERSATION_IDLE_SECONDS}). 마지막 턴 뒤 이만큼 지났으면 챗봇이 잊었다고
+     * 보고 처음부터 다시 심는 길로 보낸다 · 지우기에서 챗봇 기억을 지울지의 어림.
+     */
     public static final Duration AGENT_IDLE = Duration.ofMinutes(30);
-    /** 챗봇의 한 대화 턴 수(챗봇 {@code API_CONVERSATION_TURNS}). */
+    /** 한 대화의 턴 수 상한 — 사람에게 보이는 닫힘의 기준 하나(챗봇 {@code API_CONVERSATION_TURNS} 와 같은 값). */
     public static final int AGENT_TURNS = 20;
+    /** 다시 심는 앞 턴의 outcome — 답이 된 턴만 기억으로 넘긴다. */
+    static final String SEED_OUTCOME = "answered";
     /** 90일 삭제가 한 번에 지우는 대화 수. */
     static final int PURGE_BATCH = 500;
 
@@ -86,7 +96,8 @@ public class AssistantHistoryService {
 
     /**
      * 손님이 보낸 대화 표시 → 이어 묻는 대화. null 이면 새 대화(null). 모양이 아니면 {@code bad_conversation},
-     * 남의 것 · 없는 것은 같은 {@code unknown_conversation}, 닫혔으면 {@code ASSIST_013}(챗봇을 부르지 않는다).
+     * 남의 것 · 없는 것은 같은 {@code unknown_conversation}, 20턴이 찼으면 {@code ASSIST_013}(챗봇을 부르지 않는다).
+     * 챗봇 id 가 없거나 마지막 턴 뒤 {@link #AGENT_IDLE} 가 지났으면 돌려주는 {@link Thread#agentId()} 가 null 이다(다시 심는 길).
      */
     @Transactional(readOnly = true)
     public Thread resolve(Long userRowId, String publicId) {
@@ -98,10 +109,25 @@ public class AssistantHistoryService {
         }
         UserAssistantConversation found = conversations.findByPublicIdAndUserRowId(publicId, userRowId)
             .orElseThrow(() -> new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION));
-        if (found.closed() || found.getAgentConversationId() == null || found.getTurnCount() >= AGENT_TURNS) {
+        if (full(found)) {
             throw new BusinessException(DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
         }
-        return new Thread(found.getRowId(), found.getPublicId(), found.getAgentConversationId());
+        return new Thread(found.getRowId(), found.getPublicId(), liveAgentId(found));
+    }
+
+    /**
+     * 다시 심을 앞 턴 — 그 대화의 answered 턴 가운데 최근 {@link AgentContract#SEED_PAIRS_MAX} 개를 쿼리 한 번으로,
+     * 오래된 것부터. 질문은 DB 의 원문, 답은 저장된 글 그대로(거르지 않는다 — 챗봇이 다시 거른다).
+     */
+    @Transactional(readOnly = true)
+    public List<PastTurn> recentTurns(Thread thread) {
+        List<PastTurn> newestFirst = new ArrayList<>();
+        for (UserAssistantTurn t : turns.findByConversationRowIdAndOutcomeOrderByTurnNoDesc(thread.rowId(),
+                SEED_OUTCOME, PageRequest.of(0, AgentContract.SEED_PAIRS_MAX))) {
+            newestFirst.add(new PastTurn(t.getQuestion(), t.getAnswer()));
+        }
+        Collections.reverse(newestFirst);
+        return List.copyOf(newestFirst);
     }
 
     /** 새 대화의 표시를 미리 만든다 — 흘려보내기는 답 이벤트를 손님에게 쓰기 전에 표시가 있어야 한다(행은 그 뒤에). */
@@ -140,21 +166,17 @@ public class AssistantHistoryService {
             }
             conversation = found.get();
         }
-        if (conversation.getTurnCount() >= AGENT_TURNS) {
+        if (full(conversation)) {
             return "full";
+        }
+        if (thread != null && turn.agentId() != null) {
+            // 다시 심은 길이면 챗봇이 새 대화 id 를 줬다 — 같은 대화 행에 갈아 끼운다(평소 길이면 같은 값)
+            conversation.continueWith(turn.agentId());
         }
         int number = conversation.nextTurn(now);
         turns.save(UserAssistantTurn.of(conversation.getRowId(), number, turn.question(), turn.answer(),
             turn.outcome(), turn.language(), sourcesText(turn.sources()), now));
         return "kept";
-    }
-
-    /** 챗봇이 이 대화를 더 잇지 못한다고 했다 — 닫힌 것으로 표시한다(보기 · 지우기만 된다). */
-    @Transactional
-    public void close(Long userRowId, Thread thread) {
-        conversations.findById(thread.rowId())
-            .filter(c -> c.getUserRowId().equals(userRowId))
-            .ifPresent(UserAssistantConversation::close);
     }
 
     // ── 화면의 문 ──
@@ -164,7 +186,7 @@ public class AssistantHistoryService {
     public Page<Summary> list(Long userRowId, Pageable requested) {
         Pageable pageable = PageRequest.of(requested.getPageNumber(), requested.getPageSize(), NEWEST);
         return conversations.findByUserRowId(userRowId, pageable).map(c -> new Summary(
-            c.getPublicId(), c.getTitle(), c.getTurnCount(), c.getLastTurnAt(), c.closed()));
+            c.getPublicId(), c.getTitle(), c.getTurnCount(), c.getLastTurnAt(), full(c)));
     }
 
     /** 대화 하나 — 대화 한 번 + 턴 한 번. 남의 것 · 없는 것 · 모양이 아닌 것은 같은 {@code unknown_conversation}. */
@@ -176,10 +198,8 @@ public class AssistantHistoryService {
             .map(t -> new TurnView(t.getTurnNo(), t.getQuestion(), t.getAnswer(), t.getOutcome(), t.getAnswerLang(),
                 t.getAnsweredAt(), sourcesOf(t.getSources())))
             .toList();
-        boolean fresh = c.getLastTurnAt().isAfter(LocalDateTime.now(clock).minus(AGENT_IDLE));
-        boolean canContinue = !c.closed() && c.getAgentConversationId() != null && fresh
-            && c.getTurnCount() < AGENT_TURNS;
-        return new Detail(c.getPublicId(), c.getTitle(), c.closed(), canContinue, c.getLastTurnAt(), views);
+        boolean closed = full(c);
+        return new Detail(c.getPublicId(), c.getTitle(), closed, !closed, c.getLastTurnAt(), views);
     }
 
     /**
@@ -239,9 +259,15 @@ public class AssistantHistoryService {
         return conversations.findByPublicIdAndUserRowId(publicId, userRowId);
     }
 
+    /** 닫힘의 뜻 — 20턴이 찼다. 옛 {@code is_closed} 는 보지 않는다. */
+    private static boolean full(UserAssistantConversation c) {
+        return c.getTurnCount() >= AGENT_TURNS;
+    }
+
+    /** 챗봇 기억이 아직 살아 있을 수 있는 챗봇 id — 없거나 마지막 턴 뒤 {@link #AGENT_IDLE} 가 지났으면 null. */
     private String liveAgentId(UserAssistantConversation c) {
         boolean fresh = c.getLastTurnAt().isAfter(LocalDateTime.now(clock).minus(AGENT_IDLE));
-        return !c.closed() && fresh ? c.getAgentConversationId() : null;
+        return fresh ? c.getAgentConversationId() : null;
     }
 
     /** 근거 목록 → 저장할 JSON 배열 글(13-④-b). 비었으면 NULL(칸을 쓰지 않는다). 줄은 다시 본 셋 칸뿐이다. */

@@ -11,12 +11,24 @@ public class AssistantHistoryDto {
      *
      * @param rowId     대화 행 번호(밖으로 내보내지 않는다)
      * @param publicId  화면의 대화 표시
-     * @param agentId   챗봇이 만든 대화 id(백엔드만 쥔다)
+     * @param agentId   이어 물을 챗봇 대화 id(백엔드만 쥔다). {@code null} 이면 챗봇이 이 대화를 모를 것이다(id 가 없거나
+     *                  마지막 턴 뒤 30분이 지났다) — 중계는 DB 의 최근 턴을 {@code history} 로 다시 심어 새 챗봇 대화를 연다
      */
     public record Thread(Long rowId, String publicId, String agentId) {
         @Override
         public String toString() {
             return "Thread[hidden]";
+        }
+    }
+
+    /**
+     * 다시 심을 앞 턴 하나 — DB 의 질문 원문과 저장된 답 글 그대로(outcome 이 answered 인 턴만).
+     * {@code toString} 은 값을 내지 않는다.
+     */
+    public record PastTurn(String question, String answer) {
+        @Override
+        public String toString() {
+            return "PastTurn[hidden]";
         }
     }
 
@@ -36,7 +48,7 @@ public class AssistantHistoryDto {
         }
     }
 
-    /** 목록의 줄 하나. */
+    /** 목록의 줄 하나. {@code closed} 는 20턴이 찼다는 뜻이다. */
     public record Summary(String id, String title, int turnCount, LocalDateTime lastTurnAt, boolean closed) {
     }
 
@@ -48,8 +60,8 @@ public class AssistantHistoryDto {
     /**
      * 대화 하나(읽기).
      *
-     * @param canContinue 이어 물을 수 있어 보인다(닫히지 않음 · 마지막 턴 뒤 30분 안 · 20턴 안). 어림이다 — 챗봇이
-     *                    재시작했으면 묻는 순간 닫힘({@code ASSIST_013})이 될 수 있다
+     * @param closed      20턴이 찼다({@code canContinue} 의 반대 — 닫힘의 뜻은 20턴 하나다)
+     * @param canContinue 이어 물을 수 있다(20턴 안). 챗봇이 대화를 잊었어도(30분 · 재시작) 백엔드가 앞 턴을 다시 심어 잇는다
      */
     public record Detail(String id, String title, boolean closed, boolean canContinue, LocalDateTime lastTurnAt,
                          List<TurnView> turns) {

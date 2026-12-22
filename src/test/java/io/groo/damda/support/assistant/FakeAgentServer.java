@@ -48,6 +48,9 @@ public final class FakeAgentServer implements AutoCloseable {
         "{\"answer\":\"가짜 답\",\"outcome\":\"answered\",\"conversation\":\"" + "c".repeat(32) + "\"}");
     private volatile Reply deleteReply = new Reply(204, null, null);
     private volatile Reply streamRefusal;
+    /** 정해 둔 답보다 먼저 한 번씩 쓰는 답들(묻기 · 흘려보내기의 시작 전 거절) — 다 쓰면 평소 답으로. */
+    private final java.util.Queue<Reply> chatOnce = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final java.util.Queue<Reply> streamRefusalOnce = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private volatile List<Object> streamScript = List.of();
     private volatile Consumer<Seen> onChat = s -> { };
     private volatile long chatDelayMs;
@@ -80,6 +83,16 @@ public final class FakeAgentServer implements AutoCloseable {
 
     public void replyDelete(Reply reply) {
         this.deleteReply = reply;
+    }
+
+    /** 다음 묻기 한 번에만 쓸 답(여럿이면 차례로). */
+    public void replyChatOnce(Reply reply) {
+        chatOnce.add(reply);
+    }
+
+    /** 다음 흘려 묻기 한 번에만 쓸 시작 전 거절(그 뒤는 대본대로). */
+    public void refuseStreamOnce(Reply reply) {
+        streamRefusalOnce.add(reply);
     }
 
     public void delayChat(long ms) {
@@ -127,7 +140,8 @@ public final class FakeAgentServer implements AutoCloseable {
                 if (chatDelayMs > 0) {
                     Thread.sleep(chatDelayMs);
                 }
-                write(exchange, chatReply);
+                Reply once = chatOnce.poll();
+                write(exchange, once != null ? once : chatReply);
             } else if ("POST".equals(request.method()) && "/chat/stream".equals(path)) {
                 stream(exchange);
             } else if ("DELETE".equals(request.method()) && path.startsWith("/chat/")) {
@@ -145,7 +159,8 @@ public final class FakeAgentServer implements AutoCloseable {
     }
 
     private void stream(HttpExchange exchange) throws IOException, InterruptedException {
-        Reply refusal = streamRefusal;
+        Reply once = streamRefusalOnce.poll();
+        Reply refusal = once != null ? once : streamRefusal;
         if (refusal != null) {
             write(exchange, refusal);
             return;

@@ -25,8 +25,9 @@ import java.time.LocalDateTime;
  *   <li><b>대화 표시</b>({@code public_id}) — 화면이 쓰는 값. 무작위 24글자({@code [A-Za-z0-9_-]})이고 행 번호를 내보내지
  *       않는다. 챗봇이 만든 대화 id({@code agent_conversation_id}, 32글자)는 백엔드만 쥐고 어떤 응답에도 싣지 않는다.</li>
  *   <li><b>제목</b> — 첫 질문의 앞 40글자(코드가 자른다 · 줄바꿈은 빈칸 하나로). 이름 바꾸기 문은 없다.</li>
- *   <li><b>닫힘</b> — 챗봇이 그 대화를 더 잇지 못한다고 답했다({@code unknown_conversation} — 30분 · 재시작, 또는
- *       {@code conversation_full} — 20턴). 닫힌 대화는 보기 · 지우기만 된다.</li>
+ *   <li><b>닫힘</b> — 턴이 20개 찼다({@code turn_count}). 그 대화는 보기 · 지우기만 된다. 챗봇이 대화를 잊어도(30분 ·
+ *       재시작) 닫히지 않는다 — 백엔드가 앞 턴을 다시 심어 새 챗봇 대화로 잇고 {@link #continueWith} 로 id 를 갈아 끼운다
+ *       (2026-12-22).</li>
  *   <li>지우면(사람 · 90일 · 해지) 행째 지운다 — 그래서 {@code is_deleted} 가 없다(지운 대화의 글을 남기지 않는다).</li>
  * </ul>
  * 글(질문 · 답)은 {@link UserAssistantTurn} 에 있다. Lombok {@code @ToString} · {@code @Data} 를 달지 않는다.
@@ -71,6 +72,7 @@ public class UserAssistantConversation extends AuditingFieldsWithIp {
     @Column(name = "last_turn_at", nullable = false)
     private LocalDateTime lastTurnAt;
 
+    /** 읽지도 쓰지도 않는 옛 칸 — 칸 걷기(groo-sql 마이그레이션 + 이 매핑 삭제)는 운영 실행이 사용자 몫이라 뒤의 따로 PR(새 행은 N). */
     @Enumerated(EnumType.STRING)
     @Column(name = "is_closed", nullable = false, length = 1)
     private YNType isClosed;
@@ -107,11 +109,11 @@ public class UserAssistantConversation extends AuditingFieldsWithIp {
         return turnCount;
     }
 
-    public void close() {
-        this.isClosed = YNType.Y;
-    }
-
-    public boolean closed() {
-        return isClosed == YNType.Y;
+    /**
+     * 이어 묻는 챗봇 대화를 갈아 끼운다 — 다시 심은 길에서 챗봇이 새 id 를 돌려줬을 때(평소 길이면 같은 id).
+     * 대화 표시 · 턴 번호 · 턴 수는 그대로 이어진다.
+     */
+    public void continueWith(String agentConversationId) {
+        this.agentConversationId = agentConversationId;
     }
 }

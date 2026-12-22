@@ -72,7 +72,12 @@ class AgentContractTest {
         Map.entry("method_not_allowed", 405), Map.entry("too_slow", 408), Map.entry("too_large", 413),
         Map.entry("not_json", 415), Map.entry("too_many", 429), Map.entry("busy", 429),
         Map.entry("conversation_busy", 429), Map.entry("daily_calls", 429), Map.entry("daily_cost", 429),
-        Map.entry("server_error", 500), Map.entry("timeout", 504));
+        Map.entry("server_error", 500), Map.entry("timeout", 504), Map.entry("bad_history", 400));
+    /** 이어 묻기를 다시 심는 본문(2026-12-22 약속): 칸 · 쌍의 칸 · 쌍 수 · 이 길에서만의 본문 상한. */
+    static final Set<String> CHATBOT_SEED_FIELDS = Set.of("question", "history");
+    static final Set<String> CHATBOT_SEED_PAIR_FIELDS = Set.of("question", "answer");
+    static final int CHATBOT_SEED_PAIRS_MAX = 4;
+    static final int CHATBOT_SEED_BODY_MAX_BYTES = 48 * 1024;
 
     @Test
     @DisplayName("머리말 이름이 챗봇과 같다(대소문자 무시)")
@@ -171,6 +176,17 @@ class AgentContractTest {
         assertThat(AgentContract.BODY_FIELDS).isEqualTo(CHATBOT_TAKES);
         assertThat(AgentContract.OUTCOMES).isEqualTo(CHATBOT_OUTCOMES);
         assertThat(AgentContract.EVENTS).isEqualTo(CHATBOT_EVENTS);
+    }
+
+    @Test
+    @DisplayName("다시 심는 본문 — 칸 · 쌍의 칸 · 쌍 수 · 48KB 가 약속과 같고, 평소 길의 8KB 는 그대로 · bad_history 는 접는다")
+    void seedShapes() {
+        assertThat(AgentContract.SEED_FIELDS).isEqualTo(CHATBOT_SEED_FIELDS).doesNotContain("conversation");
+        assertThat(AgentContract.SEED_PAIR_FIELDS).isEqualTo(CHATBOT_SEED_PAIR_FIELDS);
+        assertThat(AgentContract.SEED_PAIRS_MAX).isEqualTo(CHATBOT_SEED_PAIRS_MAX);
+        assertThat(AgentContract.SEED_BODY_MAX_BYTES).isEqualTo(CHATBOT_SEED_BODY_MAX_BYTES);
+        assertThat(AgentContract.BODY_MAX_BYTES).isEqualTo(8 * 1024);
+        assertThat(AgentContract.FOLDED).contains("bad_history", "unknown_field");
     }
 
     @Test

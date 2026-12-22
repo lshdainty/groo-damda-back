@@ -5,6 +5,7 @@ import io.groo.core.time.UserClock;
 import io.groo.damda.assistant.client.AgentRelayClient;
 import io.groo.damda.assistant.client.AgentRelayClient.UpstreamStream;
 import io.groo.damda.assistant.config.AssistantProperties;
+import io.groo.damda.assistant.service.dto.AssistantHistoryDto.PastTurn;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Thread;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnRecord;
 import io.groo.damda.assistant.service.dto.AssistantServiceDto.RelayGrant;
@@ -438,28 +439,161 @@ class AssistantRelayServiceTest {
         assertThat(slots.inUse()).isZero();
     }
 
+    private static final List<PastTurn> PAST = List.of(new PastTurn("첫 질문", "첫 답"), new PastTurn("둘째 질문", "둘째 답"));
+    private static final String SEEDED = "{\"question\":\"q\",\"history\":[{\"question\":\"첫 질문\",\"answer\":\"첫 답\"},"
+        + "{\"question\":\"둘째 질문\",\"answer\":\"둘째 답\"}]}";
+
+    private List<String> askedBodies(int times) {
+        ArgumentCaptor<OutgoingCall> captor = ArgumentCaptor.forClass(OutgoingCall.class);
+        verify(client, org.mockito.Mockito.times(times)).ask(captor.capture(), any());
+        return captor.getAllValues().stream().map(c -> new String(c.body(), StandardCharsets.UTF_8)).toList();
+    }
+
     @Test
-    @DisplayName("저장된 대화를 챗봇이 더 잇지 못하면(unknown · full) 닫고 ASSIST_013 — 새 대화의 unknown 은 그대로")
-    void closesWhenTheAgentForgot() {
+    @DisplayName("챗봇이 모를 대화(id 없음 · 30분 지남 → agentId null)는 처음부터 다시 심는 길 — conversation 칸 없이 history · 새 id 로 저장")
+    void staleConversationIsSeededFromTheStart() {
+        Thread stale = new Thread(3L, SAVED_ID, null);
+        given(history.resolve(USER, SAVED_ID)).willReturn(stale);
+        given(history.recentTurns(stale)).willReturn(PAST);
+        String fresh = "f".repeat(32);
+        given(client.ask(any(), any())).willReturn(new ChatAnswer("답", "answered", fresh, List.of()));
+
+        ChatAnswer answer = sut.chat(access(), null, JSON, body("{\"question\":\"q\",\"conversation\":\"" + SAVED_ID + "\"}"));
+
+        assertThat(askedBodies(1)).containsExactly(SEEDED);
+        assertThat(answer.conversation()).isEqualTo(SAVED_ID);
+        ArgumentCaptor<TurnRecord> turn = ArgumentCaptor.forClass(TurnRecord.class);
+        verify(history).record(org.mockito.ArgumentMatchers.eq(USER), org.mockito.ArgumentMatchers.eq(stale),
+            org.mockito.ArgumentMatchers.eq(SAVED_ID), turn.capture());
+        assertThat(turn.getValue().agentId()).isEqualTo(fresh);
+    }
+
+    @Test
+    @DisplayName("다시 심을 쌍이 0이면 history 칸 없이 question 만 · 새 대화와 지금 길은 앞 턴을 읽지 않는다")
+    void noPairsMeansNoHistoryField() {
+        Thread stale = new Thread(3L, SAVED_ID, null);
+        given(history.resolve(USER, SAVED_ID)).willReturn(stale);
+        given(history.recentTurns(stale)).willReturn(List.of());
+
+        sut.chat(access(), null, JSON, body("{\"question\":\"q\",\"conversation\":\"" + SAVED_ID + "\"}"));
+        assertThat(askedBodies(1)).containsExactly("{\"question\":\"q\"}");
+
+        given(history.resolve(USER, "y".repeat(24))).willReturn(new Thread(4L, "y".repeat(24), AGENT_ID));
+        sut.chat(access(), null, JSON, body("{\"question\":\"q\",\"conversation\":\"" + "y".repeat(24) + "\"}"));
+        sut.chat(access(), null, JSON, body("{\"question\":\"q\"}"));
+        verify(history, org.mockito.Mockito.times(1)).recentTurns(any());
+    }
+
+    @Test
+    @DisplayName("지금 길에서 챗봇이 잊었으면(unknown · full) 닫지 않고 한 번만 다시 심어 보낸다 — 묻기 · 흘려보내기 둘 다")
+    void forgottenConversationIsReseededOnce() {
         Thread thread = new Thread(3L, SAVED_ID, AGENT_ID);
         given(history.resolve(USER, SAVED_ID)).willReturn(thread);
+        given(history.recentTurns(thread)).willReturn(PAST);
         String json = "{\"question\":\"q\",\"conversation\":\"" + SAVED_ID + "\"}";
+        String fresh = "f".repeat(32);
+        String current = "{\"question\":\"q\",\"conversation\":\"" + AGENT_ID + "\"}";
+        int round = 0;
         for (DeskErrorCode code : new DeskErrorCode[]{DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION,
                 DeskErrorCode.ASSISTANT_CONVERSATION_FULL}) {
-            willThrow(new BusinessException(code)).given(client).ask(any(), any());
-            assertCode(() -> sut.chat(access(), null, JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
-            willThrow(new BusinessException(code)).given(client).openStream(any(), any());
-            assertCode(() -> sut.openStream(access(), null, JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
-        }
-        verify(history, org.mockito.Mockito.times(4)).close(USER, thread);
-        assertThat(slots.inUse()).isZero();
+            round++;
+            given(client.ask(any(), any())).willThrow(new BusinessException(code))
+                .willReturn(new ChatAnswer("답", "answered", fresh, List.of()));
+            ChatAnswer answer = sut.chat(access(), null, JSON, body(json));
+            assertThat(answer.conversation()).isEqualTo(SAVED_ID);
+            assertThat(answer.answer()).isEqualTo("답");
 
-        willThrow(new IllegalStateException("x")).given(history).close(any(), any());
-        willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION)).given(client).ask(any(), any());
+            UpstreamStream upstream = new UpstreamStream(new ByteArrayInputStream(new byte[0]));
+            given(client.openStream(any(), any())).willThrow(new BusinessException(code)).willReturn(upstream);
+            try (AssistantRelayService.OpenedRelay opened = sut.openStream(access(), null, JSON, body(json))) {
+                assertThat(opened.upstream()).isSameAs(upstream);
+            }
+            ArgumentCaptor<OutgoingCall> streamed = ArgumentCaptor.forClass(OutgoingCall.class);
+            verify(client, org.mockito.Mockito.times(2 * round)).openStream(streamed.capture(), any());
+            assertThat(streamed.getAllValues().subList(2 * round - 2, 2 * round))
+                .extracting(c -> new String(c.body(), StandardCharsets.UTF_8)).containsExactly(current, SEEDED);
+        }
+        assertThat(askedBodies(4)).containsExactly(current, SEEDED, current, SEEDED);
+        assertThat(slots.inUse()).isZero();
+    }
+
+    @Test
+    @DisplayName("다시 보낸 것도 대화 오류면 ASSIST_013 — 챗봇은 두 번만 · 처음부터 다시 심은 것이 대화 오류면 한 번만")
+    void secondForgetIsClosed() {
+        Thread thread = new Thread(3L, SAVED_ID, AGENT_ID);
+        given(history.resolve(USER, SAVED_ID)).willReturn(thread);
+        given(history.recentTurns(any())).willReturn(PAST);
+        String json = "{\"question\":\"q\",\"conversation\":\"" + SAVED_ID + "\"}";
+        given(client.ask(any(), any())).willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION))
+            .willThrow(new BusinessException(DeskErrorCode.ASSISTANT_CONVERSATION_FULL));
         assertCode(() -> sut.chat(access(), null, JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+        verify(client, org.mockito.Mockito.times(2)).ask(any(), any());
+
+        willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION)).given(client).openStream(any(), any());
+        assertCode(() -> sut.openStream(access(), null, JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+        verify(client, org.mockito.Mockito.times(2)).openStream(any(), any());
+
+        Thread stale = new Thread(3L, SAVED_ID, null);
+        given(history.resolve(USER, SAVED_ID)).willReturn(stale);
+        willThrow(new BusinessException(DeskErrorCode.ASSISTANT_CONVERSATION_FULL)).given(client).ask(any(), any());
+        assertCode(() -> sut.chat(access(), null, JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+        verify(client, org.mockito.Mockito.times(3)).ask(any(), any());
+        assertThat(slots.inUse()).isZero();
+    }
+
+    @Test
+    @DisplayName("다시 보낸 뒤의 다른 거절은 그대로 · 새 대화의 unknown 은 그대로 · 그 밖의 거절은 다시 보내지 않는다")
+    void otherRefusalsPassThrough() {
+        Thread thread = new Thread(3L, SAVED_ID, AGENT_ID);
+        given(history.resolve(USER, SAVED_ID)).willReturn(thread);
+        given(history.recentTurns(thread)).willReturn(PAST);
+        String json = "{\"question\":\"q\",\"conversation\":\"" + SAVED_ID + "\"}";
+        given(client.ask(any(), any())).willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION))
+            .willThrow(new BusinessException(DeskErrorCode.ASSISTANT_DAILY_COST));
+        assertCode(() -> sut.chat(access(), null, JSON, body(json)), DeskErrorCode.ASSISTANT_DAILY_COST);
+
+        willThrow(new BusinessException(DeskErrorCode.ASSISTANT_CONVERSATION_BUSY)).given(client).ask(any(), any());
+        assertCode(() -> sut.chat(access(), null, JSON, body(json)), DeskErrorCode.ASSISTANT_CONVERSATION_BUSY);
+        verify(client, org.mockito.Mockito.times(3)).ask(any(), any());
 
         willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION)).given(client).ask(any(), any());
         assertCode(() -> sut.chat(access(), null, JSON, body("{\"question\":\"q\"}")), DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION);
+        verify(client, org.mockito.Mockito.times(4)).ask(any(), any());
+        assertThat(slots.inUse()).isZero();
+    }
+
+    @Test
+    @DisplayName("다시 심는 본문 — 오래된 것부터 · 4개 넘으면 최근 4 · 48KB 넘으면 오래된 쌍부터 뺀다 · 다 빠지면 question 만")
+    void seedBodyLimits() throws Exception {
+        tools.jackson.databind.ObjectMapper json = JsonMapper.builder().build();
+        List<PastTurn> six = new java.util.ArrayList<>();
+        for (int i = 1; i <= 6; i++) {
+            six.add(new PastTurn("q" + i, "a" + i));
+        }
+        tools.jackson.databind.JsonNode four = json.readTree(AssistantRelayService.seedBody("지금", six));
+        assertThat(four.get("question").asString()).isEqualTo("지금");
+        assertThat(four.has("conversation")).isFalse();
+        assertThat(four.get("history")).hasSize(4);
+        assertThat(four.get("history").get(0).get("question").asString()).isEqualTo("q3");
+        assertThat(four.get("history").get(3).get("answer").asString()).isEqualTo("a6");
+        assertThat(four.get("history").get(0).propertyNames()).containsExactlyInAnyOrder("question", "answer");
+
+        // 한글 답 하나가 5,000자(15,000바이트) — 넷이면 60KB 를 넘어 가장 오래된 쌍 하나가 빠진다
+        String big = "가".repeat(5_000);
+        List<PastTurn> heavy = List.of(new PastTurn("오래된", big), new PastTurn("둘", big), new PastTurn("셋", big),
+            new PastTurn("최근", big));
+        byte[] cut = AssistantRelayService.seedBody("지금", heavy);
+        assertThat(cut.length).isLessThanOrEqualTo(48 * 1024);
+        tools.jackson.databind.JsonNode three = json.readTree(cut);
+        assertThat(three.get("history")).hasSize(3);
+        assertThat(three.get("history").get(0).get("question").asString()).isEqualTo("둘");
+        assertThat(three.get("history").get(2).get("question").asString()).isEqualTo("최근");
+
+        // 쌍 하나가 혼자서도 넘으면 다 빠지고 question 만
+        byte[] none = AssistantRelayService.seedBody("지금", List.of(new PastTurn("q", "가".repeat(20_000))));
+        assertThat(new String(none, StandardCharsets.UTF_8)).isEqualTo("{\"question\":\"지금\"}");
+        assertThat(new String(AssistantRelayService.seedBody("지금", List.of()), StandardCharsets.UTF_8))
+            .isEqualTo("{\"question\":\"지금\"}");
     }
 
     @Test

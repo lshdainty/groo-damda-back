@@ -15,7 +15,7 @@ import java.math.BigDecimal;
  * @param dataToken 대리 표(120초)
  * @param modelKey  사용자 키(풀어 둔 것)
  * @param dailyCost 하루 상한(달러)
- * @param body      다시 지은 본문(question · conversation 만)
+ * @param body      다시 지은 본문(question · conversation, 또는 다시 심는 길의 question · history)
  */
 public record OutgoingCall(
     String callerId,
@@ -27,6 +27,11 @@ public record OutgoingCall(
     BigDecimal dailyCost,
     byte[] body
 ) {
+    /** 같은 머리말 재료에 본문만 바꾼 것 — 챗봇이 대화를 잊었을 때 다시 심는 본문으로 한 번 더 보낼 때. */
+    public OutgoingCall withBody(byte[] other) {
+        return new OutgoingCall(callerId, timezone, language, screen, dataToken, modelKey, dailyCost, other);
+    }
+
     @Override
     public String toString() {
         return "OutgoingCall[hidden]";

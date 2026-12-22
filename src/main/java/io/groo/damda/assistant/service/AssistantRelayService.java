@@ -6,6 +6,7 @@ import io.groo.damda.assistant.client.AgentContract;
 import io.groo.damda.assistant.client.AgentRelayClient;
 import io.groo.damda.assistant.client.AgentRelayClient.UpstreamStream;
 import io.groo.damda.assistant.config.AssistantProperties;
+import io.groo.damda.assistant.service.dto.AssistantHistoryDto.PastTurn;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.Thread;
 import io.groo.damda.assistant.service.dto.AssistantHistoryDto.TurnRecord;
 import io.groo.damda.assistant.service.dto.AssistantServiceDto.RelayGrant;
@@ -23,6 +24,7 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
@@ -31,8 +33,10 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Function;
 
 /**
  * 챗봇 중계(담다 챗봇 13-②) — 손님은 백엔드만 부르고, 백엔드가 확인한 뒤 안쪽 망의 챗봇을 부른다(사용자 결정 1).
@@ -47,7 +51,14 @@ import java.util.Locale;
  * id 로 바꿔 넘기고, 답의 {@code conversation} 도 백엔드의 것으로 바꿔 돌려준다(흘려보내기는 answer 이벤트를 허용 목록의
  * 네 칸으로 다시 짓는다 — 근거 목록 {@code sources} 는 다시 본 것, 13-④-b). 챗봇 ↔ 백엔드의 약속은 그대로다. 답이 온 턴은 {@link AssistantHistoryService} 가 적는다 — 한 번에 답하는
  * 문과 흘려보내기가 같은 {@link #keep} 을 지나고, 저장 실패는 답을 막지 않는다(예외 이름만 로그).
- * 챗봇이 저장된 대화를 더 잇지 못한다고 하면(unknown_conversation · conversation_full) 그 대화를 닫고 ASSIST_013.
+ *
+ * <p><b>이어 묻기를 다시 심는 길(2026-12-22)</b>: 챗봇의 대화 기억은 프로세스 안 · 30분이다. 이어 묻는 대화에 챗봇 id 가
+ * 없거나 마지막 턴 뒤 30분이 지났으면 처음부터 DB 의 최근 answered 턴(≤ 4쌍)을 {@code history} 로 실어 보낸다
+ * ({@link #seedBody} — {@code conversation} 칸 없음, 챗봇이 새 대화를 열고 새 id 를 준다). 아니면 지금 길({@code conversation}
+ * = 챗봇 id). 지금 길에서 챗봇이 그 대화를 더 잇지 못한다고 하면(unknown_conversation — 재배포 직후 · conversation_full —
+ * 챗봇 안쪽 셈이 먼저 찼다) 대화를 닫지 않고 그 자리에서 <b>한 번만</b> 다시 심는 길로 보낸다. 다시 보낸 것도 대화 오류면
+ * ASSIST_013. 흘려보내기는 손님에게 한 바이트도 나가기 전(시작 전 거절)에만 다시 보낸다. 사람에게 보이는 닫힘은 백엔드의
+ * 20턴 하나다.
  *
  * <p><b>대리 표로 대리 표를 만들 수 없다</b> — 이 문들은 access 토큰만 받는다(임베드 · 대리 표 · API 토큰 거절).
  *
@@ -108,7 +119,7 @@ public class AssistantRelayService {
         acquire(userRowId);
         ChatAnswer answer;
         try {
-            answer = closingOn(prepared, () -> client.ask(prepared.call(), () -> markRejected(userRowId)));
+            answer = continuing(prepared, call -> client.ask(call, () -> markRejected(userRowId)));
         } finally {
             slots.release(userRowId);
         }
@@ -123,8 +134,8 @@ public class AssistantRelayService {
         Long userRowId = principal.userRowId();
         acquire(userRowId);
         try {
-            UpstreamStream upstream = closingOn(prepared,
-                () -> client.openStream(prepared.call(), () -> markRejected(userRowId)));
+            UpstreamStream upstream = continuing(prepared,
+                call -> client.openStream(call, () -> markRejected(userRowId)));
             return new OpenedRelay(upstream, prepared, clock.instant().plus(properties.getRequestTimeout()));
         } catch (RuntimeException e) {
             slots.release(userRowId);
@@ -186,7 +197,7 @@ public class AssistantRelayService {
      * {@code toString} 은 값을 내지 않는다(질문 · 대화 표시가 로그에 실리지 않게).
      */
     record Prepared(OutgoingCall call, Long userRowId, String question, Thread thread, String publicId,
-                    String language) {
+                    String language, boolean seeded) {
         @Override
         public String toString() {
             return "Prepared[hidden]";
@@ -221,26 +232,46 @@ public class AssistantRelayService {
             tokens.createAgentToken(principal),
             grant.key(),
             grant.dailyCostLimit(),
-            agentBody(parsed.question(), thread == null ? null : thread.agentId()));
-        return new Prepared(call, userRowId, parsed.question(), thread, publicId, language);
+            // 새 대화 · 지금 길(챗봇 id) · 다시 심는 길(챗봇이 모를 대화) 가운데 하나
+            thread == null || thread.agentId() != null
+                ? agentBody(parsed.question(), thread == null ? null : thread.agentId())
+                : seedBody(parsed.question(), history.recentTurns(thread)));
+        boolean seeded = thread != null && thread.agentId() == null;
+        return new Prepared(call, userRowId, parsed.question(), thread, publicId, language, seeded);
     }
 
-    /** 챗봇의 거절 가운데 "그 대화를 더 잇지 못한다" 를 닫힘으로 바꾼다(저장된 대화일 때만). */
-    private <T> T closingOn(Prepared prepared, java.util.function.Supplier<T> call) {
+    /**
+     * 챗봇을 부른다. 저장된 대화를 지금 길로 보냈는데 챗봇이 "그 대화를 더 잇지 못한다"(unknown_conversation ·
+     * conversation_full)고 하면 대화를 닫지 않고 한 번만 다시 심는 길로 보낸다. 다시 심은 것(처음부터든 다시 보낸 것이든)도
+     * 대화 오류면 ASSIST_013. 새 대화의 거절 · 그 밖의 코드는 그대로.
+     */
+    private <T> T continuing(Prepared prepared, Function<OutgoingCall, T> call) {
         try {
-            return call.get();
+            return call.apply(prepared.call());
         } catch (BusinessException e) {
-            if (prepared.thread() != null && (e.getErrorCode() == DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION
-                    || e.getErrorCode() == DeskErrorCode.ASSISTANT_CONVERSATION_FULL)) {
-                try {
-                    history.close(prepared.userRowId(), prepared.thread());
-                } catch (RuntimeException closeFailed) {
-                    log.error("대화를 닫힘으로 적지 못했다: {}", closeFailed.getClass().getSimpleName());
-                }
+            if (prepared.thread() == null || !forgotten(e)) {
+                throw e;
+            }
+            if (prepared.seeded()) {
+                throw new BusinessException(DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+            }
+        }
+        log.info("챗봇이 이어 묻는 대화를 잊어 앞 턴을 다시 심어 보낸다");
+        OutgoingCall again = prepared.call().withBody(seedBody(prepared.question(), history.recentTurns(prepared.thread())));
+        try {
+            return call.apply(again);
+        } catch (BusinessException e) {
+            if (forgotten(e)) {
                 throw new BusinessException(DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
             }
             throw e;
         }
+    }
+
+    /** 챗봇이 그 대화를 더 잇지 못한다는 거절인가. */
+    private static boolean forgotten(BusinessException e) {
+        return e.getErrorCode() == DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION
+            || e.getErrorCode() == DeskErrorCode.ASSISTANT_CONVERSATION_FULL;
     }
 
     /**
@@ -412,6 +443,31 @@ public class AssistantRelayService {
             out.put("conversation", agentConversationId);
         }
         return STRICT.writeValueAsBytes(out);
+    }
+
+    /**
+     * 다시 심는 본문 — {@code {"question": 글, "history": [{"question": 글, "answer": 글}, …]}}, {@code conversation} 칸 없음.
+     * {@code past} 는 오래된 것부터(많아야 {@link AgentContract#SEED_PAIRS_MAX} 개 — 넘으면 최근 것만). 직렬화한 본문이
+     * {@link AgentContract#SEED_BODY_MAX_BYTES} 를 넘으면 오래된 쌍부터 뺀다. 쌍이 하나도 남지 않으면 {@code history} 칸
+     * 없이 {@code question} 만(새 챗봇 대화). 쌍의 글은 거르지 않는다(챗봇이 다시 거른다).
+     */
+    static byte[] seedBody(String question, List<PastTurn> past) {
+        List<PastTurn> kept = new ArrayList<>(
+            past.subList(Math.max(0, past.size() - AgentContract.SEED_PAIRS_MAX), past.size()));
+        while (!kept.isEmpty()) {
+            ObjectNode out = STRICT.createObjectNode();
+            out.put("question", question);
+            ArrayNode pairs = out.putArray("history");
+            for (PastTurn turn : kept) {
+                pairs.addObject().put("question", turn.question()).put("answer", turn.answer());
+            }
+            byte[] bytes = STRICT.writeValueAsBytes(out);
+            if (bytes.length <= AgentContract.SEED_BODY_MAX_BYTES) {
+                return bytes;
+            }
+            kept.remove(0);
+        }
+        return agentBody(question, null);
     }
 
     /** {@code application/json} (+ {@code charset=utf-8} 만). */
