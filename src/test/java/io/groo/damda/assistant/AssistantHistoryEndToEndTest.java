@@ -104,7 +104,7 @@ class AssistantHistoryEndToEndTest {
 
     private final HttpClient http = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();
     private final JsonMapper json = JsonMapper.builder().build();
-    private final List<String> responses = new ArrayList<>();
+    private final List<String> responses = java.util.Collections.synchronizedList(new ArrayList<>());
     private ListAppender<ILoggingEvent> logs;
     private Level savedLevel;
     private String alice;
@@ -293,6 +293,45 @@ class AssistantHistoryEndToEndTest {
         assertThat(allLogs()).doesNotContain("MARK", AGENT_ID, NEW_AGENT_ID, id,
             "/api/v1/assistant/conversations |", "/api/v1/assistant/chat |");
         assertThat(slots.inUse()).isZero();
+    }
+
+    @Test
+    @DisplayName("같은 묵은 대화에 겹친 둘 — 둘째는 conversation_busy(챗봇 호출 1번) · 끝난 뒤에는 다시 이어진다")
+    void overlappingRequestsOnOneConversation() throws Exception {
+        AGENT.replyChat(FakeAgentServer.Reply.json(200, answerJson("answered")));
+        String id = data(send("POST", "/api/v1/assistant/chat",
+            json.writeValueAsString(Map.of("question", QUESTION)), alice)).get("conversation").asString();
+        jdbc.update("update user_assistant_conversation set last_turn_at = ? where public_id = ?",
+            java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusHours(1), id);
+
+        java.util.concurrent.CountDownLatch inside = new java.util.concurrent.CountDownLatch(1);
+        AGENT.onChat(seen -> inside.countDown());
+        AGENT.delayChat(1_500);
+        int seenBefore = AGENT.seen().size();
+        String body = json.writeValueAsString(Map.of("question", "겹침", "conversation", id));
+        java.util.concurrent.CompletableFuture<HttpResponse<String>> first =
+            java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try {
+                    return send("POST", "/api/v1/assistant/chat", body, alice);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+        try {
+            assertThat(inside.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            HttpResponse<String> second = send("POST", "/api/v1/assistant/chat", body, alice);
+            assertThat(second.statusCode()).isEqualTo(429);
+            assertThat(json.readTree(second.body()).get("code").asString()).isEqualTo("conversation_busy");
+            assertThat(first.get(20, java.util.concurrent.TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        } finally {
+            AGENT.delayChat(0);
+            AGENT.onChat(seen -> { });
+        }
+        assertThat(AGENT.seen()).hasSize(seenBefore + 1);
+        assertThat(slots.inUse()).isZero();
+        assertThat(slots.conversationsInUse()).isZero();
+        assertThat(send("POST", "/api/v1/assistant/chat", body, alice).statusCode()).isEqualTo(200);
+        assertThat(data(send("GET", "/api/v1/assistant/conversations/" + id, null, alice)).get("turns")).hasSize(3);
     }
 
     @Test

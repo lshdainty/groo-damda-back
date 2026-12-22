@@ -596,6 +596,140 @@ class AssistantRelayServiceTest {
             .isEqualTo("{\"question\":\"지금\"}");
     }
 
+    private static String asking(String publicId) {
+        return "{\"question\":\"q\",\"conversation\":\"" + publicId + "\"}";
+    }
+
+    private static UpstreamStream upstreamOf(String text) {
+        return new UpstreamStream(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    @DisplayName("같은 대화에 겹친 둘 — 둘째는 conversation_busy · 챗봇 호출 1번 · 다른 대화와 새 대화는 지나간다 · 닫으면 다시 물을 수 있다")
+    void oneRelayPerConversation() {
+        properties.setMaxRelaysPerUser(5);
+        Thread thread = new Thread(3L, SAVED_ID, AGENT_ID);
+        given(history.resolve(USER, SAVED_ID)).willReturn(thread);
+        given(history.resolve(USER, "y".repeat(24))).willReturn(new Thread(4L, "y".repeat(24), "b".repeat(32)));
+        given(client.openStream(any(), any())).willReturn(upstreamOf(""));
+
+        AssistantRelayService.OpenedRelay first = sut.openStream(access(), null, JSON, body(asking(SAVED_ID)));
+        assertCode(() -> sut.chat(access(), null, JSON, body(asking(SAVED_ID))), DeskErrorCode.ASSISTANT_CONVERSATION_BUSY);
+        assertCode(() -> sut.openStream(access(), null, JSON, body(asking(SAVED_ID))), DeskErrorCode.ASSISTANT_CONVERSATION_BUSY);
+        verify(client, never()).ask(any(), any());
+        verify(client, org.mockito.Mockito.times(1)).openStream(any(), any());
+        // 대화 자리를 못 잡으면 사람당 자리도 남지 않는다
+        assertThat(slots.inUseBy(USER)).isEqualTo(1);
+
+        sut.chat(access(), null, JSON, body(asking("y".repeat(24)))); // 다른 대화
+        sut.chat(access(), null, JSON, body("{\"question\":\"q\"}")); // 새 대화
+        verify(client, org.mockito.Mockito.times(2)).ask(any(), any());
+        assertThat(slots.conversationsInUse()).isEqualTo(1);
+
+        first.close();
+        assertThat(slots.conversationsInUse()).isZero();
+        assertThat(slots.inUse()).isZero();
+        sut.chat(access(), null, JSON, body(asking(SAVED_ID)));
+        verify(client, org.mockito.Mockito.times(3)).ask(any(), any());
+    }
+
+    @Test
+    @DisplayName("다시 심는 길(챗봇 id 없음)도 같은 대화는 하나씩 — 둘째는 busy 이고 앞 턴은 읽지만 챗봇은 부르지 않는다")
+    void oneRelayPerConversationWhenSeeding() {
+        properties.setMaxRelaysPerUser(5);
+        Thread stale = new Thread(3L, SAVED_ID, null);
+        given(history.resolve(USER, SAVED_ID)).willReturn(stale);
+        given(history.recentTurns(stale)).willReturn(PAST);
+        given(client.openStream(any(), any())).willReturn(upstreamOf(""));
+
+        try (AssistantRelayService.OpenedRelay first = sut.openStream(access(), null, JSON, body(asking(SAVED_ID)))) {
+            assertCode(() -> sut.chat(access(), null, JSON, body(asking(SAVED_ID))), DeskErrorCode.ASSISTANT_CONVERSATION_BUSY);
+            verify(client, never()).ask(any(), any());
+            assertThat(first).isNotNull();
+        }
+        assertThat(slots.conversationsInUse()).isZero();
+        sut.chat(access(), null, JSON, body(asking(SAVED_ID)));
+        assertThat(askedBodies(1)).containsExactly(SEEDED);
+        assertThat(slots.inUse()).isZero();
+    }
+
+    @Test
+    @DisplayName("대화 자리는 끝나는 모든 길에서 풀린다 — 답 · 오류 · 다시 보낸 뒤 오류 · 흘려보내기 시작 전 실패 · 끝 · 끊김 · 시간 초과")
+    void conversationSlotIsReleasedOnEveryEnd() {
+        Thread thread = new Thread(3L, SAVED_ID, AGENT_ID);
+        given(history.resolve(USER, SAVED_ID)).willReturn(thread);
+        given(history.recentTurns(thread)).willReturn(PAST);
+        Runnable free = () -> {
+            assertThat(slots.conversationsInUse()).isZero();
+            assertThat(slots.inUse()).isZero();
+        };
+
+        // 한 번에 답하는 문 — 답
+        sut.chat(access(), null, JSON, body(asking(SAVED_ID)));
+        free.run();
+        // 오류
+        willThrow(new BusinessException(DeskErrorCode.ASSISTANT_RELAY_FAILED)).given(client).ask(any(), any());
+        assertCode(() -> sut.chat(access(), null, JSON, body(asking(SAVED_ID))), DeskErrorCode.ASSISTANT_RELAY_FAILED);
+        free.run();
+        // 다시 보낸 것도 잊음 → ASSIST_013
+        willThrow(new BusinessException(DeskErrorCode.ASSISTANT_UNKNOWN_CONVERSATION)).given(client).ask(any(), any());
+        assertCode(() -> sut.chat(access(), null, JSON, body(asking(SAVED_ID))), DeskErrorCode.ASSISTANT_CONVERSATION_CLOSED);
+        free.run();
+
+        // 흘려보내기 — 시작 전 실패
+        willThrow(new BusinessException(DeskErrorCode.ASSISTANT_DAILY_COST)).given(client).openStream(any(), any());
+        assertCode(() -> sut.openStream(access(), null, JSON, body(asking(SAVED_ID))), DeskErrorCode.ASSISTANT_DAILY_COST);
+        free.run();
+        // 끝까지
+        org.mockito.Mockito.reset(client);
+        given(client.openStream(any(), any())).willReturn(upstreamOf(STREAM));
+        AssistantRelayService.OpenedRelay done = sut.openStream(access(), null, JSON, body(asking(SAVED_ID)));
+        assertThat(slots.conversationsInUse()).isEqualTo(1);
+        assertThat(sut.pump(done, new ByteArrayOutputStream())).isEqualTo(SseRelay.End.FINISHED);
+        free.run();
+        // 손님이 끊음
+        given(client.openStream(any(), any())).willReturn(upstreamOf(STREAM));
+        AssistantRelayService.OpenedRelay gone = sut.openStream(access(), null, JSON, body(asking(SAVED_ID)));
+        java.io.OutputStream broken = new java.io.OutputStream() {
+            @Override
+            public void write(int b) throws java.io.IOException {
+                throw new java.io.IOException("gone");
+            }
+        };
+        assertThat(sut.pump(gone, broken)).isEqualTo(SseRelay.End.CLIENT_GONE);
+        free.run();
+        // 시간 초과
+        properties.setRequestTimeout(java.time.Duration.ZERO);
+        given(client.openStream(any(), any())).willReturn(upstreamOf(STREAM));
+        AssistantRelayService.OpenedRelay late = sut.openStream(access(), null, JSON, body(asking(SAVED_ID)));
+        assertThat(sut.pump(late, new ByteArrayOutputStream())).isEqualTo(SseRelay.End.DEADLINE);
+        free.run();
+        // 열었지만 흘리지 못하고 닫음(컨트롤러의 try-with-resources) — 두 번 닫아도 한 번
+        given(client.openStream(any(), any())).willReturn(upstreamOf(STREAM));
+        AssistantRelayService.OpenedRelay closedOnly = sut.openStream(access(), null, JSON, body(asking(SAVED_ID)));
+        closedOnly.close();
+        closedOnly.close();
+        free.run();
+    }
+
+    @Test
+    @DisplayName("사람당 자리를 못 잡으면(ASSIST_011) 대화 자리를 잡지 않는다")
+    void userSlotFirst() {
+        properties.setMaxRelaysPerUser(1);
+        given(history.resolve(USER, SAVED_ID)).willReturn(new Thread(3L, SAVED_ID, AGENT_ID));
+        given(history.resolve(USER, "y".repeat(24))).willReturn(new Thread(4L, "y".repeat(24), AGENT_ID));
+        given(client.openStream(any(), any())).willReturn(upstreamOf(""));
+
+        try (AssistantRelayService.OpenedRelay held = sut.openStream(access(), null, JSON, body(asking("y".repeat(24))))) {
+            assertCode(() -> sut.chat(access(), null, JSON, body(asking(SAVED_ID))), DeskErrorCode.ASSISTANT_TOO_MANY_RELAYS);
+            assertThat(slots.conversationsInUse()).isEqualTo(1);
+            assertThat(held).isNotNull();
+        }
+        assertThat(slots.conversationsInUse()).isZero();
+        sut.chat(access(), null, JSON, body(asking(SAVED_ID)));
+        assertThat(slots.inUse()).isZero();
+    }
+
     @Test
     @DisplayName("지우기 — 백엔드 행을 지우고, 살아 있는 챗봇 기억만 지운다 · 챗봇이 죽어 있어도 된다 · 스위치 · 키는 보지 않는다")
     void deleteConversation() {

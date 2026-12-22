@@ -44,7 +44,7 @@ import java.util.function.Function;
  * <p><b>중계 전에 차례로</b>(각각 닫힌 코드 하나): 로그인(필터 — 그리고 여기서 세션이 있는 access 토큰만) →
  * 기능 켜짐(ASSIST_001) → 게이트(ASSIST_002) → 사람의 스위치와 동의(ASSIST_003) → 동의의 판(ASSIST_012) → 키 있음
  * (key_missing · 거절된 키는 key_invalid) → 본문 모양(not_json · too_large · bad_json · unknown_field · bad_question ·
- * bad_conversation) → 이어 묻는 대화(unknown_conversation · 닫힘 ASSIST_013) → 동시 자리(ASSIST_011). 그 뒤에야 대리
+ * bad_conversation) → 이어 묻는 대화(unknown_conversation · 닫힘 ASSIST_013) → 동시 자리(ASSIST_011) → 같은 대화의 자리(conversation_busy). 그 뒤에야 대리
  * 표를 만들고 키를 풀어 챗봇을 부른다.
  *
  * <p><b>대화 이력(13-④-h)</b>: 손님 ↔ 백엔드의 {@code conversation} 은 백엔드의 대화 표시다. 백엔드가 그것을 챗봇의 대화
@@ -116,12 +116,12 @@ public class AssistantRelayService {
     public ChatAnswer chat(JwtClaimsPrincipal principal, String screen, String contentType, InputStream body) {
         Prepared prepared = prepare(principal, screen, contentType, body);
         Long userRowId = principal.userRowId();
-        acquire(userRowId);
+        acquire(prepared);
         ChatAnswer answer;
         try {
             answer = continuing(prepared, call -> client.ask(call, () -> markRejected(userRowId)));
         } finally {
-            slots.release(userRowId);
+            release(prepared);
         }
         String publicId = prepared.publicId();
         keep(prepared, answer.answer(), answer.outcome(), answer.conversation(), answer.sources());
@@ -132,13 +132,13 @@ public class AssistantRelayService {
     public OpenedRelay openStream(JwtClaimsPrincipal principal, String screen, String contentType, InputStream body) {
         Prepared prepared = prepare(principal, screen, contentType, body);
         Long userRowId = principal.userRowId();
-        acquire(userRowId);
+        acquire(prepared);
         try {
             UpstreamStream upstream = continuing(prepared,
                 call -> client.openStream(call, () -> markRejected(userRowId)));
             return new OpenedRelay(upstream, prepared, clock.instant().plus(properties.getRequestTimeout()));
         } catch (RuntimeException e) {
-            slots.release(userRowId);
+            release(prepared);
             throw e;
         }
     }
@@ -367,9 +367,29 @@ public class AssistantRelayService {
         }
     }
 
-    private void acquire(Long userRowId) {
+    /**
+     * 자리를 잡는다 — 사람당 · 전체(ASSIST_011), 그다음 이어 묻는 대화면 그 대화 행(conversation_busy). 대화 자리를 못 잡으면
+     * 잡은 사람당 자리를 돌려준다(어느 쪽도 남지 않는다). 잡았으면 반드시 {@link #release} 한다.
+     */
+    private void acquire(Prepared prepared) {
+        Long userRowId = prepared.userRowId();
         if (!slots.tryAcquire(userRowId)) {
             throw new BusinessException(DeskErrorCode.ASSISTANT_TOO_MANY_RELAYS);
+        }
+        if (prepared.thread() != null && !slots.tryHoldConversation(prepared.thread().rowId())) {
+            slots.release(userRowId);
+            throw new BusinessException(DeskErrorCode.ASSISTANT_CONVERSATION_BUSY);
+        }
+    }
+
+    /** {@link #acquire} 로 잡은 자리를 돌려준다 — 한 번에 답하는 문의 끝 · 흘려보내기의 시작 전 실패 · 흘려보내기 닫기가 모두 여기로. */
+    private void release(Prepared prepared) {
+        try {
+            if (prepared.thread() != null) {
+                slots.releaseConversation(prepared.thread().rowId());
+            }
+        } finally {
+            slots.release(prepared.userRowId());
         }
     }
 
@@ -526,7 +546,7 @@ public class AssistantRelayService {
             try {
                 upstream.close();
             } finally {
-                slots.release(prepared.userRowId());
+                release(prepared);
             }
         }
     }
