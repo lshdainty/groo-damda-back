@@ -88,6 +88,18 @@ class MessageToneTest {
         assertThat(offenders).as("영어 번들에 한국어가 샜다").isEmpty();
     }
 
+    @Test
+    @DisplayName("'거래 일시' 는 띄어 쓴다 — 매수 · 매도 폼의 칸 이름과 같은 말이다")
+    void tradeDateTimeIsSpaced() throws IOException {
+        List<String> offenders = new ArrayList<>();
+        for (String line : Files.readAllLines(MESSAGE_DIR.resolve("messages_ko.properties"), StandardCharsets.UTF_8)) {
+            String value = valueOf(line);
+            if (value != null && value.contains("거래일시")) offenders.add(line);
+        }
+
+        assertThat(offenders).as("'거래일시' 붙임이 남았다 — '거래 일시' 로 띄어 쓴다").isEmpty();
+    }
+
     /** 주석·빈 줄은 검사 대상이 아니다. 값이 아니면 null. */
     private static String valueOf(String line) {
         String t = line.strip();
