@@ -266,7 +266,7 @@ class TradeBeforeAssetCreatedTest {
         void koreanMessage() {
             assertThatThrownBy(() -> sut.createTrade(trade(TradeType.BUY, "1", 151_000L, today(10, 0))))
                 .hasMessage("이 자산은 2026-12-03 19:13에 만들었어요. 그보다 이른 매매는 적을 수 없으니 "
-                    + "거래일시를 2026-12-03 19:13 이후로 골라주세요");
+                    + "거래 일시를 2026-12-03 19:13 이후로 골라주세요");
         }
     }
 
