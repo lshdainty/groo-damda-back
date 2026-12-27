@@ -2,8 +2,10 @@ package io.groo.damda.stock.service;
 
 import io.groo.damda.stock.repository.StockMasterSourceRepository;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult;
+import io.groo.damda.stock.service.dto.StockMasterDeriveResult.MarketResult;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.StockMarket;
+import io.groo.damda.stock.type.StockMasterSyncMarketStatus;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -56,6 +58,7 @@ public class StockMasterDeriver {
         int unchanged = 0;
         int ignored = plan.ignored().size();
         int failed = 0;
+        List<MarketResult> markets = new ArrayList<>();
         for (StockMarket market : StockMarket.values()) {
             if (!market.isFileSourced()) {
                 continue;
@@ -63,6 +66,7 @@ public class StockMasterDeriver {
             List<ListingPlanner.Listing> listings = plan.listingsOf(market);
             if (listings.isEmpty()) {
                 log.warn("종목 마스터 파생 - 활성 원천이 없는 시장은 건너뛴다: market={}", market);
+                markets.add(MarketResult.skippedEmpty(market));
                 continue;
             }
             try {
@@ -72,14 +76,20 @@ public class StockMasterDeriver {
                 deactivated += outcome.deactivated();
                 unchanged += outcome.unchanged();
                 ignored += outcome.ignoredSources();
-                if (outcome.inserted() > 0 || outcome.updated() > 0 || outcome.deactivated() > 0) {
+                boolean changed = outcome.inserted() > 0 || outcome.updated() > 0 || outcome.deactivated() > 0;
+                if (changed) {
                     log.info("종목 마스터 파생 변경: market={}, 추가={}, 수정={}, 비활성={}, 원천대사갱신={}",
                         market, outcome.inserted(), outcome.updated(), outcome.deactivated(), outcome.sourcesUpdated());
                 }
+                markets.add(new MarketResult(market,
+                    changed ? StockMasterSyncMarketStatus.APPLIED : StockMasterSyncMarketStatus.UNCHANGED,
+                    outcome.activeBefore(), outcome.inserted(), outcome.updated(), outcome.deactivated(),
+                    outcome.sourcesUpdated(), null));
             } catch (RuntimeException e) {
                 // 한 시장의 오류가 나머지 시장까지 막지 않게 삼킨다.
                 log.error("종목 마스터 파생 중 오류: market={}", market, e);
                 failed++;
+                markets.add(MarketResult.failed(market, describe(e)));
             }
         }
         try {
@@ -88,11 +98,16 @@ public class StockMasterDeriver {
             log.error("종목 원천 IGNORED 기록 실패", e);
         }
 
-        StockMasterDeriveResult result =
-            new StockMasterDeriveResult(false, inserted, updated, deactivated, unchanged, ignored, failed);
+        StockMasterDeriveResult result = new StockMasterDeriveResult(false, facts.size(), inserted, updated,
+            deactivated, unchanged, ignored, failed, List.copyOf(markets));
         log.info("종목 마스터 파생 완료 — 원천={}건, 추가={}, 수정={}, 비활성={}, 그대로={}, 묶지못한원천={}, 실패시장={}",
             facts.size(), inserted, updated, deactivated, unchanged, ignored, failed);
         return result;
+    }
+
+    /** 회차 기록용 실패 사유 — 메시지가 없는 예외는 타입 이름으로. */
+    static String describe(RuntimeException e) {
+        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
 
     /**

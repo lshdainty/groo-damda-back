@@ -19,10 +19,12 @@ import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.repository.StockMasterSourceQueryDslRepository;
 import io.groo.damda.stock.repository.StockMasterSourceRepository;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult;
+import io.groo.damda.stock.service.dto.StockMasterDeriveResult.MarketResult;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.SourceMatchStatus;
 import io.groo.damda.stock.type.StockMarket;
+import io.groo.damda.stock.type.StockMasterSyncMarketStatus;
 import io.groo.damda.stock.type.StockSecurityType;
 import io.groo.damda.support.stock.StockMasterFixtures;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +40,7 @@ import org.springframework.test.context.ActiveProfiles;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -100,7 +103,7 @@ class StockMasterDeriverTest {
     /** 픽스처 파일을 전부 원천으로 적재한다. {@code extraNh} 는 나무 해외 파일에 덧붙인다. */
     private void loadSources(SourceRecord... extraNh) {
         FIXTURES.forEach((file, name) -> {
-            List<SourceRecord> sources = new java.util.ArrayList<>(parsers.parse(file, fixture(name)));
+            List<SourceRecord> sources = new java.util.ArrayList<>(parsers.parse(file, fixture(name)).records());
             if (file == MasterFile.NH_OVERSEAS) {
                 sources.addAll(List.of(extraNh));
             }
@@ -139,6 +142,10 @@ class StockMasterDeriverTest {
         return result;
     }
 
+    private static MarketResult marketResult(StockMasterDeriveResult result, StockMarket market) {
+        return result.markets().stream().filter(m -> m.market() == market).findFirst().orElseThrow();
+    }
+
     @Test
     @DisplayName("원천이 비면 아무것도 하지 않는다")
     void skipsWithoutSources() {
@@ -148,6 +155,8 @@ class StockMasterDeriverTest {
         StockMasterDeriveResult result = derive();
 
         assertThat(result.skipped()).isTrue();
+        assertThat(result.sourceCount()).isZero();
+        assertThat(result.markets()).isEmpty();
         assertThat(master(StockMarket.US, "KEEP").isActive()).isTrue();
         assertThat(kept.getRowId()).isNotNull();
     }
@@ -258,12 +267,31 @@ class StockMasterDeriverTest {
         assertThat(source(MasterFile.KIS_NAS, "AAPL").getMatchStatus()).isEqualTo(SourceMatchStatus.MATCHED);
         assertThat(gone.getRowId()).isNotNull();
 
+        // 시장 결과 — 파일 출처 시장마다 한 줄(변경 없는 · 빈 시장 포함), KRX 금시장은 없다
+        assertThat(result.sourceCount()).isPositive();
+        assertThat(result.markets()).extracting(MarketResult::market)
+            .containsExactlyInAnyOrder(Arrays.stream(StockMarket.values()).filter(StockMarket::isFileSourced)
+                .toArray(StockMarket[]::new));
+        MarketResult us = marketResult(result, StockMarket.US);
+        assertThat(us.status()).isEqualTo(StockMasterSyncMarketStatus.APPLIED);
+        assertThat(us.activeBefore()).isEqualTo(3);       // AAPL · GONE · SPY — 금시장은 다른 시장
+        assertThat(us.deactivated()).isEqualTo(1);
+        assertThat(us.updated()).isEqualTo(2);            // AAPL · SPY
+        assertThat(us.rematched()).isPositive();
+        assertThat(result.markets()).filteredOn(m -> m.status() == StockMasterSyncMarketStatus.SKIPPED_EMPTY)
+            .allSatisfy(m -> assertThat(m.activeBefore()).isNull());
+
         // 두 번째 — 바뀐 게 없으면 손대지 않는다. 만든 행을 가리키는 CREATED 는 지킨다
         StockMasterDeriveResult again = derive();
 
         assertThat(again.inserted()).isZero();
         assertThat(again.updated()).isZero();
         assertThat(again.deactivated()).isZero();
+        assertThat(again.markets()).extracting(MarketResult::status)
+            .containsOnly(StockMasterSyncMarketStatus.UNCHANGED, StockMasterSyncMarketStatus.SKIPPED_EMPTY);
+        assertThat(marketResult(again, StockMarket.US).activeBefore())
+            .isEqualTo(Math.toIntExact(stockMasterRepository.findAllByMarketIncludingInactive(StockMarket.US).stream()
+                .filter(StockMaster::isActive).count()));
         assertThat(source(MasterFile.KIS_NYS, "AGM/A").getMatchStatus()).isEqualTo(SourceMatchStatus.CREATED);
         assertThat(source(MasterFile.KIS_NAS, "AAPL").getMatchStatus()).isEqualTo(SourceMatchStatus.MATCHED);
     }

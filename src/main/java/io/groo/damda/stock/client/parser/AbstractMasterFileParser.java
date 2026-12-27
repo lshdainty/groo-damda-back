@@ -1,6 +1,8 @@
 package io.groo.damda.stock.client.parser;
 
+import io.groo.damda.stock.client.dto.ParsedMasterFile;
 import io.groo.damda.stock.client.dto.SourceRecord;
+import io.groo.damda.stock.exception.MasterFileLayoutChangedException;
 import io.groo.damda.stock.type.MasterFile;
 import lombok.extern.slf4j.Slf4j;
 
@@ -37,10 +39,11 @@ public abstract class AbstractMasterFileParser implements InstrumentMasterParser
     }
 
     @Override
-    public final List<SourceRecord> parse(MasterFile file, byte[] raw) {
+    public final ParsedMasterFile parse(MasterFile file, byte[] raw) {
         Counters counters = new Counters();
         List<SourceRecord> rows = parseRows(file, raw, counters);
-        return dedupe(file, rows, counters);
+        List<SourceRecord> sources = dedupe(file, rows, counters);
+        return new ParsedMasterFile(sources, counters.skipped(), rows.size() - sources.size());
     }
 
     /** 포맷별 실제 파싱. 행을 아예 못 읽으면(잘린 행 · 코드 없음) 행을 내지 말고 {@code counters.skip()} 으로 알린다. */
@@ -77,14 +80,19 @@ public abstract class AbstractMasterFileParser implements InstrumentMasterParser
      * 고정 레코드 포맷용 — 레코드 크기로 자른다.
      *
      * <p>{@code 파일크기 % 레코드크기 != 0} 이면 구조가 바뀐 것이다. 그대로 자르면 전 레코드가
-     * 밀려 그럴듯한 쓰레기가 나오므로 <b>한 건도 만들지 않고</b> 빈 목록을 돌려준다 —
-     * 동기화는 빈 파일을 실패로 보고 기존 데이터를 유지한다.
+     * 밀려 그럴듯한 쓰레기가 나오므로 <b>한 건도 만들지 않고</b> {@link MasterFileLayoutChangedException} 을 던진다 —
+     * 동기화는 그 파일을 실패로 보고 기존 데이터를 유지하며, 회차 기록은 예외 타입으로 구조 개정을 가른다.
+     * 본문이 비면 빈 목록을 돌려준다(동기화가 빈 파일로 보고 기존 데이터를 유지한다).
      */
     protected static List<byte[]> records(MasterFile file, byte[] raw, int recordSize) {
         if (raw.length == 0 || raw.length % recordSize != 0) {
             log.error("마스터파일 레코드 경계 불일치 — 구조 개정 확인 필요: file={}, 크기={}, 레코드={}, 나머지={}",
                 file, raw.length, recordSize, raw.length % recordSize);
-            return List.of();
+            if (raw.length == 0) {
+                return List.of();
+            }
+            throw new MasterFileLayoutChangedException("마스터파일 레코드 경계 불일치 — 구조 개정 확인 필요: file=%s, 크기=%d, 레코드=%d, 나머지=%d"
+                .formatted(file, raw.length, recordSize, raw.length % recordSize));
         }
         List<byte[]> records = new ArrayList<>(raw.length / recordSize);
         for (int i = 0; i < raw.length; i += recordSize) {

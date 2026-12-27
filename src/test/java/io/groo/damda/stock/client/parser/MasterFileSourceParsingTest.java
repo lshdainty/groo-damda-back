@@ -1,6 +1,8 @@
 package io.groo.damda.stock.client.parser;
 
+import io.groo.damda.stock.client.dto.ParsedMasterFile;
 import io.groo.damda.stock.client.dto.SourceRecord;
+import io.groo.damda.stock.exception.MasterFileLayoutChangedException;
 import io.groo.damda.stock.type.MasterFile;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -43,7 +45,7 @@ class MasterFileSourceParsingTest {
     }
 
     private List<SourceRecord> parse(MasterFile file, String fixture) {
-        return parsers.parse(file, fixture(fixture));
+        return parsers.parse(file, fixture(fixture)).records();
     }
 
     private static SourceRecord source(List<SourceRecord> parsed, String symbol) {
@@ -151,7 +153,7 @@ class MasterFileSourceParsingTest {
         String shortLine = "US\t22\tNAS\t나스닥\tAAPL\tNASAAPL\t애플\tAPPLE INC\t2\tUSD\t4\t\t\t\t\t\t\t\t\t\t\t\t\t";
         String longLine = "US\t22\tNAS\t나스닥\tMSFT\tNASMSFT\t\tMICROSOFT\t2\tUSD" + "\tx".repeat(15);
         List<SourceRecord> parsed = parsers.parse(MasterFile.KIS_NAS,
-            (shortLine + "\n" + longLine).getBytes(java.nio.charset.Charset.forName("MS949")));
+            (shortLine + "\n" + longLine).getBytes(java.nio.charset.Charset.forName("MS949"))).records();
 
         assertThat(source(parsed, "AAPL").payload()).hasSize(24).containsEntry("Tick size type 상세", "");
         SourceRecord msft = source(parsed, "MSFT");
@@ -212,7 +214,7 @@ class MasterFileSourceParsingTest {
     }
 
     @Test
-    @DisplayName("NH 해외 개정 전 164바이트 파일은 경계 검사에서 걸려 한 건도 만들지 않는다")
+    @DisplayName("NH 해외 개정 전 164바이트 파일은 경계 검사에서 걸려 한 건도 만들지 않고 구조 개정 예외를 던진다")
     void nhOverseasRejectsOld164Layout() {
         byte[] current = fixture("m_gtsstock.mst");
         int records = current.length / 166;
@@ -223,7 +225,9 @@ class MasterFileSourceParsingTest {
             old[i * 164 + 163] = current[i * 166 + 165];
         }
 
-        assertThat(parsers.parse(MasterFile.NH_OVERSEAS, old)).isEmpty();
+        assertThatThrownBy(() -> parsers.parse(MasterFile.NH_OVERSEAS, old))
+            .isInstanceOf(MasterFileLayoutChangedException.class)
+            .hasMessageContaining("NH_OVERSEAS");
     }
 
     @Test
@@ -234,7 +238,11 @@ class MasterFileSourceParsingTest {
         System.arraycopy(one, 0, twice, 0, one.length);
         System.arraycopy(one, 0, twice, one.length, one.length);
 
-        assertThat(parsers.parse(MasterFile.KIS_NAS, twice)).hasSize(1);
+        ParsedMasterFile parsed = parsers.parse(MasterFile.KIS_NAS, twice);
+        assertThat(parsed.records()).hasSize(1);
+        // 버린 중복 수는 회차 기록(stock_master_sync_file_result.duplicate_count)으로 나간다
+        assertThat(parsed.duplicateCount()).isEqualTo(1);
+        assertThat(parsed.brokenCount()).isZero();
     }
 
     @Test
