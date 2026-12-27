@@ -24,6 +24,8 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -151,6 +153,59 @@ public class DutchPay extends AuditingFieldsWithIp {
         this.currency = currency;
         this.splitMethod = splitMethod;
         this.dutchPayDate = dutchPayDate;
+    }
+
+    /**
+     * 총액을 바꾸고 몫을 <b>지금 비율대로</b> 다시 나눈다 — 원거래의 금액을 고친 뒤 사용자가 [바꾸기]를 골랐을 때다.
+     *
+     * <p>비율의 몫 수는 저장돼 있지 않다. 그래서 "지금 비율" 은 <b>지금 저장된 몫</b>이다:
+     * <ul>
+     *   <li><b>N분의 1</b> — 갚을 사람은 모두 새 총액 ÷ 인원(내림)이고, 남는 원은 결제자에게 간다. 만들 때와 같은 셈이다.
+     *       결제자가 인원에 드는지("나도 포함")는 결제자 몫이 갚을 사람 몫 이상인지로 읽는다 — 빠졌으면 결제자 몫은 남는 원뿐이라
+     *       인원보다 작다.</li>
+     *   <li><b>비율 · 개별 금액</b> — 갚을 사람마다 새 총액 × 내 몫 ÷ 몫의 합(내림)이고, 남는 원은 결제자에게 간다.</li>
+     * </ul>
+     * 셈은 {@link BigDecimal} 로 한다(총액 × 몫이 long 을 넘을 수 있다). 내림은 0 쪽이라 새 총액이 음수여도 남는 원의 부호가 총액과 같다
+     * — 기록용 앱이라 음수를 막지 않는다.
+     *
+     * <p>낸 표시(is_paid · paid_at)는 그대로 둔다 — 이미 낸 사람의 몫이 바뀐다는 것은 확인창이 미리 말한다.
+     * 결제자가 없는 옛 행은 남는 원을 첫 참가자에게 준다(마이그레이션이 결제자를 채우는 규칙과 같다).
+     */
+    public void retotal(Long newTotal) {
+        List<DutchPayParticipant> active = getActiveParticipants();
+        if (active.isEmpty()) {
+            this.totalAmount = newTotal;
+            return;
+        }
+        DutchPayParticipant payer = getPayer();
+        DutchPayParticipant remainderTaker = payer != null ? payer : active.get(0);
+        List<DutchPayParticipant> sharers = active.stream()
+            .filter(p -> p != remainderTaker)
+            .toList();
+        BigDecimal next = BigDecimal.valueOf(newTotal);
+
+        if (this.splitMethod == SplitMethod.EQUAL) {
+            long smallest = sharers.stream().mapToLong(DutchPayParticipant::getAmount).min().orElse(0L);
+            boolean takerCounted = remainderTaker.getAmount() >= smallest;
+            int heads = sharers.size() + (takerCounted ? 1 : 0);
+            long per = heads == 0 ? 0L
+                : next.divide(BigDecimal.valueOf(heads), 0, RoundingMode.DOWN).longValueExact();
+            sharers.forEach(p -> p.updateAmount(per));
+        } else {
+            BigDecimal base = active.stream()
+                .map(p -> BigDecimal.valueOf(p.getAmount()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (base.signum() != 0) {
+                for (DutchPayParticipant p : sharers) {
+                    p.updateAmount(next.multiply(BigDecimal.valueOf(p.getAmount()))
+                        .divide(base, 0, RoundingMode.DOWN)
+                        .longValueExact());
+                }
+            }
+        }
+        long shared = sharers.stream().mapToLong(DutchPayParticipant::getAmount).sum();
+        remainderTaker.updateAmount(newTotal - shared);
+        this.totalAmount = newTotal;
     }
 
     public void deleteDutchPay() {

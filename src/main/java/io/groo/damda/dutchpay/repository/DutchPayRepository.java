@@ -10,6 +10,9 @@ public interface DutchPayRepository {
     Optional<DutchPay> findById(Long rowId);
     List<DutchPay> findAllByUser(Long userRowId);
 
+    /** 이 사용자가 이 거래로 만든 활성 더치페이 — 거래 금액을 고친 뒤 총액을 따라 바꿀 대상이다. 한 거래에 여럿일 수 있다. */
+    List<DutchPay> findAllBySourceExpense(Long userRowId, Long sourceExpenseRowId);
+
     /**
      * 이 사용자로 연결된 참가자 행 전부 — <b>남이 만든 정산</b>에 들어간 나까지 포함한다.
      *
