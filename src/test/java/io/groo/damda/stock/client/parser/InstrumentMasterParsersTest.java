@@ -1,6 +1,8 @@
 package io.groo.damda.stock.client.parser;
 
+import io.groo.damda.stock.client.dto.ParsedMasterFile;
 import io.groo.damda.stock.client.dto.SourceRecord;
+import io.groo.damda.stock.exception.MasterFileLayoutChangedException;
 import io.groo.damda.stock.type.MasterFile;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -101,7 +103,7 @@ class InstrumentMasterParsersTest {
                 kisDomesticLine(MasterFile.KIS_KOSPI, "005930", "KR7005930003", "삼성전자", "ST"),
                 kisDomesticLine(MasterFile.KIS_KOSPI, "069500", "KR7069500007", "KODEX 200", "EF")));
 
-            List<SourceRecord> records = parsers.parse(MasterFile.KIS_KOSPI, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.KIS_KOSPI, raw).records();
 
             assertThat(records).hasSize(2);
             assertThat(records.get(0).sourceMarket()).isEqualTo("KOSPI");
@@ -117,7 +119,7 @@ class InstrumentMasterParsersTest {
         void keepsEtnPrefix() {
             byte[] raw = bytes(kisDomesticLine(MasterFile.KIS_KOSPI, "Q500061", "KRG500000614", "신한 인버스 ETN", "EN"));
 
-            List<SourceRecord> records = parsers.parse(MasterFile.KIS_KOSPI, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.KIS_KOSPI, raw).records();
 
             assertThat(records).singleElement().satisfies(r -> {
                 assertThat(r.sourceSymbol()).isEqualTo("Q500061");
@@ -130,7 +132,7 @@ class InstrumentMasterParsersTest {
         void domesticIndex() {
             byte[] raw = bytes("10001코스피");
 
-            List<SourceRecord> records = parsers.parse(MasterFile.KIS_KRX_IDX, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.KIS_KRX_IDX, raw).records();
 
             assertThat(records).singleElement().satisfies(r -> {
                 assertThat(r.sourceMarket()).isEqualTo("KRX_IDX");
@@ -144,7 +146,7 @@ class InstrumentMasterParsersTest {
         void overseasKeepsFileSourceMarket() {
             byte[] raw = bytes(kisOverseasLine("AAPL", "NASAAPL", "", "APPLE INC", "2", "USD"));
 
-            List<SourceRecord> records = parsers.parse(MasterFile.KIS_NAS, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.KIS_NAS, raw).records();
 
             assertThat(records).singleElement().satisfies(r -> {
                 assertThat(r.sourceMarket()).isEqualTo("NAS");
@@ -162,7 +164,11 @@ class InstrumentMasterParsersTest {
                 "짧아서 못 자르는 행",
                 kisDomesticLine(MasterFile.KIS_KOSPI, "005930", "KR7005930003", "삼성전자", "ST")));
 
-            assertThat(parsers.parse(MasterFile.KIS_KOSPI, raw)).hasSize(1);
+            ParsedMasterFile parsed = parsers.parse(MasterFile.KIS_KOSPI, raw);
+            assertThat(parsed.records()).hasSize(1);
+            // 건너뛴 행 수는 회차 기록(stock_master_sync_file_result.broken_count)으로 나간다
+            assertThat(parsed.brokenCount()).isEqualTo(1);
+            assertThat(parsed.duplicateCount()).isZero();
         }
     }
 
@@ -179,7 +185,7 @@ class InstrumentMasterParsersTest {
                 "sCode", "005930", "sMarket", "1",
                 "sKorName", "*삼성전자", "sEngName", "*SamsungElec", "nxt_yn", "Y"));
 
-            List<SourceRecord> records = parsers.parse(MasterFile.NH_DOMESTIC, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.NH_DOMESTIC, raw).records();
 
             assertThat(records).singleElement().satisfies(r -> {
                 assertThat(r.nameKr()).isEqualTo("삼성전자");
@@ -197,7 +203,7 @@ class InstrumentMasterParsersTest {
                 nhRecord(NhMasterLayouts.DOMESTIC_STOCK, values("sCode", "247540", "sMarket", "4", "sKorName", "에코프로비엠")),
                 nhRecord(NhMasterLayouts.DOMESTIC_STOCK, values("sCode", "500023", "sMarket", "A", "sKorName", "신한 콩 선물 ETN")));
 
-            List<SourceRecord> records = parsers.parse(MasterFile.NH_DOMESTIC, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.NH_DOMESTIC, raw).records();
 
             assertThat(records).extracting(SourceRecord::sourceMarket).containsExactly("4", "A");
         }
@@ -210,7 +216,7 @@ class InstrumentMasterParsersTest {
                 "sNationCode", "USA", "sSymbol", "AAPL", "sStockCode", "NQQ",
                 "sStandardCode", "US0378331005", "gPayMoney", "USD", "sDecimalPoint", "4"));
 
-            List<SourceRecord> records = parsers.parse(MasterFile.NH_OVERSEAS, raw);
+            List<SourceRecord> records = parsers.parse(MasterFile.NH_OVERSEAS, raw).records();
 
             assertThat(records).singleElement().satisfies(r -> {
                 assertThat(r.sourceMarket()).isEqualTo("NQQ");
@@ -227,18 +233,25 @@ class InstrumentMasterParsersTest {
             byte[] raw = nhRecord(NhMasterLayouts.OVERSEAS, values(
                 "sKorName", "정체불명", "sSymbol", "XXX", "sStockCode", "ZZZ"));
 
-            assertThat(parsers.parse(MasterFile.NH_OVERSEAS, raw))
+            assertThat(parsers.parse(MasterFile.NH_OVERSEAS, raw).records())
                 .singleElement()
                 .satisfies(r -> assertThat(r.key()).isEqualTo("ZZZ:XXX"));
         }
 
         @Test
-        @DisplayName("레코드 경계가 안 맞으면 한 건도 만들지 않는다 — 밀린 채로 자르면 그럴듯한 쓰레기가 나온다")
+        @DisplayName("레코드 경계가 안 맞으면 한 건도 만들지 않고 구조 개정 예외를 던진다 — 밀린 채로 자르면 그럴듯한 쓰레기가 나온다")
         void rejectsMisalignedFile() {
             byte[] good = nhRecord(NhMasterLayouts.OVERSEAS, values("sSymbol", "AAPL", "sStockCode", "NQQ", "sKorName", "애플"));
             byte[] truncated = Arrays.copyOf(good, good.length - 3);
 
-            assertThat(parsers.parse(MasterFile.NH_OVERSEAS, concat(good, truncated))).isEmpty();
+            assertThatThrownBy(() -> parsers.parse(MasterFile.NH_OVERSEAS, concat(good, truncated)))
+                .isInstanceOf(MasterFileLayoutChangedException.class);
+        }
+
+        @Test
+        @DisplayName("본문이 비면 구조 개정이 아니라 빈 결과다 — 동기화가 빈 파일로 보고 기존 원천을 둔다")
+        void emptyBodyIsNotLayoutChange() {
+            assertThat(parsers.parse(MasterFile.NH_OVERSEAS, new byte[0]).records()).isEmpty();
         }
     }
 

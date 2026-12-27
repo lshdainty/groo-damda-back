@@ -1,10 +1,14 @@
 package io.groo.damda.stock.service;
 
 import io.groo.damda.stock.client.MasterFileClient;
-import io.groo.damda.stock.client.dto.SourceRecord;
+import io.groo.damda.stock.client.dto.FetchedMasterFile;
+import io.groo.damda.stock.exception.MasterFileLayoutChangedException;
+import io.groo.damda.stock.service.dto.StockMasterDeriveResult;
 import io.groo.damda.stock.service.dto.StockMasterSourceSyncResult;
+import io.groo.damda.stock.service.dto.StockMasterSyncReport;
 import io.groo.damda.stock.service.dto.StockMasterSyncResult;
 import io.groo.damda.stock.type.MasterFile;
+import io.groo.damda.stock.type.StockMasterSyncFileStatus;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,48 +33,71 @@ public class StockMasterSyncServiceImpl implements StockMasterSyncService {
     private final StockMasterSourceSynchronizer sourceSynchronizer;
     private final StockMasterDeriver deriver;
 
+    /** 원천 동기화가 빈 파일이라 손대지 않은 경우의 회차 기록 사유. */
+    static final String EMPTY_FILE_MESSAGE = "파일에 데이터 없음 — 기존 원천 유지";
+
     /**
-     * 파일 결과는 원천 동기화 결과다(종목 마스터 변경은 시장 단위라 파생 로그가 따로 남긴다).
+     * 파일 결과는 원천 동기화 결과다(종목 마스터 변경은 시장 단위라 파생 결과 · 로그가 따로 남긴다).
      * 받기 · 원천 동기화에 실패한 파일은 어제까지의 원천이 그대로 활성이라 파생은 그 값으로 돈다.
      */
     @Override
-    public List<StockMasterSyncResult> syncAll() {
+    public StockMasterSyncReport syncAll() {
         List<StockMasterSyncResult> results = new ArrayList<>();
         for (MasterFile file : MasterFile.values()) {
-            List<SourceRecord> sources = fetch(file);
-            if (sources == null) {
-                results.add(StockMasterSyncResult.failed(file));
-                continue;
-            }
-            try {
-                StockMasterSourceSyncResult r = sourceSynchronizer.sync(file, sources);
-                results.add(new StockMasterSyncResult(file, r.failed(), r.inserted(), r.updated(), r.deactivated(),
-                    r.unchanged()));
-            } catch (RuntimeException e) {
-                log.error("종목 원천 동기화 중 오류: file={}", file, e);
-                results.add(StockMasterSyncResult.failed(file));
-            }
+            results.add(syncFile(file));
         }
+        StockMasterDeriveResult derived = null;
+        String deriveError = null;
         try {
-            deriver.derive();
+            derived = deriver.derive();
         } catch (RuntimeException e) {
             log.error("종목 마스터 파생 실패", e);
+            deriveError = describe(e);
         }
         try {
             sourceSynchronizer.logSummary();
         } catch (RuntimeException e) {
             log.error("종목 원천 대사 요약 실패", e);
         }
-        return results;
+        return new StockMasterSyncReport(List.copyOf(results), derived, deriveError);
     }
 
-    /** 받기 · 파싱. 한 파일의 다운로드 오류가 나머지 파일까지 막지 않도록 삼키고 null 을 돌려준다. */
-    private List<SourceRecord> fetch(MasterFile file) {
+    /** 파일 하나 — 받기 · 파싱 뒤 원천 동기화. 어느 단계의 오류도 삼키고 실패 결과로 돌려준다(나머지 파일을 막지 않게). */
+    private StockMasterSyncResult syncFile(MasterFile file) {
+        long started = System.nanoTime();
+        FetchedMasterFile fetched;
         try {
-            return masterFileClient.fetch(file);
+            fetched = masterFileClient.fetch(file);
+        } catch (MasterFileLayoutChangedException e) {
+            // 파서가 이미 ERROR 로 크기 · 나머지를 남겼다. 예전처럼 기존 원천을 그대로 쓴다는 것만 남긴다.
+            log.warn("종목 원천 동기화 - 파일 구조 개정 의심, 기존 데이터 유지: file={}", file);
+            return StockMasterSyncResult.failed(file, StockMasterSyncFileStatus.LAYOUT_CHANGED, null,
+                elapsedMs(started), describe(e));
         } catch (RuntimeException e) {
             log.error("종목 마스터 동기화 중 오류: file={}", file, e);
-            return null;
+            return StockMasterSyncResult.failed(file, StockMasterSyncFileStatus.FAILED, null, elapsedMs(started),
+                describe(e));
         }
+        try {
+            StockMasterSourceSyncResult r = sourceSynchronizer.sync(file, fetched.records());
+            if (r.failed()) {
+                return StockMasterSyncResult.failed(file, StockMasterSyncFileStatus.FAILED, fetched, elapsedMs(started),
+                    EMPTY_FILE_MESSAGE);
+            }
+            return StockMasterSyncResult.ok(fetched, r, elapsedMs(started));
+        } catch (RuntimeException e) {
+            log.error("종목 원천 동기화 중 오류: file={}", file, e);
+            return StockMasterSyncResult.failed(file, StockMasterSyncFileStatus.FAILED, fetched, elapsedMs(started),
+                describe(e));
+        }
+    }
+
+    private static long elapsedMs(long startedNanos) {
+        return (System.nanoTime() - startedNanos) / 1_000_000L;
+    }
+
+    /** 회차 기록용 실패 사유 — 메시지가 없는 예외는 타입 이름으로. */
+    private static String describe(RuntimeException e) {
+        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
 }

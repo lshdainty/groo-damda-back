@@ -45,8 +45,12 @@ public class StockMasterDerivationWriter {
         }
         List<StockMaster> existing = stockMasterRepository.findAllByMarketIncludingInactive(market);
         Map<String, StockMaster> bySymbol = new HashMap<>(existing.size() * 2);
+        int activeBefore = 0;
         for (StockMaster stock : existing) {
             bySymbol.putIfAbsent(ListingPlanner.upper(stock.getSymbol()), stock);
+            if (!stock.isDeleted() && stock.isActive()) {
+                activeBefore++;
+            }
         }
 
         Set<Long> listed = new HashSet<>(listings.size() * 2);
@@ -96,7 +100,7 @@ public class StockMasterDerivationWriter {
             deactivated++;
         }
         int sourcesUpdated = write(sourceUpdates);
-        return new MarketOutcome(inserted, updated, deactivated, unchanged, ignored, sourcesUpdated);
+        return new MarketOutcome(activeBefore, inserted, updated, deactivated, unchanged, ignored, sourcesUpdated);
     }
 
     /** 상장으로 묶지 못한 원천 행을 IGNORED 로 — 이미 그렇게 적힌 행은 건너뛴다. */
@@ -137,9 +141,12 @@ public class StockMasterDerivationWriter {
     private record Target(Long stockMasterRowId, SourceMatchStatus status) {
     }
 
-    /** 시장 하나의 반영 결과. {@code ignoredSources} 는 운영자가 지운 행을 가리켜 IGNORED 로 둔 원천 수. */
-    public record MarketOutcome(int inserted, int updated, int deactivated, int unchanged, int ignoredSources,
-                                int sourcesUpdated) {
-        static final MarketOutcome EMPTY = new MarketOutcome(0, 0, 0, 0, 0, 0);
+    /**
+     * 시장 하나의 반영 결과. {@code activeBefore} 는 반영 전 그 시장의 활성(삭제 아님) 행 수 — 이미 읽은 행으로 센다.
+     * {@code ignoredSources} 는 운영자가 지운 행을 가리켜 IGNORED 로 둔 원천 수.
+     */
+    public record MarketOutcome(int activeBefore, int inserted, int updated, int deactivated, int unchanged,
+                                int ignoredSources, int sourcesUpdated) {
+        static final MarketOutcome EMPTY = new MarketOutcome(0, 0, 0, 0, 0, 0, 0);
     }
 }

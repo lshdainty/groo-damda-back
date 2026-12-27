@@ -1,6 +1,7 @@
 package io.groo.damda.stock.client;
 
-import io.groo.damda.stock.client.dto.SourceRecord;
+import io.groo.damda.stock.client.dto.FetchedMasterFile;
+import io.groo.damda.stock.client.dto.ParsedMasterFile;
 import io.groo.damda.stock.client.parser.InstrumentMasterParsers;
 import io.groo.damda.stock.config.MasterFileProperties;
 import io.groo.damda.stock.exception.KisMasterFileException;
@@ -13,7 +14,6 @@ import org.springframework.web.client.RestTemplate;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -42,7 +42,8 @@ public class MasterFileClient {
         this.parsers = parsers;
     }
 
-    public List<SourceRecord> fetch(MasterFile file) {
+    /** 받아서 파싱한다. 회차 기록용으로 받은 크기 · 건너뛴 행 수를 함께 돌려준다. */
+    public FetchedMasterFile fetch(MasterFile file) {
         String baseUrl = properties.baseUrlOf(file.getSource());
         if (baseUrl == null) {
             throw new KisMasterFileException("마스터파일 base URL 미설정: source=" + file.getSource());
@@ -59,10 +60,10 @@ public class MasterFileClient {
         }
 
         byte[] raw = file.getSource().isZipped() ? unzipFirstEntry(file, body) : body;
-        List<SourceRecord> sources = parsers.parse(file, raw);
+        ParsedMasterFile parsed = parsers.parse(file, raw);
         log.debug("마스터파일 수신: file={}, 수신={}bytes, 본문={}bytes, 원천={}건",
-            file, body.length, raw.length, sources.size());
-        return sources;
+            file, body.length, raw.length, parsed.records().size());
+        return FetchedMasterFile.of(parsed, body.length);
     }
 
     private byte[] unzipFirstEntry(MasterFile file, byte[] zip) {

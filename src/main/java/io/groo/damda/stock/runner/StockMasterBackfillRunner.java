@@ -2,8 +2,9 @@ package io.groo.damda.stock.runner;
 
 import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.repository.StockMasterSourceRepository;
-import io.groo.damda.stock.service.StockMasterSyncService;
+import io.groo.damda.stock.service.StockMasterSyncRunRecorder;
 import io.groo.damda.stock.service.dto.StockMasterSyncResult;
+import io.groo.damda.stock.type.StockMasterSyncTrigger;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
@@ -22,6 +23,8 @@ import java.util.List;
  *
  * <p>종목 원천({@code stock_master_source})이 비어 있어도 돈다 — 원천 테이블이 새로 생긴 배포에서는 종목 마스터는
  * 차 있고 원천만 비어 있다. 동기화는 diff 라 종목 마스터는 그대로 두고 원천만 채운다.
+ *
+ * <p>회차 기록({@link StockMasterSyncRunRecorder})을 거친다 — 다른 서버의 회차가 도는 중이면 SKIPPED 만 남기고 돌지 않는다.
  */
 @Slf4j
 @Component
@@ -31,7 +34,7 @@ public class StockMasterBackfillRunner implements ApplicationRunner {
 
     private final StockMasterRepository stockMasterRepository;
     private final StockMasterSourceRepository stockMasterSourceRepository;
-    private final StockMasterSyncService stockMasterSyncService;
+    private final StockMasterSyncRunRecorder syncRunRecorder;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -43,8 +46,10 @@ public class StockMasterBackfillRunner implements ApplicationRunner {
         }
 
         log.info("종목 마스터 백필 시작 (비어 있음: 종목={}건, 원천={}건)", count, sourceCount);
-        List<StockMasterSyncResult> results = stockMasterSyncService.syncAll();
+        syncRunRecorder.run(StockMasterSyncTrigger.BACKFILL).ifPresent(report -> logResults(report.files()));
+    }
 
+    private static void logResults(List<StockMasterSyncResult> results) {
         int inserted = results.stream().mapToInt(StockMasterSyncResult::inserted).sum();
         long failed = results.stream().filter(StockMasterSyncResult::failed).count();
         log.info("종목 마스터 백필 완료: 적재={}건, 실패={}시장", inserted, failed);

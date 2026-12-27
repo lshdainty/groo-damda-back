@@ -1,9 +1,7 @@
 package io.groo.damda.stock.client.parser;
 
-import io.groo.damda.stock.client.dto.SourceRecord;
+import io.groo.damda.stock.client.dto.ParsedMasterFile;
 import io.groo.damda.stock.type.MasterFile;
-
-import java.util.List;
 
 /**
  * 마스터파일 하나를 원천 레코드(파일의 전 행 · 전 필드)로 옮긴다.
@@ -29,6 +27,9 @@ public interface InstrumentMasterParser {
      */
     int priority();
 
-    /** 원본 바이트를 그대로 받는다 — 문자열로 먼저 바꾸면 고정폭 바이트 경계가 깨진다. */
-    List<SourceRecord> parse(MasterFile file, byte[] raw);
+    /**
+     * 원본 바이트를 그대로 받는다 — 문자열로 먼저 바꾸면 고정폭 바이트 경계가 깨진다.
+     * 원천 레코드와 함께 건너뛴 행(깨진 행 · 중복) 수를 돌려준다 — 동기화 회차 기록이 파일별로 남긴다.
+     */
+    ParsedMasterFile parse(MasterFile file, byte[] raw);
 }

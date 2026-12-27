@@ -1,0 +1,13 @@
+package io.groo.damda.stock.type;
+
+/** 회차 안 시장 하나의 파생 결과({@code stock_master_sync_market_result.status}). */
+public enum StockMasterSyncMarketStatus {
+    /** 종목 마스터에 추가 · 수정 · 비활성이 하나 이상 있었다. */
+    APPLIED,
+    /** 반영했지만 종목 마스터가 그대로다. */
+    UNCHANGED,
+    /** 그 시장의 상장 목록이 비어 손대지 않았다 — 시장 전체가 한꺼번에 사라지는 건 원천 쪽 사고로 본다. */
+    SKIPPED_EMPTY,
+    /** 오류로 그 시장을 건너뛰었다(시장 트랜잭션은 되돌려졌다). */
+    FAILED
+}

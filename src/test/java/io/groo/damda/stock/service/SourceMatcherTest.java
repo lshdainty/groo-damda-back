@@ -78,13 +78,13 @@ class SourceMatcherTest {
         Map<MasterFile, String> kisFixtures = Map.of(MasterFile.KIS_NAS, "nasmst.cod", MasterFile.KIS_NYS, "nysmst.cod",
             MasterFile.KIS_AMS, "amsmst.cod");
         kisFixtures.forEach((file, name) -> {
-            for (SourceRecord r : parsers.parse(file, fixture(name))) {
+            for (SourceRecord r : parsers.parse(file, fixture(name)).records()) {
                 kisUs.add(SourceMatcher.matchSymbol(file, r));
             }
         });
 
         Map<String, String> nhUs = new LinkedHashMap<>();
-        for (SourceRecord s : parsers.parse(MasterFile.NH_OVERSEAS, fixture("m_gtsstock.mst"))) {
+        for (SourceRecord s : parsers.parse(MasterFile.NH_OVERSEAS, fixture("m_gtsstock.mst")).records()) {
             if (SourceMatcher.isUs(MasterFile.NH_OVERSEAS, s.sourceMarket())) {
                 nhUs.put(s.key(), SourceMatcher.matchSymbol(MasterFile.NH_OVERSEAS, s));
             }
