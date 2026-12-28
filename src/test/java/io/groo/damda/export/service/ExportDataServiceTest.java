@@ -3,7 +3,10 @@ package io.groo.damda.export.service;
 import io.groo.core.time.ServiceClock;
 import io.groo.core.time.UserClock;
 import io.groo.core.time.UserZoneProvider;
+import io.groo.damda.asset.domain.Asset;
 import io.groo.damda.asset.repository.AssetRepository;
+import io.groo.damda.asset.service.AssetBalanceHistoryService;
+import io.groo.damda.asset.type.AssetType;
 import io.groo.damda.calendar.domain.CalendarEvent;
 import io.groo.damda.calendar.repository.CalendarEventRepository;
 import io.groo.damda.calendar.type.CalendarEventType;
@@ -62,6 +65,7 @@ class ExportDataServiceTest {
     @Mock private ExpenseCategoryRepository expenseCategoryRepository;
     @Mock private ExpenseBudgetRepository expenseBudgetRepository;
     @Mock private AssetRepository assetRepository;
+    @Mock private AssetBalanceHistoryService balanceHistoryService;
     @Mock private MemoRepository memoRepository;
     @Mock private CalendarEventRepository calendarEventRepository;
     @Mock private TodoRepository todoRepository;
@@ -76,7 +80,7 @@ class ExportDataServiceTest {
         UserClock userClock = new UserClock(zoneProvider, new ServiceClock("Asia/Seoul"));
         return new ExportDataService(
             expenseRepository, expenseCategoryRepository, expenseBudgetRepository, assetRepository,
-            memoRepository, calendarEventRepository, todoRepository, exportCountRepository, userClock);
+            balanceHistoryService, memoRepository, calendarEventRepository, todoRepository, exportCountRepository, userClock);
     }
 
     private ExportDataService sutInSeoul() {
@@ -380,6 +384,49 @@ class ExportDataServiceTest {
 
             assertThat(t.headers()).containsExactly("날짜", "유형", "카테고리", "자산", "금액", "설명",
                 "거래처", "결제수단", "환불");
+        }
+    }
+
+    // ── 자산 잔액: 화면과 같은 이력 집계, 한 번에 (QA 12-25 F1) ─────────────────
+    @Nested
+    @DisplayName("자산 · 계좌 잔액 — 목록 화면과 같은 이력 집계를 싣는다")
+    class AssetBalance {
+
+        private Asset asset(long rowId, String name, AssetType type) {
+            Asset a = Asset.createAsset(user(), name, type, 0L, "KRW", null, null, null, null, 0,
+                io.groo.core.type.YNType.Y, null, null, null, null);
+            ReflectionTestUtils.setField(a, "rowId", rowId);
+            return a;
+        }
+
+        @Test
+        @DisplayName("마이너스 통장 음수 · 일반 통장 · 집계 없는 자산(0) — 자산 수와 무관하게 집계 1회")
+        void balancesComeFromHistoryAggregateInOneCall() {
+            Asset overdraft = asset(1L, "QA마통", AssetType.BANK_ACCOUNT);
+            Asset bank = asset(2L, "QA통장2", AssetType.BANK_ACCOUNT);
+            Asset empty = asset(3L, "새 지갑", AssetType.CASH);
+            given(assetRepository.findByUser(USER_ID)).willReturn(List.of(overdraft, bank, empty));
+            given(balanceHistoryService.balancesAt(any(), any())).willReturn(Map.of(
+                1L, new AssetBalanceHistoryService.Split(-997_000L, 0L),
+                2L, new AssetBalanceHistoryService.Split(5_000L, 650L)));
+
+            ExportTable t = sutInSeoul().buildTable(ExportType.ASSET, USER_ID, START, END, false);
+
+            assertThat(t.rows()).extracting(r -> r.get(0) + ":" + r.get(2))
+                .containsExactly("QA마통:-997000", "QA통장2:5650", "새 지갑:0");
+            verify(balanceHistoryService, times(1)).balancesAt(any(), any());
+        }
+
+        @Test
+        @DisplayName("가리기를 켜면 잔액은 **** — 집계값이 있어도 싣지 않는다")
+        void maskHidesBalance() {
+            given(assetRepository.findByUser(USER_ID)).willReturn(List.of(asset(1L, "QA마통", AssetType.BANK_ACCOUNT)));
+            given(balanceHistoryService.balancesAt(any(), any())).willReturn(Map.of(
+                1L, new AssetBalanceHistoryService.Split(-997_000L, 0L)));
+
+            ExportTable t = sutInSeoul().buildTable(ExportType.ASSET, USER_ID, START, END, true);
+
+            assertThat(t.rows().get(0).get(2)).isEqualTo("****");
         }
     }
 }

@@ -220,7 +220,7 @@ class AssetServiceImplTest {
         bank.deleteAsset(); // 삭제가 참조를 안 끊던 때 남은 데이터
 
         assertThat(card.getUsablePaymentAsset()).isNull();
-        assertThat(io.groo.damda.asset.service.dto.AssetServiceDto.AssetInfo.from(card).paymentAssetRowId()).isNull();
+        assertThat(io.groo.damda.asset.service.dto.AssetServiceDto.AssetInfo.from(card, java.util.List.of(), AssetBalanceHistoryService.Split.ZERO).paymentAssetRowId()).isNull();
     }
 
     /** 결제계좌 칸만 실은 수정 — 카드 수정 폼이 안 바꾼 결제계좌를 그대로 되싣는 모양. */
