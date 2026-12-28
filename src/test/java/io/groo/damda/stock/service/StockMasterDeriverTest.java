@@ -320,6 +320,36 @@ class StockMasterDeriverTest {
     }
 
     @Test
+    @DisplayName("한투 호치민 파일에 섞여 온 하노이 종목 — 나무가 HNX 로 분류하면 활성 HSX 행은 비활성, 원천은 IGNORED")
+    void kisCrossFileDuplicateDeactivatesFakeHsx() {
+        StockMaster fakeHsx = stockMasterRepository.save(StockMasterFixtures.stock(StockMarket.HSX, "PVS", null,
+            "하노이종목", "HANOI CO", StockSecurityType.STOCK, "VND"));
+        em.flush();
+        loadSources(
+            new SourceRecord("HSX", "VNM", "VN000000VNM0", "비나밀크", "VINAMILK", "01", "VND", Map.of()),
+            new SourceRecord("HNX", "PVS", "VN000000PVS0", "하노이종목", "HANOI CO ORD", "01", "VND", Map.of()));
+        sourceSynchronizer.sync(MasterFile.KIS_HSX, List.of(
+            new SourceRecord("HSX", "VNM", null, "비나밀크", "VINAMILK", "2", "VND", Map.of()),
+            new SourceRecord("HSX", "PVS", null, "하노이종목", "HANOI CO", "2", "VND", Map.of())));
+        sourceSynchronizer.sync(MasterFile.KIS_HNX, List.of(
+            new SourceRecord("HNX", "PVS", null, "하노이종목", "HANOI CO", "2", "VND", Map.of())));
+        em.flush();
+
+        derive();
+
+        StockMaster hsxPvs = master(StockMarket.HSX, "PVS");
+        assertThat(hsxPvs.getRowId()).isEqualTo(fakeHsx.getRowId());
+        assertThat(hsxPvs.isActive()).isFalse();
+        assertThat(hsxPvs.isDeleted()).isFalse();
+        assertThat(master(StockMarket.HSX, "VNM").isActive()).isTrue();
+        assertThat(master(StockMarket.HNX, "PVS").isActive()).isTrue();
+        StockMasterSource kisHsxPvs = source(MasterFile.KIS_HSX, "PVS");
+        assertThat(kisHsxPvs.getMatchStatus()).isEqualTo(SourceMatchStatus.IGNORED);
+        assertThat(kisHsxPvs.getStockMasterRowId()).isNull();
+        assertThat(source(MasterFile.KIS_HNX, "PVS").getMatchStatus()).isNotEqualTo(SourceMatchStatus.IGNORED);
+    }
+
+    @Test
     @DisplayName("운영자가 지운 행은 되살리지 않고 그 원천을 IGNORED 로 둔다 · 모르는 거래소 원천도 IGNORED")
     void deletedRowAndUnknownExchange() {
         StockMaster deleted = persistOld(StockMarket.US, "AAPL", "애플");
