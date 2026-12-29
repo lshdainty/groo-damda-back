@@ -34,6 +34,19 @@ public class ExportCountRepository {
             .getSingleResult();
     }
 
+    /** 이체: transferDate ∈ [start 00:00, end+1 00:00) (AssetTransferQueryDslRepository#findByUser 미러). */
+    public long countTransfer(Long userRowId, LocalDate start, LocalDate end) {
+        return em.createQuery(
+                "SELECT COUNT(t) FROM AssetTransfer t " +
+                "WHERE t.user.rowId = :uid AND t.isDeleted = :n " +
+                "AND t.transferDate >= :start AND t.transferDate < :end", Long.class)
+            .setParameter("uid", userRowId)
+            .setParameter("n", YNType.N)
+            .setParameter("start", start.atStartOfDay())
+            .setParameter("end", end.plusDays(1).atStartOfDay())
+            .getSingleResult();
+    }
+
     /** 캘린더: 기간과 겹치는 이벤트 (startDate ≤ end AND endDate ≥ start — findByUserAndDateRange 미러). */
     public long countCalendar(Long userRowId, LocalDate start, LocalDate end) {
         LocalDateTime startDt = start.atStartOfDay();
