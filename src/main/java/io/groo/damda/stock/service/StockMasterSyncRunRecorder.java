@@ -7,6 +7,7 @@ import io.groo.damda.stock.domain.StockMasterSyncRun;
 import io.groo.damda.stock.repository.StockMasterSyncRunRepository;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult.MarketResult;
+import io.groo.damda.stock.service.dto.StockMasterSyncContext;
 import io.groo.damda.stock.service.dto.StockMasterSyncReport;
 import io.groo.damda.stock.service.dto.StockMasterSyncResult;
 import io.groo.damda.stock.type.StockMasterSyncMarketStatus;
@@ -33,8 +34,11 @@ import java.util.Optional;
  *   <li>30분 넘게 RUNNING 으로 남은 회차를 ABANDONED 로 닫는다(도중에 프로세스가 죽은 흔적)</li>
  *   <li>RUNNING 행을 넣어 자리를 잡는다. {@code running_slot} 유니크 키에 걸리면 다른 회차가 도는 중이다 —
  *       SKIPPED 행만 남기고 동기화를 돌리지 않는다</li>
- *   <li>동기화를 돌린 뒤 결과(SUCCEEDED · PARTIAL · FAILED)와 합계, 파일 · 시장 결과를 적는다</li>
+ *   <li>동기화를 돌린 뒤 결과(SUCCEEDED · HELD · PARTIAL · FAILED)와 합계, 파일 · 시장 결과를 적는다</li>
  * </ol>
+ *
+ * <p>관리자 승인 반영(APPROVAL)도 같은 자리를 {@link #acquireExclusive} 로 잡는다 — 정기 동기화와 겹치지 않게.
+ * 그쪽은 자리를 못 잡으면 SKIPPED 행 없이 요청을 다음 주기로 미룬다.
  *
  * <p><b>기록은 동기화를 막지도 되돌리지도 않는다.</b> 기록 쓰기는 전부 짧은 새 트랜잭션(REQUIRES_NEW)이고,
  * 동기화 자체는 하위 컴포넌트가 파일 · 시장 단위로 트랜잭션을 잡는다 — 여기서 동기화 전체를 한 트랜잭션으로 묶지 않는다.
@@ -82,7 +86,7 @@ public class StockMasterSyncRunRecorder {
 
         StockMasterSyncReport report;
         try {
-            report = syncService.syncAll();
+            report = syncService.syncAll(new StockMasterSyncContext(trigger, slot.runRowId()));
         } catch (RuntimeException e) {
             recordFailure(slot.runRowId(), e);
             throw e;
@@ -139,6 +143,31 @@ public class StockMasterSyncRunRecorder {
         }
     }
 
+    /**
+     * 승인 반영처럼 자리를 꼭 잡아야 도는 회차 — 죽은 회차를 정리한 뒤 RUNNING 행을 넣는다.
+     * 다른 회차가 도는 중이면 SKIPPED 행을 남기지 않고 비어 있는 값을 돌려준다(호출한 쪽이 다음에 다시 한다).
+     * 그 밖의 기록 오류는 그대로 던진다 — 자리 없이 돌면 정기 동기화와 겹칠 수 있다.
+     *
+     * @return 잡은 회차 아이디. 다른 회차가 도는 중이면 비어 있다
+     */
+    public Optional<Long> acquireExclusive(StockMasterSyncTrigger trigger) {
+        sweepAbandoned();
+        try {
+            StockMasterSyncRun run = newTransaction.execute(status ->
+                repository.insert(StockMasterSyncRun.start(trigger, now())));
+            if (run == null || run.getRowId() == null) {
+                throw new IllegalStateException("회차 행 아이디가 없다");
+            }
+            return Optional.of(run.getRowId());
+        } catch (DataIntegrityViolationException e) {
+            if (!IntegrityViolations.isUnique(e)) {
+                throw e;
+            }
+            log.info("종목 마스터 {} 미룸 - 다른 회차가 도는 중", trigger);
+            return Optional.empty();
+        }
+    }
+
     /** 끝난 회차의 결과 · 합계를 적고, 파일 · 시장 결과를 따로 적는다(한쪽이 실패해도 다른 쪽은 남는다). */
     void recordFinish(Long runRowId, StockMasterSyncReport report) {
         if (runRowId == null) {
@@ -180,7 +209,8 @@ public class StockMasterSyncRunRecorder {
      * 회차 결과.
      * <ul>
      *   <li>FAILED — 오늘 파일을 하나도 반영하지 못했다(파생은 어제까지의 원천으로 돌았을 수 있다)</li>
-     *   <li>SUCCEEDED — 파일이 전부 성공했고 파생이 실패 시장 없이 돌았다</li>
+     *   <li>SUCCEEDED — 파일이 전부 성공했고 파생이 실패 시장 · 보류 시장 없이 돌았다</li>
+     *   <li>HELD — 실패는 없는데 기준을 넘어 보류한 시장이 하나 이상 있다</li>
      *   <li>PARTIAL — 그 밖(파일 · 시장 일부 실패, 파생 실패 · 건너뜀)</li>
      * </ul>
      */
@@ -191,7 +221,10 @@ public class StockMasterSyncRunRecorder {
         }
         StockMasterDeriveResult derive = report.derive();
         boolean deriveOk = derive != null && !derive.skipped() && derive.failedMarkets() == 0;
-        return failedFiles == 0 && deriveOk ? StockMasterSyncRunStatus.SUCCEEDED : StockMasterSyncRunStatus.PARTIAL;
+        if (failedFiles != 0 || !deriveOk) {
+            return StockMasterSyncRunStatus.PARTIAL;
+        }
+        return derive.heldMarkets() > 0 ? StockMasterSyncRunStatus.HELD : StockMasterSyncRunStatus.SUCCEEDED;
     }
 
     /** 파생 합계는 파생이 낸 값 그대로. 파생이 예외로 끝났으면 모르는 값이라 null. */
@@ -199,10 +232,10 @@ public class StockMasterSyncRunRecorder {
         int failedFiles = Math.toIntExact(report.failedFileCount());
         StockMasterDeriveResult d = report.derive();
         if (d == null) {
-            return new StockMasterSyncRun.Totals(null, null, null, null, null, null, failedFiles, null);
+            return new StockMasterSyncRun.Totals(null, null, null, null, null, null, failedFiles, null, null);
         }
         return new StockMasterSyncRun.Totals(d.sourceCount(), d.inserted(), d.updated(), d.deactivated(),
-            d.unchanged(), d.ignoredSources(), failedFiles, d.failedMarkets());
+            d.unchanged(), d.ignoredSources(), failedFiles, d.failedMarkets(), d.heldMarkets());
     }
 
     /** 무엇이 실패했는지 한 줄로 — 관리자 화면이 회차 목록에서 바로 보게. 다 성공이면 null. */
@@ -244,7 +277,7 @@ public class StockMasterSyncRunRecorder {
         }).toList();
     }
 
-    /** 시장 결과 행. 반영하지 않은 시장(빈 상장 목록 · 오류)은 건수를 비운다. */
+    /** 시장 결과 행. 반영하지 않은 시장(빈 상장 목록 · 오류 · 보류)은 건수를 비운다. 보류는 보류 아이디를 단다. */
     static List<StockMasterSyncMarketResult> marketRows(Long runRowId, List<MarketResult> markets) {
         return markets.stream().map(m -> {
             boolean applied = m.status() == StockMasterSyncMarketStatus.APPLIED
@@ -253,12 +286,13 @@ public class StockMasterSyncRunRecorder {
                 ? new StockMasterSyncMarketResult.Counts(m.activeBefore(), m.inserted(), m.updated(), m.deactivated(),
                     m.rematched())
                 : new StockMasterSyncMarketResult.Counts(null, null, null, null, null);
-            return StockMasterSyncMarketResult.of(runRowId, m.market(), m.status(), counts, m.errorMessage());
+            return StockMasterSyncMarketResult.of(runRowId, m.market(), m.status(), m.holdRowId(), counts,
+                m.errorMessage());
         }).toList();
     }
 
     private static final StockMasterSyncRun.Totals EMPTY_TOTALS =
-        new StockMasterSyncRun.Totals(null, null, null, null, null, null, null, null);
+        new StockMasterSyncRun.Totals(null, null, null, null, null, null, null, null, null);
 
     private static String describe(RuntimeException e) {
         return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();

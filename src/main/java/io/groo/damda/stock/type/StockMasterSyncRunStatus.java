@@ -17,5 +17,7 @@ public enum StockMasterSyncRunStatus {
     /** RUNNING 인 채로 30분이 넘었다 — 도중에 프로세스가 죽은 것으로 본다. 다음 회차가 시작할 때 이 값으로 닫는다. */
     ABANDONED,
     /** 다른 회차가 도는 중이라 자리를 못 잡아 돌지 않았다. */
-    SKIPPED
+    SKIPPED,
+    /** 실패 없이 끝났고, 기준을 넘어 반영하지 않고 보류한 시장이 하나 이상 있다 — 관리자 승인 대기({@code stock_master_sync_hold}). */
+    HELD
 }

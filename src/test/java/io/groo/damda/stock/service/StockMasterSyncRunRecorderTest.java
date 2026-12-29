@@ -6,6 +6,7 @@ import io.groo.damda.stock.domain.StockMasterSyncRun;
 import io.groo.damda.stock.repository.StockMasterSyncRunRepository;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult.MarketResult;
+import io.groo.damda.stock.service.dto.StockMasterSyncContext;
 import io.groo.damda.stock.service.dto.StockMasterSyncReport;
 import io.groo.damda.stock.service.dto.StockMasterSyncResult;
 import io.groo.damda.stock.type.MasterFile;
@@ -100,11 +101,11 @@ class StockMasterSyncRunRecorderTest {
 
     private static StockMasterDeriveResult derived(MarketResult... markets) {
         int failedMarkets = (int) Arrays.stream(markets).filter(m -> m.status() == StockMasterSyncMarketStatus.FAILED).count();
-        return new StockMasterDeriveResult(false, 70_000, 5, 6, 7, 8, 9, failedMarkets, List.of(markets));
+        return new StockMasterDeriveResult(false, 70_000, 5, 6, 7, 8, 9, failedMarkets, 0, List.of(markets));
     }
 
     private static MarketResult applied(StockMarket market) {
-        return new MarketResult(market, StockMasterSyncMarketStatus.APPLIED, 100, 1, 2, 3, 4, null);
+        return new MarketResult(market, StockMasterSyncMarketStatus.APPLIED, 100, 1, 2, 3, 4, null, null);
     }
 
     private static StockMasterSyncReport report(List<StockMasterSyncResult> files, StockMasterDeriveResult derive) {
@@ -182,7 +183,7 @@ class StockMasterSyncRunRecorderTest {
         void recordsRun() {
             StockMasterSyncReport report = report(allOk(), derived(applied(StockMarket.US),
                 MarketResult.skippedEmpty(StockMarket.ASX)));
-            given(syncService.syncAll()).willReturn(report);
+            given(syncService.syncAll(any())).willReturn(report);
 
             Optional<StockMasterSyncReport> result = recorder.run(StockMasterSyncTrigger.SCHEDULE);
 
@@ -230,7 +231,7 @@ class StockMasterSyncRunRecorderTest {
         @Test
         @DisplayName("반영 못한 파일은 원천 변경 건수를 비우고 사유를 남긴다 · 파생이 실패하면 시장 결과 없이 합계도 비운다")
         void failedFileAndDerive() {
-            given(syncService.syncAll()).willReturn(report(
+            given(syncService.syncAll(any())).willReturn(report(
                 allOkExcept(MasterFile.KIS_NAS, StockMasterSyncFileStatus.FAILED), null));
 
             recorder.run(StockMasterSyncTrigger.BACKFILL);
@@ -266,7 +267,7 @@ class StockMasterSyncRunRecorderTest {
             Optional<StockMasterSyncReport> result = recorder.run(StockMasterSyncTrigger.BACKFILL);
 
             assertThat(result).isEmpty();
-            verify(syncService, never()).syncAll();
+            verify(syncService, never()).syncAll(any());
             assertThat(inserted).singleElement().satisfies(run -> {
                 assertThat(run.getStatus()).isEqualTo(StockMasterSyncRunStatus.SKIPPED);
                 assertThat(run.getTriggerType()).isEqualTo(StockMasterSyncTrigger.BACKFILL);
@@ -284,7 +285,7 @@ class StockMasterSyncRunRecorderTest {
                 .given(repository).insert(any());
 
             assertThat(recorder.run(StockMasterSyncTrigger.SCHEDULE)).isEmpty();
-            verify(syncService, never()).syncAll();
+            verify(syncService, never()).syncAll(any());
         }
 
         @Test
@@ -293,7 +294,7 @@ class StockMasterSyncRunRecorderTest {
             StockMasterSyncRun stale = StockMasterSyncRun.start(StockMasterSyncTrigger.SCHEDULE, NOW.minusHours(1));
             given(repository.findRunningStartedBefore(NOW.minus(StockMasterSyncRunRecorder.ABANDON_AFTER)))
                 .willReturn(List.of(stale));
-            given(syncService.syncAll()).willReturn(report(allOk(), derived()));
+            given(syncService.syncAll(any())).willReturn(report(allOk(), derived()));
 
             recorder.run(StockMasterSyncTrigger.SCHEDULE);
 
@@ -301,13 +302,13 @@ class StockMasterSyncRunRecorderTest {
             assertThat(stale.getFinishedAt()).isEqualTo(NOW);
             assertThat(stale.getDurationMs()).isNull();
             assertThat(stale.getErrorMessage()).isEqualTo(StockMasterSyncRunRecorder.ABANDONED_MESSAGE);
-            verify(syncService).syncAll();
+            verify(syncService).syncAll(any());
         }
 
         @Test
         @DisplayName("동기화가 예외로 끝나면 FAILED 로 적고 예외는 그대로 던진다")
         void syncExceptionIsRecorded() {
-            willThrow(new IllegalStateException("터짐")).given(syncService).syncAll();
+            willThrow(new IllegalStateException("터짐")).given(syncService).syncAll(any());
 
             assertThatThrownBy(() -> recorder.run(StockMasterSyncTrigger.SCHEDULE))
                 .isInstanceOf(IllegalStateException.class).hasMessage("터짐");
@@ -322,7 +323,7 @@ class StockMasterSyncRunRecorderTest {
         @Test
         @DisplayName("사유는 500자로 자른다")
         void truncatesErrorMessage() {
-            willThrow(new IllegalStateException("가".repeat(600))).given(syncService).syncAll();
+            willThrow(new IllegalStateException("가".repeat(600))).given(syncService).syncAll(any());
 
             assertThatThrownBy(() -> recorder.run(StockMasterSyncTrigger.SCHEDULE));
 
@@ -339,7 +340,7 @@ class StockMasterSyncRunRecorderTest {
         void startFailureStillSyncs() {
             willThrow(new IllegalStateException("테이블 없음")).given(repository).insert(any());
             StockMasterSyncReport report = report(allOk(), derived());
-            given(syncService.syncAll()).willReturn(report);
+            given(syncService.syncAll(any())).willReturn(report);
 
             assertThat(recorder.run(StockMasterSyncTrigger.SCHEDULE)).containsSame(report);
             verify(repository, never()).findById(any());
@@ -351,7 +352,7 @@ class StockMasterSyncRunRecorderTest {
         void otherIntegrityViolationIsNotBusy() {
             willThrow(ConstraintViolations.notNull("trigger_type")).given(repository).insert(any());
             StockMasterSyncReport report = report(allOk(), derived());
-            given(syncService.syncAll()).willReturn(report);
+            given(syncService.syncAll(any())).willReturn(report);
 
             assertThat(recorder.run(StockMasterSyncTrigger.SCHEDULE)).containsSame(report);
         }
@@ -363,19 +364,95 @@ class StockMasterSyncRunRecorderTest {
             willThrow(new IllegalStateException("조회 실패")).given(repository).findById(any());
             willThrow(new IllegalStateException("넣기 실패")).given(repository).saveFileResults(any());
             StockMasterSyncReport report = report(allOk(), derived());
-            given(syncService.syncAll()).willReturn(report);
+            given(syncService.syncAll(any())).willReturn(report);
 
             assertThat(recorder.run(StockMasterSyncTrigger.SCHEDULE)).containsSame(report);
-            verify(syncService).syncAll();
+            verify(syncService).syncAll(any());
         }
 
         @Test
         @DisplayName("FAILED 기록이 실패해도 동기화 예외가 그대로 나간다")
         void failureRecordFails() {
-            willThrow(new IllegalStateException("터짐")).given(syncService).syncAll();
+            willThrow(new IllegalStateException("터짐")).given(syncService).syncAll(any());
             willThrow(new IllegalStateException("조회 실패")).given(repository).findById(any());
 
             assertThatThrownBy(() -> recorder.run(StockMasterSyncTrigger.SCHEDULE)).hasMessage("터짐");
+        }
+    }
+
+    @Nested
+    @DisplayName("보류 · 승인 자리")
+    class Hold {
+
+        private StockMasterDeriveResult heldDerive() {
+            return new StockMasterDeriveResult(false, 70_000, 5, 6, 7, 8, 9, 0, 1,
+                List.of(applied(StockMarket.US), MarketResult.held(StockMarket.KOSPI, 31L)));
+        }
+
+        @Test
+        @DisplayName("실패 없이 보류 시장이 있으면 HELD, 실패가 있으면 기존 규칙(PARTIAL)")
+        void heldStatus() {
+            assertThat(StockMasterSyncRunRecorder.statusOf(report(allOk(), heldDerive())))
+                .isEqualTo(StockMasterSyncRunStatus.HELD);
+            assertThat(StockMasterSyncRunRecorder.statusOf(report(
+                allOkExcept(MasterFile.KIS_NAS, StockMasterSyncFileStatus.FAILED), heldDerive())))
+                .isEqualTo(StockMasterSyncRunStatus.PARTIAL);
+            assertThat(StockMasterSyncRunRecorder.errorMessageOf(report(allOk(), heldDerive()))).isNull();
+        }
+
+        @Test
+        @DisplayName("보류 시장 수를 회차에, 보류 아이디를 시장 결과에 적는다 — 보류 시장은 건수를 비운다")
+        void recordsHeld() {
+            given(syncService.syncAll(any())).willReturn(report(allOk(), heldDerive()));
+
+            recorder.run(StockMasterSyncTrigger.SCHEDULE);
+
+            StockMasterSyncRun run = inserted.getFirst();
+            assertThat(run.getStatus()).isEqualTo(StockMasterSyncRunStatus.HELD);
+            assertThat(run.getHeldMarketCount()).isEqualTo(1);
+            StockMasterSyncMarketResult held = captureMarkets().stream()
+                .filter(m -> m.getMarketCode() == StockMarket.KOSPI).findFirst().orElseThrow();
+            assertThat(held.getStatus()).isEqualTo(StockMasterSyncMarketStatus.HELD);
+            assertThat(held.getHoldRowId()).isEqualTo(31L);
+            assertThat(held.getInsertedCount()).isNull();
+            assertThat(held.getActiveBefore()).isNull();
+        }
+
+        @Test
+        @DisplayName("동기화에 회차를 넘긴다 — 누가 띄웠는지와 회차 아이디(보류 행이 회차에 붙는다)")
+        void passesContext() {
+            given(syncService.syncAll(any())).willReturn(report(allOk(), derived()));
+
+            recorder.run(StockMasterSyncTrigger.SCHEDULE);
+
+            ArgumentCaptor<StockMasterSyncContext> context = ArgumentCaptor.forClass(StockMasterSyncContext.class);
+            verify(syncService).syncAll(context.capture());
+            assertThat(context.getValue().trigger()).isEqualTo(StockMasterSyncTrigger.SCHEDULE);
+            assertThat(context.getValue().runRowId()).isEqualTo(inserted.getFirst().getRowId());
+            assertThat(context.getValue().appliesHold()).isTrue();
+        }
+
+        @Test
+        @DisplayName("승인 자리 — 잡으면 APPROVAL RUNNING 회차 아이디, 바쁘면 SKIPPED 행 없이 빈 값")
+        void acquireExclusive() {
+            Optional<Long> slot = recorder.acquireExclusive(StockMasterSyncTrigger.APPROVAL);
+
+            assertThat(slot).contains(inserted.getFirst().getRowId());
+            assertThat(inserted.getFirst().getTriggerType()).isEqualTo(StockMasterSyncTrigger.APPROVAL);
+            assertThat(inserted.getFirst().getStatus()).isEqualTo(StockMasterSyncRunStatus.RUNNING);
+
+            willThrow(ConstraintViolations.unique("UK_stock_master_sync_run_running_slot")).given(repository).insert(any());
+            assertThat(recorder.acquireExclusive(StockMasterSyncTrigger.APPROVAL)).isEmpty();
+            assertThat(inserted).hasSize(1);
+        }
+
+        @Test
+        @DisplayName("승인 자리 — 유니크가 아닌 기록 오류는 던진다(자리 없이 돌지 않는다)")
+        void acquireExclusiveOtherErrorThrows() {
+            willThrow(ConstraintViolations.notNull("trigger_type")).given(repository).insert(any());
+
+            assertThatThrownBy(() -> recorder.acquireExclusive(StockMasterSyncTrigger.APPROVAL))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
         }
     }
 

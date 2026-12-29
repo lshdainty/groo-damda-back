@@ -5,6 +5,7 @@ import io.groo.damda.stock.client.dto.FetchedMasterFile;
 import io.groo.damda.stock.exception.MasterFileLayoutChangedException;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult;
 import io.groo.damda.stock.service.dto.StockMasterSourceSyncResult;
+import io.groo.damda.stock.service.dto.StockMasterSyncContext;
 import io.groo.damda.stock.service.dto.StockMasterSyncReport;
 import io.groo.damda.stock.service.dto.StockMasterSyncResult;
 import io.groo.damda.stock.type.MasterFile;
@@ -41,7 +42,7 @@ public class StockMasterSyncServiceImpl implements StockMasterSyncService {
      * 받기 · 원천 동기화에 실패한 파일은 어제까지의 원천이 그대로 활성이라 파생은 그 값으로 돈다.
      */
     @Override
-    public StockMasterSyncReport syncAll() {
+    public StockMasterSyncReport syncAll(StockMasterSyncContext context) {
         List<StockMasterSyncResult> results = new ArrayList<>();
         for (MasterFile file : MasterFile.values()) {
             results.add(syncFile(file));
@@ -49,7 +50,7 @@ public class StockMasterSyncServiceImpl implements StockMasterSyncService {
         StockMasterDeriveResult derived = null;
         String deriveError = null;
         try {
-            derived = deriver.derive();
+            derived = deriver.derive(context);
         } catch (RuntimeException e) {
             log.error("종목 마스터 파생 실패", e);
             deriveError = describe(e);

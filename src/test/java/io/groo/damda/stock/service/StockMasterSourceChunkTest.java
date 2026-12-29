@@ -6,13 +6,16 @@ import io.groo.damda.common.config.QueryDslConfig;
 import io.groo.damda.common.config.database.JpaAuditingConfig;
 import io.groo.damda.common.config.database.LoginUserAuditorAware;
 import io.groo.damda.stock.client.dto.SourceRecord;
+import io.groo.damda.stock.config.StockMasterSyncHoldProperties;
 import io.groo.damda.stock.domain.StockMasterSource;
 import io.groo.damda.stock.repository.StockMasterQueryDslRepository;
 import io.groo.damda.stock.repository.StockMasterSourceQueryDslRepository;
 import io.groo.damda.stock.repository.StockMasterSourceRepository;
+import io.groo.damda.stock.repository.StockMasterSyncHoldQueryDslRepository;
 import io.groo.damda.stock.service.dto.StockMasterSourceSyncResult;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.SourceMatchStatus;
+import io.groo.damda.support.time.UtcClockTestConfig;
 import org.hibernate.Session;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -49,7 +52,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({QueryDslConfig.class, JpaAuditingConfig.class, LoginUserAuditorAware.class,
         StockMasterSourceQueryDslRepository.class, StockMasterQueryDslRepository.class,
-        StockMasterDerivationWriter.class, StockMasterDeriver.class})
+        StockMasterDerivationWriter.class, StockMasterDeriver.class, StockMasterHoldJudge.class,
+        StockMasterSyncHoldService.class, StockMasterSyncHoldQueryDslRepository.class,
+        StockMasterSyncHoldProperties.class, UtcClockTestConfig.class})
 @ActiveProfiles("test")
 class StockMasterSourceChunkTest {
 

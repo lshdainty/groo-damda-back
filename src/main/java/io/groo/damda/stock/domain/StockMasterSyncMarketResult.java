@@ -19,7 +19,7 @@ import lombok.NoArgsConstructor;
 /**
  * 동기화 회차 × 시장 파생 결과 — 파생이 살핀 시장마다 1행(변경 없는 시장 포함). 종목 마스터 기준의 추가 · 수정 · 비활성이다.
  *
- * <p>반영하지 않은 시장(상장 목록이 비었거나 오류)은 건수가 null 이다.
+ * <p>반영하지 않은 시장(상장 목록이 비었거나 오류 · 보류)은 건수가 null 이다. 보류한 시장은 {@code holdRowId} 가 보류를 가리킨다.
  */
 @Entity
 @Table(name = "stock_master_sync_market_result")
@@ -41,6 +41,10 @@ public class StockMasterSyncMarketResult extends AuditingFieldsWithIp {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 15)
     private StockMasterSyncMarketStatus status;
+
+    /** 보류 행 아이디 — HELD 일 때만. */
+    @Column(name = "hold_row_id")
+    private Long holdRowId;
 
     /** 반영 전 그 시장의 활성 종목 마스터 행 수. */
     @Column(name = "active_before")
@@ -67,11 +71,12 @@ public class StockMasterSyncMarketResult extends AuditingFieldsWithIp {
     private YNType isDeleted;
 
     public static StockMasterSyncMarketResult of(Long runRowId, StockMarket market, StockMasterSyncMarketStatus status,
-                                                 Counts counts, String errorMessage) {
+                                                 Long holdRowId, Counts counts, String errorMessage) {
         StockMasterSyncMarketResult row = new StockMasterSyncMarketResult();
         row.runRowId = runRowId;
         row.marketCode = market;
         row.status = status;
+        row.holdRowId = holdRowId;
         row.activeBefore = counts.activeBefore();
         row.insertedCount = counts.insertedCount();
         row.updatedCount = counts.updatedCount();

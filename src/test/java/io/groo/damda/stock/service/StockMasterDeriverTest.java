@@ -18,6 +18,11 @@ import io.groo.damda.stock.repository.StockMasterQueryDslRepository;
 import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.repository.StockMasterSourceQueryDslRepository;
 import io.groo.damda.stock.repository.StockMasterSourceRepository;
+import io.groo.damda.stock.repository.StockMasterSyncHoldQueryDslRepository;
+import io.groo.damda.stock.config.StockMasterSyncHoldProperties;
+import io.groo.damda.support.time.UtcClockTestConfig;
+import io.groo.damda.stock.service.dto.StockMasterSyncContext;
+import io.groo.damda.stock.type.StockMasterSyncTrigger;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult.MarketResult;
 import io.groo.damda.stock.type.MasterFile;
@@ -56,7 +61,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({QueryDslConfig.class, JpaAuditingConfig.class, LoginUserAuditorAware.class,
         StockMasterSourceQueryDslRepository.class, StockMasterQueryDslRepository.class,
-        StockMasterDerivationWriter.class, StockMasterDeriver.class})
+        StockMasterDerivationWriter.class, StockMasterDeriver.class, StockMasterHoldJudge.class,
+        StockMasterSyncHoldService.class, StockMasterSyncHoldQueryDslRepository.class, StockMasterSyncHoldProperties.class,
+        UtcClockTestConfig.class})
 @ActiveProfiles("test")
 class StockMasterDeriverTest {
 
@@ -136,7 +143,7 @@ class StockMasterDeriverTest {
     }
 
     private StockMasterDeriveResult derive() {
-        StockMasterDeriveResult result = deriver.derive();
+        StockMasterDeriveResult result = deriver.derive(new StockMasterSyncContext(StockMasterSyncTrigger.BACKFILL, null));
         em.flush();
         em.clear();
         return result;
