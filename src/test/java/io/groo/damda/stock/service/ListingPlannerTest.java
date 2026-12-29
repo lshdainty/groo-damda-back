@@ -147,6 +147,109 @@ class ListingPlannerTest {
     }
 
     @Nested
+    @DisplayName("한투 파일 교차 중복 — 나무 분류로 판정")
+    class KisCrossFileDuplicates {
+
+        private SourceFact kisVn(MasterFile file, String symbol) {
+            return fact(file, file.getMarket().name(), symbol, "하노이종목", "HANOI CO", "2", "VND", 0, null, null);
+        }
+
+        private SourceFact nhVn(String exchange, String symbol) {
+            return fact(MasterFile.NH_OVERSEAS, exchange, symbol, "하노이종목", "HANOI CO ORD", "01", "VND", 0, null,
+                "VN000000" + symbol);
+        }
+
+        @Test
+        @DisplayName("호치민 · 하노이 파일에 같은 심볼, 나무는 HNX → HNX 상장 하나만, 호치민 원천은 IGNORED")
+        void nhPicksHnx() {
+            SourceFact hsx = kisVn(MasterFile.KIS_HSX, "PVS");
+            SourceFact hnx = kisVn(MasterFile.KIS_HNX, "PVS");
+            SourceFact nh = nhVn("HNX", "PVS");
+
+            ListingPlanner.Plan plan = ListingPlanner.plan(List.of(hsx, hnx, nh));
+
+            assertThat(plan.listingsOf(StockMarket.HSX)).isEmpty();
+            assertThat(plan.listingsOf(StockMarket.HNX)).hasSize(1);
+            assertThat(plan.listingsOf(StockMarket.HNX).get(0).sources()).containsExactly(hnx, nh);
+            assertThat(plan.ignored()).containsExactly(hsx);
+        }
+
+        @Test
+        @DisplayName("나무 원천이 없으면 판단 근거가 없어 두 시장 모두 유지(현행)")
+        void withoutNhKeepsBoth() {
+            ListingPlanner.Plan plan = ListingPlanner.plan(List.of(
+                kisVn(MasterFile.KIS_HSX, "PVS"),
+                kisVn(MasterFile.KIS_HNX, "PVS")));
+
+            assertThat(plan.listingsOf(StockMarket.HSX)).hasSize(1);
+            assertThat(plan.listingsOf(StockMarket.HNX)).hasSize(1);
+            assertThat(plan.ignored()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("나무가 후보 밖 시장을 가리키거나 후보 둘을 다 가리키면 그대로 둔다")
+        void ambiguousNhKeepsBoth() {
+            ListingPlanner.Plan plan = ListingPlanner.plan(List.of(
+                kisVn(MasterFile.KIS_HSX, "PVS"),
+                kisVn(MasterFile.KIS_HNX, "PVS"),
+                nhVn("HSX", "PVS"),
+                nhVn("HNX", "PVS"),
+                kisVn(MasterFile.KIS_HSX, "ABC"),
+                kisVn(MasterFile.KIS_HNX, "ABC"),
+                fact(MasterFile.NH_OVERSEAS, "HKG", "ABC", "홍콩", "HK CO", "01", "HKD", 3, null, null)));
+
+            assertThat(plan.listingsOf(StockMarket.HSX)).extracting(l -> l.values().symbol())
+                .containsExactlyInAnyOrder("PVS", "ABC");
+            assertThat(plan.listingsOf(StockMarket.HNX)).extracting(l -> l.values().symbol())
+                .containsExactlyInAnyOrder("PVS", "ABC");
+            assertThat(plan.ignored()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("상해지수(SHI) · 선전(SZS) 000001 은 나무가 SZS 를 가리켜도 둘 다 유지 — 지수 시장은 대상이 아니다")
+        void indexMarketNotTarget() {
+            ListingPlanner.Plan plan = ListingPlanner.plan(List.of(
+                fact(MasterFile.KIS_SHI, "SHI", "000001", "상해종합", "SSE Composite", "1", "CNY", 3, null, null),
+                fact(MasterFile.KIS_SZS, "SZS", "000001", "평안은행", "PING AN BANK", "2", "CNY", 3, null, null),
+                fact(MasterFile.NH_OVERSEAS, "SHZ", "000001", "평안은행", "PING AN BANK ORD A", "01", "CNY", 2, null,
+                    "CNE000000040")));
+
+            assertThat(only(plan, StockMarket.SHI).securityType()).isEqualTo(StockSecurityType.INDEX);
+            assertThat(plan.listingsOf(StockMarket.SZS).get(0).sources()).hasSize(2);
+            assertThat(plan.ignored()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("대소문자만 다른 심볼도 같은 것으로 본다")
+        void caseInsensitive() {
+            SourceFact hsx = kisVn(MasterFile.KIS_HSX, "pvs");
+            SourceFact hnx = kisVn(MasterFile.KIS_HNX, "PVS");
+            SourceFact nh = nhVn("HNX", "Pvs");
+
+            ListingPlanner.Plan plan = ListingPlanner.plan(List.of(hsx, hnx, nh));
+
+            assertThat(plan.listingsOf(StockMarket.HSX)).isEmpty();
+            assertThat(plan.listingsOf(StockMarket.HNX).get(0).sources()).containsExactly(hnx, nh);
+            assertThat(plan.ignored()).containsExactly(hsx);
+        }
+
+        @Test
+        @DisplayName("한쪽 파일에만 있는 종목은 나무가 다른 시장을 가리켜도 건드리지 않는다")
+        void singleFileUntouched() {
+            ListingPlanner.Plan plan = ListingPlanner.plan(List.of(
+                kisVn(MasterFile.KIS_HSX, "VNM"),
+                nhVn("HSX", "VNM"),
+                kisVn(MasterFile.KIS_HSX, "ONLY"),
+                nhVn("HNX", "ONLY")));
+
+            assertThat(plan.listingsOf(StockMarket.HSX)).extracting(l -> l.values().symbol())
+                .containsExactlyInAnyOrder("VNM", "ONLY");
+            assertThat(plan.listingsOf(StockMarket.HNX)).hasSize(1);
+            assertThat(plan.ignored()).isEmpty();
+        }
+    }
+
+    @Nested
     @DisplayName("한글명 — 해외는 나무 기본, 3단계")
     class Names {
 

@@ -8,17 +8,23 @@ import io.groo.damda.stock.type.MasterFileFormat;
 import io.groo.damda.stock.type.MasterSource;
 import io.groo.damda.stock.type.StockMarket;
 import io.groo.damda.stock.type.StockSecurityType;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 새 동기화 경로의 대사 — 두 소스의 활성 원천 행을 <b>상장 하나</b>로 묶고 칸별 정본 규칙으로 종목 마스터 한 행의 값을 정한다.
@@ -34,6 +40,13 @@ import java.util.function.Function;
  *   <li><b>국내 업종지수</b> — {@code KRX_IDX} 끼리</li>
  *   <li><b>그 밖의 해외</b> — 거래소별(KIS 파일 시장 · NH SHC→SHS · SHZ→SZS · TYO→TSE · HKG→HKS · HNX · HSX).
  *       지수는 KIS 지수 파일(SHI · SZI)의 시장끼리. NH 만 주는 시장(ASX · GER · LSE · JKT)은 자기 시장</li>
+ *   <li><b>한투 파일 교차 중복은 나무 분류로</b> — 나무 거래소 코드가 있는 시장(SHS · SZS · TSE · HKS · HNX · HSX)의
+ *       KIS 파일끼리 같은 나라에서 같은 심볼이 둘 이상의 시장에 나오면, 그 심볼의 NH 원천이 가리키는 시장을 본다.
+ *       NH 가 후보 중 정확히 하나를 가리키면 나머지 시장의 KIS 원천은 묶지 않는다(IGNORED). NH 가 없거나 후보 밖이거나
+ *       둘 이상을 가리키면 근거가 없어 그대로 둔다. 실측 — 한투가 호치민 파일(hsxmst)에 하노이 종목 299개를 거래소
+ *       코드만 HSX 로 바꿔 한 번 더 실어 보내(같은 종목은 hnxmst 에도 있고 나무는 HNX 로 분류) 두 시장에 상장이 하나씩
+ *       생겼다. 지수 시장(SHI · SZI)은 NH 코드가 없어 대상이 아니다 — 상해지수 000001 과 선전 000001 은 번호만 같은
+ *       다른 상품이다</li>
  *   <li>모르는 원천 시장(NH 의 처음 보는 거래소 · 국내 시장구분)은 묶지 않는다 — IGNORED</li>
  * </ul>
  * 심볼 비교는 대소문자를 가리지 않는다 — DB 콜레이션({@code utf8mb4_unicode_ci})이 유니크 키를 그렇게 본다.
@@ -54,6 +67,7 @@ import java.util.function.Function;
  * </ul>
  * 한글명(대체 포함)이나 통화를 끝내 못 정한 상장은 만들 수 없어(NOT NULL) 그 원천을 IGNORED 로 둔다.
  */
+@Slf4j
 final class ListingPlanner {
 
     static final String NAME_SOURCE_EN = "EN";
@@ -100,12 +114,15 @@ final class ListingPlanner {
             }
         }
 
+        List<SourceFact> sortedFacts = sorted(facts);
+        Set<SourceFact> crossDuplicates = kisCrossFileDuplicates(sortedFacts, kisDomesticMarket);
+
         Map<String, List<SourceFact>> groups = new LinkedHashMap<>();
         Map<String, StockMarket> groupMarket = new LinkedHashMap<>();
         List<SourceFact> ignored = new ArrayList<>();
-        for (SourceFact fact : sorted(facts)) {
+        for (SourceFact fact : sortedFacts) {
             StockMarket market = marketOf(fact, kisDomesticMarket);
-            if (market == null || fact.matchSymbol() == null) {
+            if (market == null || fact.matchSymbol() == null || crossDuplicates.contains(fact)) {
                 ignored.add(fact);
                 continue;
             }
@@ -124,6 +141,71 @@ final class ListingPlanner {
             listings.computeIfAbsent(values.market(), m -> new ArrayList<>()).add(new Listing(values, List.copyOf(sources)));
         });
         return new Plan(listings, ignored);
+    }
+
+    /**
+     * 한투 파일 교차 중복 — 나무 거래소 코드가 있는 시장의 KIS 원천이 같은 나라 · 같은 심볼로 둘 이상의 시장에 있을 때,
+     * NH 원천이 후보 시장 중 정확히 하나를 가리키면 나머지 시장의 KIS 원천을 돌려준다(묶지 않을 원천).
+     * NH 가 없거나 후보 밖이거나 둘 이상을 가리키면 판단 근거가 없어 아무것도 돌려주지 않는다.
+     */
+    static Set<SourceFact> kisCrossFileDuplicates(List<SourceFact> facts, Map<String, StockMarket> kisDomesticMarket) {
+        // (나라:심볼) → 시장 → 그 시장의 KIS 원천
+        Map<String, Map<StockMarket, List<SourceFact>>> kisByKey = new LinkedHashMap<>();
+        // (나라:심볼) → NH 원천이 가리키는 시장
+        Map<String, Set<StockMarket>> nhByKey = new LinkedHashMap<>();
+        for (SourceFact fact : facts) {
+            if (fact.matchSymbol() == null) {
+                continue;
+            }
+            if (fact.file().getFormat() == MasterFileFormat.KIS_OVERSEAS) {
+                StockMarket market = fact.file().getMarket();
+                if (market != null && market.getNhExchangeCode() != null) {
+                    kisByKey.computeIfAbsent(crossKey(market, fact), k -> new EnumMap<>(StockMarket.class))
+                        .computeIfAbsent(market, m -> new ArrayList<>()).add(fact);
+                }
+            } else if (fact.file().getFormat() == MasterFileFormat.NH_OVERSEAS) {
+                StockMarket market = marketOf(fact, kisDomesticMarket);
+                if (market != null) {
+                    nhByKey.computeIfAbsent(crossKey(market, fact), k -> EnumSet.noneOf(StockMarket.class)).add(market);
+                }
+            }
+        }
+
+        Set<SourceFact> dropped = Collections.newSetFromMap(new IdentityHashMap<>());
+        // "떨어뜨린 시장→남긴 시장" → 심볼(로그용)
+        Map<String, List<String>> droppedByPair = new TreeMap<>();
+        kisByKey.forEach((key, byMarket) -> {
+            if (byMarket.size() < 2) {
+                return;
+            }
+            Set<StockMarket> nhPicked = EnumSet.noneOf(StockMarket.class);
+            nhPicked.addAll(nhByKey.getOrDefault(key, Set.of()));
+            nhPicked.retainAll(byMarket.keySet());
+            if (nhPicked.size() != 1) {
+                return;
+            }
+            StockMarket keep = nhPicked.iterator().next();
+            byMarket.forEach((market, sources) -> {
+                if (market == keep) {
+                    return;
+                }
+                dropped.addAll(sources);
+                List<String> symbols = droppedByPair.computeIfAbsent(market + "→" + keep, p -> new ArrayList<>());
+                sources.forEach(s -> symbols.add(s.matchSymbol()));
+            });
+        });
+        if (!droppedByPair.isEmpty()) {
+            String summary = droppedByPair.entrySet().stream()
+                .map(e -> e.getKey() + " " + e.getValue().size() + "건 (예: "
+                    + String.join(", ", e.getValue().subList(0, Math.min(5, e.getValue().size()))) + ")")
+                .collect(Collectors.joining(" · "));
+            log.warn("종목 대사 - 한투 파일 교차 중복을 나무 분류로 정리해 원천을 묶지 않음: {}", summary);
+        }
+        return dropped;
+    }
+
+    private static String crossKey(StockMarket market, SourceFact fact) {
+        return market.getCountryCode() + ':' + upper(fact.matchSymbol());
     }
 
     /** 원천 행이 속할 우리 시장. 모르면 null. */
