@@ -88,6 +88,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
             throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_FX_LINE_NOT_TRADABLE);
         }
         LocalDateTime tradeAt = command.tradeDate() != null ? command.tradeDate() : userClock.now(command.userRowId());
+        requireNotAfterToday(command.userRowId(), tradeAt);
         requireNotBeforeAssetCreated(earliestTradeAt(asset, type), tradeAt);
         BigDecimal quantity = command.quantity();
         if (quantity == null || quantity.signum() <= 0) {
@@ -540,6 +541,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         Asset asset = findInvestmentAsset(command.assetRowId(), command.userRowId());
         LocalDateTime tradeAt = command.tradeDate() != null ? command.tradeDate() : userClock.now(command.userRowId());
         // 저장과 같은 규칙으로 막는다 — 미리보기만 통과시키면 저장에서야 막힌다. 통과하면 그 하한을 실어 준다.
+        requireNotAfterToday(command.userRowId(), tradeAt);
         LocalDateTime earliest = earliestTradeAt(asset, command.tradeType());
         requireNotBeforeAssetCreated(earliest, tradeAt);
         // 달러 결제 — 저장과 같은 계산이되 폼을 막지 않는다(입력이 덜 찼으면 원화 칸만 비운다).
@@ -620,6 +622,16 @@ public class AssetTradeServiceImpl implements AssetTradeService {
      */
     private LocalDateTime earliestTradeAt(Asset asset, TradeType type) {
         return type == TradeType.OPENING ? null : balanceHistoryService.initAnchorAt(asset);
+    }
+
+    /**
+     * 매매 날짜가 오늘(사용자 시간대)보다 뒤면 400(AST_047) — 매매는 일어난 일만 적는다(QA 12-25 결정 6).
+     * 날짜 단위다: 오늘이면 지금보다 늦은 시각도 된다(웹 · 앱 날짜 고르개가 내일부터 막는 선과 같다).
+     */
+    private void requireNotAfterToday(Long userRowId, LocalDateTime tradeAt) {
+        if (tradeAt != null && tradeAt.toLocalDate().isAfter(userClock.now(userRowId).toLocalDate())) {
+            throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_FUTURE_DATE);
+        }
     }
 
     /** 매매 시각이 하한보다 이르면 400 — 문구에 자산을 만든 시각을 넣는다. 같은 시각은 된다. */

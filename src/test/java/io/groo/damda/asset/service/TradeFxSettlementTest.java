@@ -73,7 +73,8 @@ class TradeFxSettlementTest {
     private static final long ASSET_ID = 11L;
     private static final long USD_ASSET_ID = 12L;
     private static final String AAPL = "AAPL";
-    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 3, 12, 0);
+    /** [userClock] 지금 — 시험의 매매(12월 1 ~ 5일)가 모두 오늘 이전이 되게(매매는 오늘까지만, QA 12-25 결정 6). */
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 5, 12, 0);
 
     private User user;
     private Asset account;

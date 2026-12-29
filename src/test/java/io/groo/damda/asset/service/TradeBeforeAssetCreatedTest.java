@@ -309,6 +309,53 @@ class TradeBeforeAssetCreatedTest {
         }
     }
 
+    // === 오늘 뒤 =================================================================
+
+    @Nested
+    @DisplayName("오늘 뒤 날짜 막기(QA 12-25 결정 6 — 매매 일시는 오늘까지만)")
+    class FutureDate {
+
+        private void assertFuture(ThrowingCallable call) {
+            assertThatThrownBy(call)
+                .isInstanceOf(InvalidValueException.class)
+                .satisfies(e -> assertThat(((InvalidValueException) e).getErrorCode())
+                    .isEqualTo(DeskErrorCode.ASSET_TRADE_FUTURE_DATE));
+        }
+
+        @Test
+        @DisplayName("내일 매매는 생성 · 미리보기 모두 400(AST_047), 아무것도 안 남는다 — 원화 · 달러 결제 · 기초 보유")
+        void rejectsTomorrow() {
+            LocalDateTime tomorrow = LocalDateTime.of(2026, 12, 4, 0, 0);
+            assertFuture(() -> sut.createTrade(trade(TradeType.BUY, "1", 151_000L, tomorrow)));
+            assertFuture(() -> sut.createTrade(fx(TradeType.BUY, "1", "100", tomorrow)));
+            assertFuture(() -> sut.createTrade(trade(TradeType.OPENING, "10", 600_000L, tomorrow)));
+            assertFuture(() -> sut.previewTrade(trade(TradeType.SELL, "1", 259_500L, tomorrow.plusDays(30))));
+
+            verify(tradeRepository, never()).save(any(AssetTrade.class));
+            assertThat(holdings).isEmpty();
+        }
+
+        @Test
+        @DisplayName("날짜 단위 — 오늘이면 지금(19:30)보다 늦은 23:59 도 된다")
+        void allowsLaterTimeToday() {
+            sut.createTrade(trade(TradeType.BUY, "1", 151_000L, today(23, 59)));
+            assertThat(sut.previewTrade(trade(TradeType.BUY, "1", 151_000L, today(23, 59)))
+                .earliestTradeAt()).isEqualTo(CREATED);
+
+            assertThat(trades).extracting(AssetTrade::getTradeDate).containsExactly(today(23, 59));
+        }
+
+        @Test
+        @DisplayName("문구(실물 번들) — 한국어 · 영어")
+        void messages() {
+            assertThat(messageResolver.getMessage(DeskErrorCode.ASSET_TRADE_FUTURE_DATE))
+                .isEqualTo("거래 일시는 오늘까지만 고를 수 있어요");
+            LocaleContextHolder.setLocale(Locale.ENGLISH);
+            assertThat(messageResolver.getMessage(DeskErrorCode.ASSET_TRADE_FUTURE_DATE))
+                .isEqualTo("You can pick a trade date up to today.");
+        }
+    }
+
     // === 취소 ==================================================================
 
     @Nested
