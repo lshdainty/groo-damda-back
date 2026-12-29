@@ -65,6 +65,30 @@ class NotificationMessagesTest {
     }
 
     @Test
+    @DisplayName("일정 알림 앞 시간 — 분을 일 · 시간 · 분으로 나눠 말한다(1일 전이 \"1,440분 전\" 이 아니다)")
+    void eventReminderLeadUsesDaysHoursMinutes() {
+        assertThat(sut.eventReminderMessage(5)).isEqualTo("5분 전 알림");
+        assertThat(sut.eventReminderMessage(60)).isEqualTo("1시간 전 알림");
+        assertThat(sut.eventReminderMessage(90)).isEqualTo("1시간 30분 전 알림");
+        assertThat(sut.eventReminderMessage(1440)).isEqualTo("1일 전 알림");
+        assertThat(sut.eventReminderMessage(1500)).isEqualTo("1일 1시간 전 알림");
+        assertThat(sut.eventReminderMessage(2 * 1440 + 15)).isEqualTo("2일 15분 전 알림");
+        assertThat(sut.eventReminderMessage(0)).isEqualTo("0분 전 알림");
+    }
+
+    @Test
+    @DisplayName("일정 알림 앞 시간 — 영어는 단수 · 복수를 가른다")
+    void eventReminderLeadInEnglish() {
+        LocaleContextHolder.setLocale(Locale.ENGLISH);
+
+        assertThat(sut.eventReminderMessage(1)).isEqualTo("1 minute to go");
+        assertThat(sut.eventReminderMessage(30)).isEqualTo("30 minutes to go");
+        assertThat(sut.eventReminderMessage(60)).isEqualTo("1 hour to go");
+        assertThat(sut.eventReminderMessage(1440)).isEqualTo("1 day to go");
+        assertThat(sut.eventReminderMessage(2 * 1440 + 2 * 60 + 1)).isEqualTo("2 days 2 hours 1 minute to go");
+    }
+
+    @Test
     @DisplayName("카테고리 이름에 중괄호·따옴표가 있어도 문구가 안 깨진다 — 인자는 패턴이 아니다")
     void userSuppliedNamesAreNotTreatedAsPatterns() {
         // 카테고리 이름은 사용자가 짓는다. MessageFormat 은 인자가 아니라 패턴만 해석하므로

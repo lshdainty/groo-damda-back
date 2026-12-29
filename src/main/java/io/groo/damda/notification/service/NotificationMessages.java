@@ -6,6 +6,8 @@ import org.springframework.context.i18n.LocaleContext;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -41,6 +43,9 @@ public class NotificationMessages {
 
     /** 요청이 없는 자리(스케줄러)에서 알림을 굳힐 로케일. 위 클래스 주석 참고. */
     static final Locale FALLBACK = Locale.KOREAN;
+
+    private static final int MINUTES_PER_HOUR = 60;
+    private static final int MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
 
     private final MessageSource messageSource;
 
@@ -82,8 +87,27 @@ public class NotificationMessages {
         return get("notification.event.reminder.title", eventTitle);
     }
 
+    /**
+     * "1일 전 알림" · "1시간 30분 전 알림" — 분 값을 일 · 시간 · 분으로 나눠 0 이 아닌 단위만 큰 것부터 잇는다.
+     * 종전엔 분 그대로 실어 1일 전이 "1,440분 전 알림" 으로 굳었다(QA 12-25 F8). 일정 폼의 고르는 칸
+     * (5 · 15 · 30분 · 1시간 · 1일 전)과 같은 말이 되고, 칸 밖의 값(예: 90)도 "1시간 30분" 으로 읽힌다.
+     */
     public String eventReminderMessage(int minutesBefore) {
-        return get("notification.event.reminder.message", minutesBefore);
+        return get("notification.event.reminder.message", reminderLead(minutesBefore));
+    }
+
+    private String reminderLead(int minutesBefore) {
+        if (minutesBefore <= 0) {
+            return get("notification.event.reminder.unit.minute", minutesBefore);
+        }
+        int days = minutesBefore / MINUTES_PER_DAY;
+        int hours = (minutesBefore % MINUTES_PER_DAY) / MINUTES_PER_HOUR;
+        int minutes = minutesBefore % MINUTES_PER_HOUR;
+        List<String> parts = new ArrayList<>(3);
+        if (days > 0) parts.add(get("notification.event.reminder.unit.day", days));
+        if (hours > 0) parts.add(get("notification.event.reminder.unit.hour", hours));
+        if (minutes > 0) parts.add(get("notification.event.reminder.unit.minute", minutes));
+        return String.join(" ", parts);
     }
 
     // ── 공통 ─────────────────────────────────────────────────────────────────
