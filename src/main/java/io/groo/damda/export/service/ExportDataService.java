@@ -3,7 +3,9 @@ package io.groo.damda.export.service;
 import io.groo.core.time.UserClock;
 import io.groo.core.type.YNType;
 import io.groo.core.util.TimeUtils;
+import io.groo.damda.asset.domain.Asset;
 import io.groo.damda.asset.repository.AssetRepository;
+import io.groo.damda.asset.service.AssetBalanceHistoryService;
 import io.groo.damda.asset.service.dto.AssetServiceDto;
 import io.groo.damda.calendar.repository.CalendarEventRepository;
 import io.groo.damda.calendar.service.dto.CalendarEventServiceDto;
@@ -64,6 +66,7 @@ public class ExportDataService {
     private final ExpenseCategoryRepository expenseCategoryRepository;
     private final ExpenseBudgetRepository expenseBudgetRepository;
     private final AssetRepository assetRepository;
+    private final AssetBalanceHistoryService balanceHistoryService;
     private final MemoRepository memoRepository;
     private final CalendarEventRepository calendarEventRepository;
     private final TodoRepository todoRepository;
@@ -141,8 +144,14 @@ public class ExportDataService {
             col("includedInTotal", "총자산 포함", ExportCellKind.YES_NO),
             col("amountHidden", "금액 숨김", ExportCellKind.YES_NO));
         List<List<String>> rows = new ArrayList<>();
-        assetRepository.findByUser(userRowId).forEach(a -> {
-            AssetServiceDto.AssetInfo i = AssetServiceDto.AssetInfo.from(a);
+        List<Asset> assets = assetRepository.findByUser(userRowId);
+        // 잔액은 자산 목록 화면(AssetServiceImpl#getAssets)과 같은 출처 — 이력 집계를 지금 시각으로 한 번에 잰다.
+        // 자산에는 잔액 캐시 칸이 없어 이 집계를 건너뛰면 전부 0 이 된다(QA 12-25 F1). 자산마다 묻지 않는다.
+        Map<Long, AssetBalanceHistoryService.Split> balances =
+            balanceHistoryService.balancesAt(assets, userClock.now(userRowId));
+        assets.forEach(a -> {
+            AssetServiceDto.AssetInfo i = AssetServiceDto.AssetInfo.from(a, List.of(),
+                balances.getOrDefault(a.getRowId(), AssetBalanceHistoryService.Split.ZERO));
             rows.add(List.of(
                 cell(i.assetName()),
                 cell(i.assetType()),

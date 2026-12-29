@@ -443,16 +443,6 @@ public class AssetServiceDto {
                 modifyAt, monthlyUsedAmount, null, false, null, null, null, null, List.of(), 0L);
         }
 
-        /** 잔액 없이(0) 만든다 — 잔액이 화면에 안 쓰이는 응답 전용. */
-        public static AssetInfo from(Asset asset) {
-            return from(asset, List.of(), null);
-        }
-
-        /** 잔액 없이(0) 만든다 — 호출부가 집계 결과를 따로 붙일 때. */
-        public static AssetInfo from(Asset asset, List<HoldingInfo> holdings) {
-            return from(asset, holdings, null);
-        }
-
         /**
          * @param split 이력에서 집계한 채널별 잔액. 자산에 잔액 캐시 컬럼은 없다 —
          *             금액은 언제나 이력이 진실이고, 캐시를 두면 어긋난 값으로 판단하게 된다.
