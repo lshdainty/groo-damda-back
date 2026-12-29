@@ -22,8 +22,7 @@ public class ExpenseBudgetServiceDto {
         Integer year,
         Integer month,
         Long totalLimit,
-        Long totalSpent,
-        Double compliancePercent
+        Long totalSpent
     ) {}
 
     public record BudgetInfo(

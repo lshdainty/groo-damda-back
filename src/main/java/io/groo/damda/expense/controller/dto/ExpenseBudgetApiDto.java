@@ -93,16 +93,21 @@ public class ExpenseBudgetApiDto {
         }
     }
 
+    /**
+     * 한 달의 한도 · 지출(정수 원). <b>퍼센트는 싣지 않는다</b> — 화면이 {@code totalSpent / totalLimit} 를
+     * 진행률 규칙(정수 · 99/101 경계)으로 한 번만 반올림한다. 같은 화면의 총 예산 카드가 이 식으로 그리는데,
+     * 서버가 소수 첫째 자리로 먼저 반올림해 보내면 두 번 반올림돼 72.465% 가 카드 72% · 이행률 73% 로 갈렸다
+     * (QA 12-25 F9).
+     */
     public record ComplianceMonthResponse(
         Integer year,
         Integer month,
         Long totalLimit,
-        Long totalSpent,
-        Double compliancePercent
+        Long totalSpent
     ) {
         public static ComplianceMonthResponse from(ExpenseBudgetServiceDto.ComplianceMonth c) {
             return new ComplianceMonthResponse(
-                c.year(), c.month(), c.totalLimit(), c.totalSpent(), c.compliancePercent()
+                c.year(), c.month(), c.totalLimit(), c.totalSpent()
             );
         }
     }
