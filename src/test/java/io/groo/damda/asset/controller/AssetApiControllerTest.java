@@ -213,6 +213,23 @@ class AssetApiControllerTest {
                 .andExpect(jsonPath("$.data.holdings[1].holdingName").value("금괴"));
     }
 
+    @Test
+    @DisplayName("GET /assets — debt 칸은 요약과 같은 규칙: 음수 입출금(마이너스 통장)은 true, 양수 입출금은 false (QA 12-25 결정 3)")
+    void responseCarriesDebtFlag() throws Exception {
+        AssetServiceDto.AssetInfo base = sampleAsset();
+        AssetServiceDto.AssetInfo overdraft = new AssetServiceDto.AssetInfo(
+                101L, 1L, "마이너스", AssetType.BANK_ACCOUNT, -1_511_850L, -1_511_850L, 0L, "KRW",
+                java.math.BigDecimal.ONE, null, null, null, 1, YNType.Y, YNType.N,
+                null, null, null, null, null, null, null,
+                List.of(), null, null, null);
+        given(assetService.getAssets(1L)).willReturn(List.of(base, overdraft));
+
+        mockMvc.perform(get("/api/v1/assets"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.assets[0].debt").value(false))
+                .andExpect(jsonPath("$.data.assets[1].debt").value(true));
+    }
+
     private AssetServiceDto.AssetInfo sampleAsset() {
         return new AssetServiceDto.AssetInfo(
                 100L, 1L, "주거래", AssetType.BANK_ACCOUNT, 50_000L, 50_000L, 0L, "KRW",

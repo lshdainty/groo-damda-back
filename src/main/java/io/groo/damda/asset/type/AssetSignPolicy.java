@@ -10,21 +10,43 @@ package io.groo.damda.asset.type;
  * 입출금(마이너스 통장)이 부채로 넘어가 홈과 자산 화면의 총자산이 그 금액만큼 어긋났다.
  *
  * <p>마이너스 통장에 새 {@link AssetType} 을 만들지 않는다(사용자 확정). 저장은
- * {@code BANK_ACCOUNT} + 음수 잔액이고, 그래서 <b>집계 소속은 자산군</b>(총자산을 깎는다)
- * 이면서 <b>저장 부호는 음수</b>다 — 두 규칙이 서로 다른 질문에 답한다.
+ * {@code BANK_ACCOUNT} + 음수 잔액이고, 집계에서는 <b>부채</b>다(사용자 결정, QA 12-25 결정 3 —
+ * 입력 안내가 "빚으로 계산돼요" 인데 홈 자산에 음수로 들어가 "자산 −1,511,850원" 이 됐다).
+ * 자산/부채를 가르는 규칙은 {@link #isDebt} 하나다 — 요약 · 추이 · 자산 목록의 {@code debt} 칸이 모두 이것을 본다.
  */
 public final class AssetSignPolicy {
 
     private AssetSignPolicy() {}
 
     /**
-     * 잔액을 음수(빚)로 관리하는 부채군.
+     * 잔액을 음수(빚)로 관리하는 부채군 — <b>종류만으로</b> 정해지는 부채.
      *
      * <p>체크카드는 자체 잔액이 없어(연결 계좌에서 즉시 빠진다) 자산군이다.
-     * 마이너스 통장은 {@code BANK_ACCOUNT} 라 여기 안 들어온다 — 음수 잔액인 채 자산군에 남는다.
+     * 마이너스 통장은 {@code BANK_ACCOUNT} 라 종류만으로는 못 가른다 — 집계는 {@link #isDebt} 를 쓴다.
      */
     public static boolean isDebtType(AssetType type) {
         return type == AssetType.CREDIT_CARD || type == AssetType.LOAN;
+    }
+
+    /**
+     * 집계에서 이 자산이 부채 쪽인가 — 자산/부채를 가르는 <b>유일한</b> 규칙.
+     *
+     * <ul>
+     *   <li>부채군(신용카드 · 대출)은 잔액 부호와 무관하게 부채다. 선결제해 양수가 된 카드는 부채 쪽에 남아
+     *       <b>부채를 줄인다</b>(총부채가 음수가 될 수 있다 — QA #21 이 고정한 규칙 그대로).</li>
+     *   <li>마이너스 통장(잔액이 음수인 입출금)도 부채다. 마이너스 통장인지는 저장되지 않아(종류는
+     *       {@code BANK_ACCOUNT}, {@code isOverdraft} 는 부호만 정하고 버리는 입력) 웹 · 앱 이름표와 같은
+     *       기준 — {@code BANK_ACCOUNT} 이고 잔액이 음수 — 으로 알아본다.</li>
+     *   <li>그래서 잔액이 0 이상이 된 마이너스 통장은 보통 입출금과 구별되지 않아 자산이다(이름표도 "입출금").
+     *       카드처럼 늘 부채 쪽에 두려면 마이너스 통장 여부를 저장해야 한다.</li>
+     * </ul>
+     *
+     * <p>어느 쪽으로 세든 순자산(자산 − 부채 = 잔액 합)은 같다 — 바뀌는 건 자산 · 부채 칸의 나눔뿐이다.
+     *
+     * @param balance 잔액(원화 환산 여부 무관 — 부호만 본다)
+     */
+    public static boolean isDebt(AssetType type, long balance) {
+        return isDebtType(type) || (type == AssetType.BANK_ACCOUNT && balance < 0);
     }
 
     /**

@@ -1840,15 +1840,11 @@ public class AssetServiceImpl implements AssetService {
             // 순자산에 1,000원으로 들어가 합계가 무너진다(원화 자산은 환산율 1이라 그대로).
             long bal = krwOf(at, a);
             totalBalance += bal;
-            // 부호가 아니라 <b>유형</b>으로 가른다(QA #21). 부호로 가르면 잔액이 음수인
-            // 입출금(마이너스 통장)이 부채로 넘어가, 유형으로 가르는 자산 화면과 총자산이
-            // 그 금액만큼 어긋난다(실측 차이 50,000).
-            //
-            // 자산군은 음수도 그대로 더한다 — 마이너스 통장은 총자산을 깎는 게 맞다.
-            // 부채군은 부호를 뒤집어 더하므로 선결제해 양수가 된 카드는 <b>부채를 줄인다</b>
-            // (그래서 totalDebt 는 음수가 될 수 있다). abs() 로 묶으면 그 카드가 자산에서
-            // 빠지고 부채로도 더해져 두 번 깎인다.
-            if (AssetSignPolicy.isDebtType(a.getAssetType())) {
+            // 자산/부채는 AssetSignPolicy.isDebt 하나로 가른다 — 카드 · 대출과 마이너스 통장(음수 입출금)이
+            // 부채다(QA 12-25 결정 3). 부채 쪽은 부호를 뒤집어 더하므로 선결제해 양수가 된 카드는
+            // <b>부채를 줄인다</b>(그래서 totalDebt 는 음수가 될 수 있다). abs() 로 묶으면 그 카드가
+            // 자산에서 빠지고 부채로도 더해져 두 번 깎인다.
+            if (AssetSignPolicy.isDebt(a.getAssetType(), bal)) {
                 totalDebt += -bal;
             } else {
                 totalAssets += bal;
@@ -1857,7 +1853,7 @@ public class AssetServiceImpl implements AssetService {
             acc[0] += bal;
             acc[1] += 1;
         }
-        // 새 식에서도 totalAssets - totalDebt = Σ자산군 + Σ부채군 = totalBalance 라 항등이 유지된다.
+        // totalAssets - totalDebt = Σ자산 쪽 + Σ부채 쪽 = totalBalance 라 항등이 유지된다.
         long netWorth = totalAssets - totalDebt;
 
         long lastMonthNetWorth = netWorthOf(included, prev);
@@ -1907,8 +1903,8 @@ public class AssetServiceImpl implements AssetService {
             for (Asset a : included) {
                 List<AssetBalanceHistoryService.Split> seq = series.get(a.getRowId());
                 long bal = krwOf(a, seq == null ? AssetBalanceHistoryService.Split.ZERO : seq.get(i));
-                // 요약과 같은 규칙 — 부호로 가른다(선결제 카드가 두 번 깎이지 않게).
-                if (bal < 0) {
+                // 요약과 같은 규칙(AssetSignPolicy.isDebt) — 순자산만 내므로 숫자는 나눔과 무관하다.
+                if (AssetSignPolicy.isDebt(a.getAssetType(), bal)) {
                     debt += -bal;
                 } else {
                     assets += bal;

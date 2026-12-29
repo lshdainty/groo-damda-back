@@ -30,12 +30,44 @@ class AssetSignPolicyTest {
         }
 
         @Test
-        @DisplayName("입출금은 잔액이 음수(마이너스 통장)여도 자산군 — 유형이 기준이라 부호를 안 본다")
+        @DisplayName("isDebtType 은 종류만 본다 — 입출금 · 예적금 · 현금 · 투자는 부채군이 아니다")
         void bankAccountIsNeverDebtType() {
             assertThat(AssetSignPolicy.isDebtType(AssetType.BANK_ACCOUNT)).isFalse();
             assertThat(AssetSignPolicy.isDebtType(AssetType.SAVINGS)).isFalse();
             assertThat(AssetSignPolicy.isDebtType(AssetType.CASH)).isFalse();
             assertThat(AssetSignPolicy.isDebtType(AssetType.INVESTMENT)).isFalse();
+        }
+    }
+
+    @Nested
+    @DisplayName("isDebt — 집계에서 자산/부채를 가르는 유일한 규칙(QA 12-25 결정 3)")
+    class DebtClassification {
+
+        @Test
+        @DisplayName("카드 · 대출은 잔액 부호와 무관하게 부채 — 선결제로 양수여도 부채 쪽에 남는다")
+        void debtTypesRegardlessOfSign() {
+            assertThat(AssetSignPolicy.isDebt(AssetType.CREDIT_CARD, -356_800L)).isTrue();
+            assertThat(AssetSignPolicy.isDebt(AssetType.CREDIT_CARD, 10_000L)).isTrue();
+            assertThat(AssetSignPolicy.isDebt(AssetType.LOAN, -5_000_000L)).isTrue();
+            assertThat(AssetSignPolicy.isDebt(AssetType.LOAN, 0L)).isTrue();
+        }
+
+        @Test
+        @DisplayName("마이너스 통장(음수 입출금)은 부채, 0 이상이면 입출금이라 자산")
+        void overdraftByNegativeBankBalance() {
+            assertThat(AssetSignPolicy.isDebt(AssetType.BANK_ACCOUNT, -1L)).isTrue();
+            assertThat(AssetSignPolicy.isDebt(AssetType.BANK_ACCOUNT, -1_511_850L)).isTrue();
+            assertThat(AssetSignPolicy.isDebt(AssetType.BANK_ACCOUNT, 0L)).isFalse();
+            assertThat(AssetSignPolicy.isDebt(AssetType.BANK_ACCOUNT, 30_000L)).isFalse();
+        }
+
+        @Test
+        @DisplayName("입출금이 아닌 자산군은 음수여도 자산 — 마이너스 통장은 입출금 종류뿐이다")
+        void otherAssetTypesStayAssetsEvenNegative() {
+            assertThat(AssetSignPolicy.isDebt(AssetType.CASH, -5_000L)).isFalse();
+            assertThat(AssetSignPolicy.isDebt(AssetType.CHECK_CARD, -7_000L)).isFalse();
+            assertThat(AssetSignPolicy.isDebt(AssetType.SAVINGS, -1L)).isFalse();
+            assertThat(AssetSignPolicy.isDebt(AssetType.INVESTMENT, -449_000L)).isFalse();
         }
     }
 

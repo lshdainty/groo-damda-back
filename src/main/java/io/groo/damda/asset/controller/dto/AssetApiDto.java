@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import io.groo.damda.asset.type.HoldingType;
 import io.groo.core.type.YNType;
 import io.groo.damda.asset.service.dto.AssetServiceDto;
+import io.groo.damda.asset.type.AssetSignPolicy;
 import io.groo.damda.asset.type.AssetType;
 import io.groo.damda.common.validation.AmountLimits;
 import io.groo.damda.common.validation.ColorFormat;
@@ -421,7 +422,12 @@ public class AssetApiDto {
          * 외화 예수금 원화 평가 합 — {@code holdingBalance} 안에 들어 있는 몫(원화). 없으면 0.
          * 주식 · 금 · 코인을 다 지울 때 예수금으로 흡수할 몫은 {@code holdingBalance − fxCashBalance} 다.
          */
-        Long fxCashBalance
+        Long fxCashBalance,
+        /**
+         * 집계에서 부채 쪽인가 — 요약(총자산 · 총부채)과 같은 규칙({@code AssetSignPolicy.isDebt}).
+         * 카드 · 대출과 마이너스 통장(잔액이 음수인 입출금). 화면이 같은 분류를 다시 짓지 않게 내려 준다.
+         */
+        boolean debt
     ) {
         public static AssetResponse from(AssetServiceDto.AssetInfo info) {
             return new AssetResponse(
@@ -441,7 +447,8 @@ public class AssetApiDto {
                 DueCarryoverResponse.from(info.dueCarryover()),
                 info.balanceInKrw(),
                 info.fxCash() != null ? info.fxCash().stream().map(FxCashResponse::from).toList() : List.of(),
-                info.fxCashBalance() != null ? info.fxCashBalance() : 0L
+                info.fxCashBalance() != null ? info.fxCashBalance() : 0L,
+                AssetSignPolicy.isDebt(info.assetType(), info.balance() != null ? info.balance() : 0L)
             );
         }
     }

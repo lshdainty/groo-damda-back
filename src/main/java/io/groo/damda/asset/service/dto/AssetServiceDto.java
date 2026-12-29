@@ -542,8 +542,8 @@ public class AssetServiceDto {
 
     public record AssetSummary(
         Long totalBalance,          // 기존 호환: 모든 자산 balance 합 (부채도 양수로 포함)
-        Long totalAssets,           // 순수 자산 합 (BANK_ACCOUNT, CASH, SAVINGS, INVESTMENT, CHECK_CARD)
-        Long totalDebt,             // 부채 합 (CREDIT_CARD, LOAN) — 양수
+        Long totalAssets,           // 자산 쪽 합 — AssetSignPolicy.isDebt 가 아닌 것(마이너스 통장 제외)
+        Long totalDebt,             // 부채 합 (CREDIT_CARD, LOAN, 마이너스 통장) — 양수(선결제 카드는 줄인다)
         Long netWorth,              // totalAssets - totalDebt
         Long lastMonthNetWorth,     // 이번 달 순수입을 역산해 추정한 지난달 말 순자산
         Long changeAmount,          // netWorth - lastMonthNetWorth (= 이번 달 수입 - 이번 달 지출)

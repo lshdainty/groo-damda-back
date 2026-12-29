@@ -32,9 +32,9 @@ import io.groo.core.time.UserClock;
 /**
  * 자산 순자산 집계 로직 회귀 방지 테스트 — 자산/부채 분류 합산과 netWorth 계산.
  *
- * <p>가르는 기준은 잔액의 <b>부호가 아니라 유형</b>이다(QA 2026-09-03 #21). 부호로 가르면
- * 잔액이 음수인 입출금(마이너스 통장)이 부채로 넘어가 홈과 자산 화면의 총자산이 어긋난다.
- * 대신 선결제한 카드처럼 부채군이 양수가 되면 {@code totalDebt} 가 <b>음수</b>가 될 수 있다.
+ * <p>가르는 기준은 {@code AssetSignPolicy.isDebt} 하나다 — 카드 · 대출은 <b>유형</b>으로(QA 2026-09-03 #21),
+ * 마이너스 통장(음수 입출금)도 부채다(QA 12-25 결정 3). 선결제한 카드처럼 부채군이 양수가 되면
+ * {@code totalDebt} 가 <b>음수</b>가 될 수 있다.
  * {@code netWorth == totalBalance} 단언이 두 식이 갈라지지 않게 잡아 주는 방어선이다.
  */
 @ExtendWith(MockitoExtension.class)
@@ -150,8 +150,8 @@ class AssetServiceSummaryTest {
     }
 
     @Test
-    @DisplayName("마이너스 통장 — 음수 입출금은 부채가 아니라 총자산을 깎는다(QA #21)")
-    void minusAccountStaysInAssetsNotDebt() {
+    @DisplayName("마이너스 통장 — 음수 입출금은 총자산이 아니라 총부채다(QA 12-25 결정 3)")
+    void minusAccountCountsAsDebt() {
         Asset minus = asset(1L, AssetType.BANK_ACCOUNT);
         Asset bank = asset(2L, AssetType.BANK_ACCOUNT);
         given(assetRepository.findByUser(USER_ID)).willReturn(List.of(minus, bank));
@@ -164,12 +164,46 @@ class AssetServiceSummaryTest {
 
         AssetServiceDto.AssetSummary summary = sut.getAssetSummary(USER_ID, null, null);
 
-        // 부호로 갈랐을 때는 totalAssets=1,000,000 / totalDebt=50,000 이라 자산 화면(950,000)과
-        // 홈이 정확히 50,000 어긋났다 — QA 실측 차이와 같은 값이다.
-        assertThat(summary.totalAssets()).isEqualTo(950_000L);
-        assertThat(summary.totalDebt()).isZero();
+        // 입력 안내("빚으로 계산돼요")대로 부채 — 홈 "자산"이 음수로 깎이지 않는다. 순자산은 나눔과 무관하게 같다.
+        assertThat(summary.totalAssets()).isEqualTo(1_000_000L);
+        assertThat(summary.totalDebt()).isEqualTo(50_000L);
         assertThat(summary.netWorth()).isEqualTo(950_000L);
         assertThat(summary.netWorth()).isEqualTo(summary.totalBalance());
+    }
+
+    @Test
+    @DisplayName("마이너스 통장만 있으면 자산 0 · 부채가 그 금액 — QA w1 판단 8 의 \"자산 −1,511,850원\" 이 나오지 않는다")
+    void onlyMinusAccountLeavesAssetsZero() {
+        Asset minus = asset(1L, AssetType.BANK_ACCOUNT);
+        given(assetRepository.findByUser(USER_ID)).willReturn(List.of(minus));
+
+        java.util.Map<Long, AssetBalanceHistoryService.Split> balances = new java.util.HashMap<>();
+        given(balanceHistoryService.balancesAt(anyCollection(), any(LocalDateTime.class)))
+            .willReturn(balances);
+        balances.put(1L, new AssetBalanceHistoryService.Split(-1_511_850L, 0L));
+
+        AssetServiceDto.AssetSummary summary = sut.getAssetSummary(USER_ID, null, null);
+
+        assertThat(summary.totalAssets()).isZero();
+        assertThat(summary.totalDebt()).isEqualTo(1_511_850L);
+        assertThat(summary.netWorth()).isEqualTo(-1_511_850L);
+    }
+
+    @Test
+    @DisplayName("빌린 돈이 없는(잔액 0 이상) 마이너스 통장은 입출금과 같다 — 자산 쪽")
+    void overdraftWithoutDebtIsAsset() {
+        Asset paidBack = asset(1L, AssetType.BANK_ACCOUNT);
+        given(assetRepository.findByUser(USER_ID)).willReturn(List.of(paidBack));
+
+        java.util.Map<Long, AssetBalanceHistoryService.Split> balances = new java.util.HashMap<>();
+        given(balanceHistoryService.balancesAt(anyCollection(), any(LocalDateTime.class)))
+            .willReturn(balances);
+        balances.put(1L, new AssetBalanceHistoryService.Split(30_000L, 0L));
+
+        AssetServiceDto.AssetSummary summary = sut.getAssetSummary(USER_ID, null, null);
+
+        assertThat(summary.totalAssets()).isEqualTo(30_000L);
+        assertThat(summary.totalDebt()).isZero();
     }
 
     @Test
