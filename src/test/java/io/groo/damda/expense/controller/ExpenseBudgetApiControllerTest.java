@@ -113,11 +113,14 @@ class ExpenseBudgetApiControllerTest {
     @DisplayName("GET /expense/budgets/compliance — months 기본값 6 으로 위임")
     void getComplianceDefault() throws Exception {
         given(expenseBudgetService.getCompliance(1L, 6))
-                .willReturn(List.of(new ExpenseBudgetServiceDto.ComplianceMonth(2026, 7, 300000L, 150000L, 50.0)));
+                .willReturn(List.of(new ExpenseBudgetServiceDto.ComplianceMonth(2026, 7, 300000L, 150000L)));
 
         mockMvc.perform(get("/api/v1/expense/budgets/compliance"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.months[0].compliancePercent").value(50.0));
+                .andExpect(jsonPath("$.data.months[0].totalLimit").value(300000))
+                .andExpect(jsonPath("$.data.months[0].totalSpent").value(150000))
+                // 퍼센트는 화면이 한 번만 반올림한다 — 서버는 싣지 않는다(QA 12-25 F9)
+                .andExpect(jsonPath("$.data.months[0].compliancePercent").doesNotExist());
 
         verify(expenseBudgetService).getCompliance(1L, 6);
     }

@@ -114,7 +114,6 @@ class ExpenseBudgetServiceComplianceTest {
         assertThat(result).hasSize(1);
         assertThat(result.get(0).totalLimit()).isEqualTo(100_000L); // 150,000 아님
         assertThat(result.get(0).totalSpent()).isEqualTo(80_000L);
-        assertThat(result.get(0).compliancePercent()).isEqualTo(80.0);
     }
 
     @Test
@@ -126,7 +125,6 @@ class ExpenseBudgetServiceComplianceTest {
         var result = sut.getCompliance(USER_ID, 1);
 
         assertThat(result.get(0).totalLimit()).isEqualTo(50_000L);
-        assertThat(result.get(0).compliancePercent()).isEqualTo(50.0);
     }
 
     @Test
@@ -144,7 +142,7 @@ class ExpenseBudgetServiceComplianceTest {
     }
 
     @Test
-    @DisplayName("한도가 0이면 이행률 0 (0 나눗셈 방지)")
+    @DisplayName("한도가 0이면 한도 0 · 지출은 그대로 — 화면이 빈 자리로 그린다")
     void zeroLimitGivesZeroPercent() {
         givenBudgets(List.of());
         givenExpenses(List.of(expense(ExpenseType.EXPENSE, 10_000L)));
@@ -152,11 +150,11 @@ class ExpenseBudgetServiceComplianceTest {
         var result = sut.getCompliance(USER_ID, 1);
 
         assertThat(result.get(0).totalLimit()).isEqualTo(0L);
-        assertThat(result.get(0).compliancePercent()).isEqualTo(0.0);
+        assertThat(result.get(0).totalSpent()).isEqualTo(10_000L);
     }
 
     @Test
-    @DisplayName("이행률 — 8,500/10,000 = 85.0%")
+    @DisplayName("한도 · 지출 — 8,500 / 10,000 그대로 싣는다")
     void compliance85() {
         givenBudgets(List.of(overallBudget(10_000L)));
         givenExpenses(List.of(expense(ExpenseType.EXPENSE, 8_500L)));
@@ -165,35 +163,21 @@ class ExpenseBudgetServiceComplianceTest {
 
         assertThat(result.get(0).totalLimit()).isEqualTo(10_000L);
         assertThat(result.get(0).totalSpent()).isEqualTo(8_500L);
-        assertThat(result.get(0).compliancePercent()).isEqualTo(85.0); // 8500/10000=0.85
     }
 
     @Test
-    @DisplayName("이행률 0.1% 반올림 — 8,450/10,000 = 84.5% (명확한 내림 경계)")
-    void complianceRoundsToOneDecimal() {
-        givenBudgets(List.of(overallBudget(10_000L)));
-        givenExpenses(List.of(expense(ExpenseType.EXPENSE, 8_450L)));
+    @DisplayName("퍼센트는 서버가 만들지 않는다 — 2,173,950 / 3,000,000 을 72.5 로 미리 반올림하면 화면이 73% 로 또 반올림했다(QA 12-25 F9)")
+    void complianceCarriesNoRoundedPercent() {
+        givenBudgets(List.of(overallBudget(3_000_000L)));
+        givenExpenses(List.of(expense(ExpenseType.EXPENSE, 2_173_950L)));
 
-        var result = sut.getCompliance(USER_ID, 1);
+        var month = sut.getCompliance(USER_ID, 1).get(0);
 
-        // round(845.0)/10 = 84.5
-        assertThat(result.get(0).compliancePercent()).isEqualTo(84.5);
-    }
-
-    @Test
-    @DisplayName("이행률 100% 경계 — 10,000/10,000=100.0, 9,994/10,000=99.9")
-    void compliance100Boundary() {
-        givenBudgets(List.of(overallBudget(10_000L)));
-        givenExpenses(List.of(expense(ExpenseType.EXPENSE, 10_000L)));
-        assertThat(sut.getCompliance(USER_ID, 1).get(0).compliancePercent()).isEqualTo(100.0);
-    }
-
-    @Test
-    @DisplayName("이행률 — 9,994/10,000 = 99.9% (round(999.4)/10)")
-    void complianceJustBelow100() {
-        givenBudgets(List.of(overallBudget(10_000L)));
-        givenExpenses(List.of(expense(ExpenseType.EXPENSE, 9_994L)));
-        assertThat(sut.getCompliance(USER_ID, 1).get(0).compliancePercent()).isEqualTo(99.9);
+        assertThat(month.totalLimit()).isEqualTo(3_000_000L);
+        assertThat(month.totalSpent()).isEqualTo(2_173_950L);
+        assertThat(ExpenseBudgetServiceDto.ComplianceMonth.class.getRecordComponents())
+                .extracting(java.lang.reflect.RecordComponent::getName)
+                .containsExactly("year", "month", "totalLimit", "totalSpent");
     }
 
     private Expense expenseAt(long amount, LocalDateTime when) {
@@ -220,7 +204,6 @@ class ExpenseBudgetServiceComplianceTest {
         var result = sut.getCompliance(USER_ID, 1);
 
         assertThat(result.get(0).totalSpent()).isEqualTo(100_000L);
-        assertThat(result.get(0).compliancePercent()).isEqualTo(20.0);
     }
 
     @Test
@@ -253,6 +236,5 @@ class ExpenseBudgetServiceComplianceTest {
         var result = sut.getCompliance(USER_ID, 1);
 
         assertThat(result.get(0).totalSpent()).isEqualTo(40_000L);
-        assertThat(result.get(0).compliancePercent()).isEqualTo(40.0);
     }
 }

@@ -229,11 +229,8 @@ public class ExpenseBudgetServiceImpl implements ExpenseBudgetService {
             long totalSpent = ExpenseAggregates.expenseSum(
                 byMonth.getOrDefault(y + "-" + mm, List.of()));
 
-            double compliancePercent = totalLimit > 0
-                ? Math.round(((double) totalSpent / totalLimit) * 1000.0) / 10.0
-                : 0.0;
-
-            result.add(new ExpenseBudgetServiceDto.ComplianceMonth(y, mm, totalLimit, totalSpent, compliancePercent));
+            // 퍼센트는 만들지 않는다 — 반올림은 화면의 진행률 표기 한 곳에서만(ComplianceMonthResponse 주석).
+            result.add(new ExpenseBudgetServiceDto.ComplianceMonth(y, mm, totalLimit, totalSpent));
         }
 
         return result;
