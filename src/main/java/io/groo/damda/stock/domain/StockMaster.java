@@ -17,6 +17,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.DynamicUpdate;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -108,49 +110,60 @@ public class StockMaster extends AuditingFieldsWithIp {
      * 매일 갱신되는 것을 막는다.
      *
      * <p>시장 · 심볼은 행의 키라 바꾸지 않는다. 정본이 null 이면 null 로 맞춘다 — 소스가 값을 그만 주면 옛 값이 남지 않게.
+     * 원천에 다시 나타난 종목(재상장 · 일시 누락)은 되살린다. 무엇이 바뀌는지는 {@link #derivedChanges} 와 같은 판정이다.
      */
     public boolean applyDerived(StockMasterValues values) {
-        boolean changed = false;
+        if (derivedChanges(values).isEmpty()) {
+            return false;
+        }
+        // 같은 값을 다시 넣는 칸은 더티로 잡히지 않는다 — 실제로 바뀌는 칸만 UPDATE 에 실린다.
+        this.standardCode = values.standardCode();
+        this.nameKr = values.nameKr();
+        this.nameSource = values.nameSource();
+        this.nameEn = values.nameEn();
+        this.securityType = values.securityType();
+        this.currency = values.currency();
+        this.exchangeCode = values.exchangeCode();
+        this.priceDecimals = values.priceDecimals();
+        this.nxtTradable = values.nxtTradable();
+        this.isActive = YNType.Y;
+        return true;
+    }
+
+    /**
+     * {@link #applyDerived} 가 바꿀 칸의 DB 칼럼명 — 행을 건드리지 않는다(보류 미리보기 · 계획 계산용). 순서는 고정이다.
+     */
+    public List<String> derivedChanges(StockMasterValues values) {
+        List<String> changed = new ArrayList<>();
         if (!Objects.equals(this.standardCode, values.standardCode())) {
-            this.standardCode = values.standardCode();
-            changed = true;
+            changed.add("standard_code");
         }
         if (!Objects.equals(this.nameKr, values.nameKr())) {
-            this.nameKr = values.nameKr();
-            changed = true;
+            changed.add("name_kr");
         }
         if (!Objects.equals(this.nameSource, values.nameSource())) {
-            this.nameSource = values.nameSource();
-            changed = true;
+            changed.add("name_source");
         }
         if (!Objects.equals(this.nameEn, values.nameEn())) {
-            this.nameEn = values.nameEn();
-            changed = true;
+            changed.add("name_en");
         }
         if (this.securityType != values.securityType()) {
-            this.securityType = values.securityType();
-            changed = true;
+            changed.add("security_type");
         }
         if (!Objects.equals(this.currency, values.currency())) {
-            this.currency = values.currency();
-            changed = true;
+            changed.add("currency");
         }
         if (!Objects.equals(this.exchangeCode, values.exchangeCode())) {
-            this.exchangeCode = values.exchangeCode();
-            changed = true;
+            changed.add("exchange_code");
         }
         if (!Objects.equals(this.priceDecimals, values.priceDecimals())) {
-            this.priceDecimals = values.priceDecimals();
-            changed = true;
+            changed.add("price_decimals");
         }
         if (this.nxtTradable != values.nxtTradable()) {
-            this.nxtTradable = values.nxtTradable();
-            changed = true;
+            changed.add("nxt_tradable");
         }
-        // 원천에 다시 나타난 종목(재상장 · 일시 누락)은 되살린다.
         if (this.isActive != YNType.Y) {
-            this.isActive = YNType.Y;
-            changed = true;
+            changed.add("is_active");
         }
         return changed;
     }

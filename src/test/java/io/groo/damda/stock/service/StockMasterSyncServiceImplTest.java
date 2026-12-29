@@ -7,10 +7,12 @@ import io.groo.damda.stock.exception.KisMasterFileException;
 import io.groo.damda.stock.exception.MasterFileLayoutChangedException;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult;
 import io.groo.damda.stock.service.dto.StockMasterSourceSyncResult;
+import io.groo.damda.stock.service.dto.StockMasterSyncContext;
 import io.groo.damda.stock.service.dto.StockMasterSyncReport;
 import io.groo.damda.stock.service.dto.StockMasterSyncResult;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.StockMasterSyncFileStatus;
+import io.groo.damda.stock.type.StockMasterSyncTrigger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,6 +42,8 @@ import static org.mockito.Mockito.verify;
 @ExtendWith(MockitoExtension.class)
 class StockMasterSyncServiceImplTest {
 
+    private static final StockMasterSyncContext CONTEXT = new StockMasterSyncContext(StockMasterSyncTrigger.SCHEDULE, 1L);
+
     @Mock private MasterFileClient masterFileClient;
     @Mock private StockMasterSourceSynchronizer sourceSynchronizer;
     @Mock private StockMasterDeriver deriver;
@@ -56,9 +60,9 @@ class StockMasterSyncServiceImplTest {
         given(sourceSynchronizer.sync(any(MasterFile.class), anyList()))
             .willAnswer(inv -> new StockMasterSourceSyncResult(inv.getArgument(0), false, 2, 1, 0, 3, Map.of()));
         StockMasterDeriveResult derived = StockMasterDeriveResult.ofSkipped();
-        given(deriver.derive()).willReturn(derived);
+        given(deriver.derive(CONTEXT)).willReturn(derived);
 
-        StockMasterSyncReport report = syncService.syncAll();
+        StockMasterSyncReport report = syncService.syncAll(CONTEXT);
 
         assertThat(report.derive()).isSameAs(derived);
         assertThat(report.deriveError()).isNull();
@@ -80,7 +84,7 @@ class StockMasterSyncServiceImplTest {
         for (MasterFile file : MasterFile.values()) {
             order.verify(sourceSynchronizer).sync(file, sources);
         }
-        order.verify(deriver).derive();
+        order.verify(deriver).derive(CONTEXT);
         order.verify(sourceSynchronizer).logSummary();
     }
 
@@ -93,9 +97,9 @@ class StockMasterSyncServiceImplTest {
             .willAnswer(inv -> new StockMasterSourceSyncResult(inv.getArgument(0), false, 0, 0, 0, 1, Map.of()));
         willThrow(new IllegalStateException("DB 오류"))
             .given(sourceSynchronizer).sync(eq(MasterFile.NH_DOMESTIC), anyList());
-        willThrow(new IllegalStateException("파생 오류")).given(deriver).derive();
+        willThrow(new IllegalStateException("파생 오류")).given(deriver).derive(CONTEXT);
 
-        StockMasterSyncReport report = syncService.syncAll();
+        StockMasterSyncReport report = syncService.syncAll(CONTEXT);
 
         assertThat(report.files().stream().filter(StockMasterSyncResult::failed).map(StockMasterSyncResult::file))
             .containsExactlyInAnyOrder(MasterFile.KIS_NAS, MasterFile.NH_DOMESTIC);
@@ -112,7 +116,7 @@ class StockMasterSyncServiceImplTest {
         verify(sourceSynchronizer, never()).sync(eq(MasterFile.KIS_NAS), anyList());
         // 실패한 파일 뒤의 파일도 전부 동기화됐다.
         verify(sourceSynchronizer).sync(MasterFile.NH_OVERSEAS, sources);
-        verify(deriver).derive();
+        verify(deriver).derive(CONTEXT);
         verify(sourceSynchronizer).logSummary();
     }
 
@@ -124,9 +128,9 @@ class StockMasterSyncServiceImplTest {
             .given(masterFileClient).fetch(MasterFile.NH_OVERSEAS);
         given(sourceSynchronizer.sync(any(MasterFile.class), anyList()))
             .willAnswer(inv -> new StockMasterSourceSyncResult(inv.getArgument(0), false, 0, 0, 0, 1, Map.of()));
-        given(deriver.derive()).willReturn(StockMasterDeriveResult.ofSkipped());
+        given(deriver.derive(CONTEXT)).willReturn(StockMasterDeriveResult.ofSkipped());
 
-        StockMasterSyncReport report = syncService.syncAll();
+        StockMasterSyncReport report = syncService.syncAll(CONTEXT);
 
         StockMasterSyncResult nh = result(report, MasterFile.NH_OVERSEAS);
         assertThat(nh.status()).isEqualTo(StockMasterSyncFileStatus.LAYOUT_CHANGED);
@@ -142,9 +146,9 @@ class StockMasterSyncServiceImplTest {
         given(masterFileClient.fetch(any(MasterFile.class))).willReturn(empty);
         given(sourceSynchronizer.sync(any(MasterFile.class), anyList()))
             .willAnswer(inv -> StockMasterSourceSyncResult.failed(inv.getArgument(0)));
-        given(deriver.derive()).willReturn(StockMasterDeriveResult.ofSkipped());
+        given(deriver.derive(CONTEXT)).willReturn(StockMasterDeriveResult.ofSkipped());
 
-        StockMasterSyncReport report = syncService.syncAll();
+        StockMasterSyncReport report = syncService.syncAll(CONTEXT);
 
         assertThat(report.files()).allSatisfy(r -> {
             assertThat(r.status()).isEqualTo(StockMasterSyncFileStatus.FAILED);
@@ -162,7 +166,7 @@ class StockMasterSyncServiceImplTest {
             .willAnswer(inv -> new StockMasterSourceSyncResult(inv.getArgument(0), false, 0, 0, 0, 1, Map.of()));
         willThrow(new IllegalStateException("집계 오류")).given(sourceSynchronizer).logSummary();
 
-        assertThat(syncService.syncAll().files()).hasSize(MasterFile.values().length)
+        assertThat(syncService.syncAll(CONTEXT).files()).hasSize(MasterFile.values().length)
             .noneMatch(StockMasterSyncResult::failed);
     }
 

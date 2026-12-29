@@ -87,6 +87,10 @@ public class StockMasterSyncRun extends AuditingFieldsWithIp {
     @Column(name = "failed_market_count")
     private Integer failedMarketCount;
 
+    /** 기준을 넘어 반영하지 않고 보류한 시장 수. 파생을 안 했으면 null. */
+    @Column(name = "held_market_count")
+    private Integer heldMarketCount;
+
     @Column(name = "error_message", length = ERROR_MESSAGE_LENGTH)
     private String errorMessage;
 
@@ -127,6 +131,7 @@ public class StockMasterSyncRun extends AuditingFieldsWithIp {
         this.unmatchedSourceCount = totals.unmatchedSourceCount();
         this.failedFileCount = totals.failedFileCount();
         this.failedMarketCount = totals.failedMarketCount();
+        this.heldMarketCount = totals.heldMarketCount();
         this.errorMessage = truncate(errorMessage);
     }
 
@@ -144,9 +149,9 @@ public class StockMasterSyncRun extends AuditingFieldsWithIp {
         return message.substring(0, ERROR_MESSAGE_LENGTH);
     }
 
-    /** 회차 합계 — 파생 합계(추가 · 수정 · 비활성 · 그대로 · 묶지못한원천)와 실패 파일 · 시장 수. */
+    /** 회차 합계 — 파생 합계(추가 · 수정 · 비활성 · 그대로 · 묶지못한원천)와 실패 파일 · 실패 시장 · 보류 시장 수. */
     public record Totals(Integer sourceRowCount, Integer insertedCount, Integer updatedCount,
                          Integer deactivatedCount, Integer unchangedCount, Integer unmatchedSourceCount,
-                         Integer failedFileCount, Integer failedMarketCount) {
+                         Integer failedFileCount, Integer failedMarketCount, Integer heldMarketCount) {
     }
 }

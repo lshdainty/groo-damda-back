@@ -121,7 +121,7 @@ class StockMasterSyncRunRepositoryTest {
         repository.saveFileResults(List.of(StockMasterSyncFileResult.of(run.getRowId(), MasterFile.KIS_NAS,
             StockMasterSyncFileStatus.OK, new StockMasterSyncFileResult.Counts(10, 1, 0, 2, 3, 4), 100L, 50L, null)));
         repository.saveMarketResults(List.of(StockMasterSyncMarketResult.of(run.getRowId(), StockMarket.US,
-            StockMasterSyncMarketStatus.UNCHANGED, new StockMasterSyncMarketResult.Counts(9, 0, 0, 0, 0), null)));
+            StockMasterSyncMarketStatus.UNCHANGED, null, new StockMasterSyncMarketResult.Counts(9, 0, 0, 0, 0), null)));
         em.flush();
         em.clear();
 
@@ -137,6 +137,6 @@ class StockMasterSyncRunRepositoryTest {
     }
 
     private static StockMasterSyncRun.Totals emptyTotals() {
-        return new StockMasterSyncRun.Totals(null, null, null, null, null, null, null, null);
+        return new StockMasterSyncRun.Totals(null, null, null, null, null, null, null, null, null);
     }
 }

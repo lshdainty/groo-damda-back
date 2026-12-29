@@ -9,5 +9,7 @@ public enum StockMasterSyncMarketStatus {
     /** 그 시장의 상장 목록이 비어 손대지 않았다 — 시장 전체가 한꺼번에 사라지는 건 원천 쪽 사고로 본다. */
     SKIPPED_EMPTY,
     /** 오류로 그 시장을 건너뛰었다(시장 트랜잭션은 되돌려졌다). */
-    FAILED
+    FAILED,
+    /** 계획이 기준을 넘어 반영하지 않고 보류했다({@code hold_row_id}). 반영한 건수가 없어 건수는 비운다. */
+    HELD
 }

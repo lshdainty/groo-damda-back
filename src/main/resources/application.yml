@@ -300,6 +300,29 @@ app:
       backfill:
         # 기동 시 테이블이 비어 있으면 1회 적재. 이미 데이터가 있으면 아무것도 하지 않는다.
         enabled: ${KIS_MASTER_BACKFILL_ENABLED:true}
+    # 정기 동기화(매일 07시)의 보류 기준. 시장 계획이 기준을 넘으면 반영하지 않고 보류(stock_master_sync_hold)로 멈춘다.
+    # 기동 백필 · 관리자 승인 반영은 기준을 보지 않는다. 기준과 같으면 통과(넘어야 보류), 수정만으로는 보류하지 않는다.
+    sync:
+      hold:
+        enabled: ${STOCK_SYNC_HOLD_ENABLED:true}
+        # 시장 추가 기준 = max(insert-min, floor(활성 × insert-ratio))
+        insert-min: ${STOCK_SYNC_HOLD_INSERT_MIN:50}
+        insert-ratio: ${STOCK_SYNC_HOLD_INSERT_RATIO:0.05}
+        # 시장 비활성 기준 = max(deactivate-min, floor(활성 × deactivate-ratio))
+        deactivate-min: ${STOCK_SYNC_HOLD_DEACTIVATE_MIN:30}
+        deactivate-ratio: ${STOCK_SYNC_HOLD_DEACTIVATE_RATIO:0.01}
+        # 회차 전체 비활성 합이 이 값을 넘으면 비활성이 있는 시장을 모두 보류
+        run-deactivate-max: ${STOCK_SYNC_HOLD_RUN_DEACTIVATE_MAX:200}
+    # 카드 수집기 관리 화면의 보류 승인 · 버리기 요청(stock_master_admin_request) 처리.
+    admin:
+      # 요청을 받아 주는 관리자 — SSO 토큰 userNo 쉼표 목록. 비어 있으면 모든 요청을 REJECTED 로 닫는다.
+      sso-user-ids: ${STOCK_ADMIN_SSO_USER_IDS:}
+      request:
+        enabled: ${STOCK_ADMIN_REQUEST_ENABLED:true}
+        # 처리가 끝난 뒤 다음 처리까지 쉬는 시간(fixedDelay)
+        poll-delay: ${STOCK_ADMIN_REQUEST_POLL_DELAY:30s}
+        # PROCESSING 인 채로 이만큼 지나면 FAILED("처리 중 멈춤")로 닫는다
+        stuck-after: ${STOCK_ADMIN_REQUEST_STUCK_AFTER:10m}
 
 # 파일 저장 — 첨부파일 업로드 루트.
 # 컨테이너 배포에서는 반드시 호스트 볼륨이 마운트된 경로여야 한다(Jenkinsfile 이 -v 로 마운트하고
