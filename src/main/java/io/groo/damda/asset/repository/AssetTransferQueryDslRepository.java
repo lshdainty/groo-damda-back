@@ -46,7 +46,10 @@ public class AssetTransferQueryDslRepository implements AssetTransferRepository 
             builder.and(transfer.transferDate.lt(endDate.plusDays(1).atStartOfDay()));
         }
 
+        // 보낸 · 받은 자산 이름을 늘 함께 읽는다(이체 목록 · 내보내기) — 한 번에 가져와 이체마다 자산을 묻지 않는다.
         return queryFactory.selectFrom(transfer)
+            .leftJoin(transfer.fromAsset).fetchJoin()
+            .leftJoin(transfer.toAsset).fetchJoin()
             .where(builder)
             .orderBy(transfer.transferDate.desc(), transfer.rowId.desc())
             .fetch();

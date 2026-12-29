@@ -4,7 +4,9 @@ import io.groo.core.time.UserClock;
 import io.groo.core.type.YNType;
 import io.groo.core.util.TimeUtils;
 import io.groo.damda.asset.domain.Asset;
+import io.groo.damda.asset.domain.AssetTransfer;
 import io.groo.damda.asset.repository.AssetRepository;
+import io.groo.damda.asset.repository.AssetTransferRepository;
 import io.groo.damda.asset.service.AssetBalanceHistoryService;
 import io.groo.damda.asset.service.dto.AssetServiceDto;
 import io.groo.damda.calendar.repository.CalendarEventRepository;
@@ -41,7 +43,7 @@ import java.util.Map;
 /**
  * 각 데이터 종류를 내보내기 표({@link ExportTable})로 변환.
  *
- * <p>기간 적용 규칙(타입별 분기): 거래=expenseDate, 예산=budgetYear/Month 교집합,
+ * <p>기간 적용 규칙(타입별 분기): 거래=expenseDate(이체 줄은 transferDate), 예산=budgetYear/Month 교집합,
  * 캘린더=start/endDate, 할일=dueDate. 자산·카테고리·메모는 기간 무관 전체.
  *
  * <p>FK 는 이름 우선(categoryName/assetName 등 DTO 동봉 이름). 마스킹 ON 시
@@ -61,12 +63,15 @@ import java.util.Map;
 public class ExportDataService {
 
     private static final String MASKED = "****";
+    /** 거래 내역의 이체 줄 유형 키 — 화면(웹 · 앱)이 "이체" 로 번역하고, 파일에는 키 그대로 나간다. */
+    static final String TRANSFER_TYPE = "TRANSFER";
 
     private final ExpenseRepository expenseRepository;
     private final ExpenseCategoryRepository expenseCategoryRepository;
     private final ExpenseBudgetRepository expenseBudgetRepository;
     private final AssetRepository assetRepository;
     private final AssetBalanceHistoryService balanceHistoryService;
+    private final AssetTransferRepository assetTransferRepository;
     private final MemoRepository memoRepository;
     private final CalendarEventRepository calendarEventRepository;
     private final TodoRepository todoRepository;
@@ -89,7 +94,9 @@ public class ExportDataService {
     /** 건수 (기간 적용 후). 대용량 타입은 전용 COUNT(*), 그 외는 목록 size. */
     public long count(ExportType type, Long userRowId, LocalDate start, LocalDate end) {
         return switch (type) {
-            case EXPENSE -> exportCountRepository.countExpense(userRowId, start, end);
+            // 거래 내역 = 수입 · 지출 + 이체(가계부 화면과 같은 묶음).
+            case EXPENSE -> exportCountRepository.countExpense(userRowId, start, end)
+                + exportCountRepository.countTransfer(userRowId, start, end);
             case CALENDAR -> exportCountRepository.countCalendar(userRowId, start, end);
             case TODO -> exportCountRepository.countTodo(userRowId, start, end);
             // 자산·카테고리·예산·메모는 사용자당 소량 — 목록 size 로 충분.
@@ -112,10 +119,13 @@ public class ExportDataService {
             col("merchant", "거래처"),
             col("paymentMethod", "결제수단", ExportCellKind.PAYMENT_METHOD),
             col("refunded", "환불", ExportCellKind.Y_N));
-        List<List<String>> rows = new ArrayList<>();
+        // 이체도 싣는다 — 가계부 화면이 거래와 함께 보여 주는데 파일에만 빠져 있었다(QA 12-25 W1 판단 4, 사용자 결정).
+        // 열은 그대로 두고 유형 TRANSFER · 자산 "보낸 → 받은"(가계부 이체 줄과 같은 표기) · 금액은 보낸 금액.
+        // 담다 백업 가져오기는 유형이 이체인 줄을 오류가 아닌 건너뜀으로 센다 — 다시 가져와도 거래가 늘지 않는다.
+        List<DatedRow> dated = new ArrayList<>();
         expenseRepository.findByDateRange(userRowId, start, end).forEach(e -> {
             ExpenseServiceDto.ExpenseInfo i = ExpenseServiceDto.ExpenseInfo.from(e);
-            rows.add(List.of(
+            dated.add(new DatedRow(i.expenseDate(), List.of(
                 wallClock(i.expenseDate()),
                 cell(i.expenseType()),
                 cell(i.categoryName()),
@@ -125,10 +135,34 @@ public class ExportDataService {
                 cell(i.merchant()),
                 cell(i.paymentMethod()),
                 String.valueOf(i.refundedAt() != null)
-            ));
+            )));
         });
+        assetTransferRepository.findByUser(userRowId, start, end).forEach(t -> dated.add(
+            new DatedRow(t.getTransferDate(), transferRow(t, mask))));
+        // 두 목록 모두 최신부터 오므로 날짜 내림차순으로 합친다(같은 시각이면 거래가 앞 — 정렬이 안정적이다).
+        dated.sort(Comparator.comparing(DatedRow::at, Comparator.nullsLast(Comparator.reverseOrder())));
+        List<List<String>> rows = new ArrayList<>(dated.size());
+        dated.forEach(d -> rows.add(d.row()));
         return new ExportTable(ExportType.EXPENSE, headers, rows);
     }
+
+    /** 이체 한 줄 — 거래 열 구성 그대로. 카테고리 · 거래처 · 결제수단 · 환불은 이체에 없는 칸이라 비운다. */
+    private List<String> transferRow(AssetTransfer t, boolean mask) {
+        return List.of(
+            wallClock(t.getTransferDate()),
+            TRANSFER_TYPE,
+            "",
+            cell(t.getFromAsset().getAssetName()) + " → " + cell(t.getToAsset().getAssetName()),
+            money(mask, t.getAmount()),
+            cell(t.getDescription()),
+            "",
+            "",
+            ""
+        );
+    }
+
+    /** 날짜로 합칠 행. */
+    private record DatedRow(LocalDateTime at, List<String> row) {}
 
     private ExportTable assetTable(Long userRowId, boolean mask) {
         // 내보내기는 화면 가리기를 따르지 않는다 — 본인이 받아 가는 자기 자료라

@@ -111,4 +111,22 @@ class AssetTransferRepositoryTest {
         assertThat(repository.findById(removed.getRowId())).isEmpty();
         assertThat(repository.findById(live.getRowId())).isPresent();
     }
+
+    @Test
+    @DisplayName("findByUser — 보낸 · 받은 자산을 함께 읽어 온다(이체마다 자산을 다시 묻지 않는다)")
+    void findByUserFetchesBothAssets() {
+        User user = persistUser("u1");
+        Asset from = persistAsset(user, "출금계좌");
+        Asset to = persistAsset(user, "입금계좌");
+        persistTransfer(user, from, to, 1000L, LocalDate.of(2026, 6, 1));
+        em.flush();
+        em.clear();
+
+        AssetTransfer t = repository.findByUser(user.getRowId(), null, null).get(0);
+
+        assertThat(org.hibernate.Hibernate.isInitialized(t.getFromAsset())).isTrue();
+        assertThat(org.hibernate.Hibernate.isInitialized(t.getToAsset())).isTrue();
+        assertThat(t.getFromAsset().getAssetName()).isEqualTo("출금계좌");
+        assertThat(t.getToAsset().getAssetName()).isEqualTo("입금계좌");
+    }
 }

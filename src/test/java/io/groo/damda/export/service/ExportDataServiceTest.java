@@ -4,7 +4,9 @@ import io.groo.core.time.ServiceClock;
 import io.groo.core.time.UserClock;
 import io.groo.core.time.UserZoneProvider;
 import io.groo.damda.asset.domain.Asset;
+import io.groo.damda.asset.domain.AssetTransfer;
 import io.groo.damda.asset.repository.AssetRepository;
+import io.groo.damda.asset.repository.AssetTransferRepository;
 import io.groo.damda.asset.service.AssetBalanceHistoryService;
 import io.groo.damda.asset.type.AssetType;
 import io.groo.damda.calendar.domain.CalendarEvent;
@@ -66,6 +68,7 @@ class ExportDataServiceTest {
     @Mock private ExpenseBudgetRepository expenseBudgetRepository;
     @Mock private AssetRepository assetRepository;
     @Mock private AssetBalanceHistoryService balanceHistoryService;
+    @Mock private AssetTransferRepository assetTransferRepository;
     @Mock private MemoRepository memoRepository;
     @Mock private CalendarEventRepository calendarEventRepository;
     @Mock private TodoRepository todoRepository;
@@ -80,7 +83,7 @@ class ExportDataServiceTest {
         UserClock userClock = new UserClock(zoneProvider, new ServiceClock("Asia/Seoul"));
         return new ExportDataService(
             expenseRepository, expenseCategoryRepository, expenseBudgetRepository, assetRepository,
-            balanceHistoryService, memoRepository, calendarEventRepository, todoRepository, exportCountRepository, userClock);
+            balanceHistoryService, assetTransferRepository, memoRepository, calendarEventRepository, todoRepository, exportCountRepository, userClock);
     }
 
     private ExportDataService sutInSeoul() {
@@ -208,17 +211,18 @@ class ExportDataServiceTest {
             Expense refunded = expense(LocalDateTime.of(2026, 9, 3, 9, 22));
             refunded.markRefunded(LocalDateTime.of(2026, 9, 5, 10, 0));
             given(expenseRepository.findByDateRange(USER_ID, START, END))
-                .willReturn(List.of(expense(LocalDateTime.of(2026, 9, 2, 9, 0)), refunded));
+                // 저장소처럼 최신부터 — 표는 이체와 합치며 날짜 내림차순으로 다시 세운다
+                .willReturn(List.of(refunded, expense(LocalDateTime.of(2026, 9, 2, 9, 0))));
 
             ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
 
             assertThat(t.headers()).endsWith("환불");
             assertThat(t.fileRows()).hasSize(2);
             // 파일은 Y · N 그대로(가져오기 · 사용자 스프레드시트 보호), 화면용 셀은 true · false 키
-            assertThat(t.fileRows().get(0)).endsWith("N");
-            assertThat(t.fileRows().get(1)).endsWith("Y");
-            assertThat(t.rows().get(0)).endsWith("false");
-            assertThat(t.rows().get(1)).endsWith("true");
+            assertThat(t.fileRows().get(0)).endsWith("Y");
+            assertThat(t.fileRows().get(1)).endsWith("N");
+            assertThat(t.rows().get(0)).endsWith("true");
+            assertThat(t.rows().get(1)).endsWith("false");
         }
 
         @Test
@@ -427,6 +431,74 @@ class ExportDataServiceTest {
             ExportTable t = sutInSeoul().buildTable(ExportType.ASSET, USER_ID, START, END, true);
 
             assertThat(t.rows().get(0).get(2)).isEqualTo("****");
+        }
+    }
+
+    // ── 거래 내역의 이체 줄 (QA 12-25 W1 판단 4 — 사용자 결정: 이체도 싣는다) ─────────────
+    @Nested
+    @DisplayName("거래 내역 — 이체도 같은 열 구성으로 싣는다")
+    class TransferRows {
+
+        private Asset account(long rowId, String name) {
+            Asset a = Asset.createAsset(user(), name, AssetType.BANK_ACCOUNT, 0L, "KRW", null, null, null, null, 0,
+                io.groo.core.type.YNType.Y, null, null, null, null);
+            ReflectionTestUtils.setField(a, "rowId", rowId);
+            return a;
+        }
+
+        private AssetTransfer transfer(LocalDateTime at, long amount) {
+            return AssetTransfer.createTransfer(user(), account(1L, "월급통장"), account(2L, "생활비통장"),
+                amount, 500L, 0L, "생활비", at);
+        }
+
+        @Test
+        @DisplayName("이체 줄 — 유형 TRANSFER · 자산 \"보낸 → 받은\" · 보낸 금액, 이체에 없는 칸은 비운다")
+        void transferRowUsesExpenseColumns() {
+            given(assetTransferRepository.findByUser(USER_ID, START, END))
+                .willReturn(List.of(transfer(LocalDateTime.of(2026, 9, 5, 9, 30), 200_000L)));
+
+            ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
+
+            assertThat(t.rows()).containsExactly(List.of(
+                "2026-09-05 09:30", "TRANSFER", "", "월급통장 → 생활비통장", "200000", "생활비", "", "", ""));
+            // 파일 글도 같다 — 환불 칸은 Y/N 이 아니라 빈칸, 유형은 키 그대로(가져오기는 이체를 건너뜀으로 센다)
+            assertThat(t.fileRows().get(0).get(1)).isEqualTo("TRANSFER");
+            assertThat(t.fileRows().get(0).get(8)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("거래와 이체를 날짜 내림차순으로 합친다")
+        void mergesByDateDesc() {
+            given(expenseRepository.findByDateRange(USER_ID, START, END)).willReturn(List.of(
+                expense(LocalDateTime.of(2026, 9, 20, 12, 0)),
+                expense(LocalDateTime.of(2026, 9, 3, 8, 0))));
+            given(assetTransferRepository.findByUser(USER_ID, START, END)).willReturn(List.of(
+                transfer(LocalDateTime.of(2026, 9, 10, 9, 0), 1L)));
+
+            ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
+
+            assertThat(t.rows()).extracting(r -> r.get(0) + " " + r.get(1)).containsExactly(
+                "2026-09-20 12:00 EXPENSE", "2026-09-10 09:00 TRANSFER", "2026-09-03 08:00 EXPENSE");
+        }
+
+        @Test
+        @DisplayName("가리기를 켜면 이체 금액도 ****")
+        void maskHidesTransferAmount() {
+            given(assetTransferRepository.findByUser(USER_ID, START, END))
+                .willReturn(List.of(transfer(LocalDateTime.of(2026, 9, 5, 9, 30), 200_000L)));
+
+            ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, true);
+
+            assertThat(t.rows().get(0).get(4)).isEqualTo("****");
+        }
+
+        @Test
+        @DisplayName("건수 = 거래 + 이체")
+        void countIncludesTransfers() {
+            given(exportCountRepository.countExpense(USER_ID, START, END)).willReturn(3L);
+            given(exportCountRepository.countTransfer(USER_ID, START, END)).willReturn(2L);
+
+            assertThat(sutInSeoul().count(ExportType.EXPENSE, USER_ID, START, END)).isEqualTo(5L);
         }
     }
 }
