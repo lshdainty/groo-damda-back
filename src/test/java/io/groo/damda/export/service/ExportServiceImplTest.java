@@ -45,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -91,7 +92,11 @@ class ExportServiceImplTest {
     }
 
     private ExportApiDto.PreviewRequest previewReq(ExportType... types) {
-        return new ExportApiDto.PreviewRequest(ExportPeriod.THIS_MONTH, null, null, List.of(types));
+        return previewReq(false, types);
+    }
+
+    private ExportApiDto.PreviewRequest previewReq(boolean mask, ExportType... types) {
+        return new ExportApiDto.PreviewRequest(ExportPeriod.THIS_MONTH, null, null, List.of(types), mask);
     }
 
     private ExportTable table(ExportType type, List<String> headers, List<List<String>> rows) {
@@ -214,7 +219,7 @@ class ExportServiceImplTest {
     class Preview {
 
         @Test
-        @DisplayName("상위 10행으로 자르고 총건수는 원본 크기, mask=false 로 조회하며 userRowId 위임")
+        @DisplayName("상위 10행으로 자르고 총건수는 원본 크기, 가리기 끔이면 mask=false 로 조회하며 userRowId 위임")
         void truncatesToLimit() {
             givenResolvedRange();
             List<List<String>> rows = new ArrayList<>();
@@ -234,8 +239,34 @@ class ExportServiceImplTest {
             assertThat(pt.rows().get(0)).containsExactly("r0");
             assertThat(pt.rows().get(9)).containsExactly("r9");
             assertThat(pt.totalCount()).isEqualTo(12);
-            // 미리보기는 항상 비마스킹(원본) 조회이며, 소유권은 userRowId 로 격리한다.
+            // 가리기를 끄면 원본 조회, 소유권은 userRowId 로 격리한다.
             verify(dataService).buildTable(eq(ExportType.EXPENSE), eq(USER_ID), eq(START), eq(END), eq(false));
+        }
+
+        @Test
+        @DisplayName("가리기 켬 — 미리보기도 파일과 같은 표(mask=true)를 써서 파일과 같은 칸이 가려진다(QA 12-30 3)")
+        void maskedPreviewMatchesFile() throws Exception {
+            givenResolvedRange();
+            ExportTable masked = new ExportTable(ExportType.EXPENSE, List.of(
+                new ExportColumn("date", "날짜", ExportCellKind.TEXT),
+                new ExportColumn("amount", "금액", ExportCellKind.AMOUNT),
+                new ExportColumn("fee", "수수료", ExportCellKind.AMOUNT),
+                new ExportColumn("receivedAmount", "받는 금액", ExportCellKind.AMOUNT)),
+                List.of(List.of("2026-09-05 09:30", "****", "****", "****")));
+            given(dataService.buildTable(eq(ExportType.EXPENSE), eq(USER_ID), eq(START), eq(END), eq(true)))
+                .willReturn(masked);
+
+            var pt = sut.preview(previewReq(true, ExportType.EXPENSE), USER_ID).tables().get(0);
+            ByteArrayOutputStream json = new ByteArrayOutputStream();
+            sut.writeExport(json, exportReq(ExportFormat.JSON, true, ExportType.EXPENSE), USER_ID);
+            JsonNode file = new ObjectMapper().readTree(json.toByteArray()).get(0);
+
+            assertThat(pt.rows().get(0)).containsExactly("2026-09-05 09:30", "****", "****", "****");
+            // 파일과 미리보기가 같은 값 — 같은 표 한 경로에서 나온다
+            assertThat(pt.rows().get(0)).containsExactly(
+                file.get("날짜").asText(), file.get("금액").asText(), file.get("수수료").asText(),
+                file.get("받는 금액").asText());
+            verify(dataService, never()).buildTable(any(), any(), any(), any(), eq(false));
         }
 
         @Test

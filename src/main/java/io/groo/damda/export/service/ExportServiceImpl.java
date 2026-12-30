@@ -114,7 +114,8 @@ public class ExportServiceImpl implements ExportService {
         PeriodResolver.DateRange range = periodResolver.resolve(req.period(), req.startDate(), req.endDate(), userClock.today(userRowId));
         List<ExportApiDto.PreviewTable> tables = new ArrayList<>();
         for (ExportType type : types) {
-            ExportTable table = dataService.buildTable(type, userRowId, range.start(), range.end(), false);
+            // 파일과 같은 표 · 같은 가리기 — 미리보기가 파일과 다른 값을 보이지 않게(QA 12-30 3)
+            ExportTable table = dataService.buildTable(type, userRowId, range.start(), range.end(), req.mask());
             int total = table.rows().size();
             List<List<String>> rows = table.rows().subList(0, Math.min(PREVIEW_LIMIT, total));
             tables.add(new ExportApiDto.PreviewTable(
