@@ -114,7 +114,7 @@ public class ExportDataService {
             col("type", "유형", ExportCellKind.EXPENSE_TYPE),
             col("category", "카테고리"),
             col("asset", "자산"),
-            col("amount", "금액"),
+            col("amount", "금액", ExportCellKind.AMOUNT),
             col("description", "설명"),
             col("merchant", "거래처"),
             col("paymentMethod", "결제수단", ExportCellKind.PAYMENT_METHOD),
@@ -171,7 +171,7 @@ public class ExportDataService {
         List<ExportColumn> headers = List.of(
             col("assetName", "자산명"),
             col("type", "유형", ExportCellKind.ASSET_TYPE),
-            col("balance", "잔액"),
+            col("balance", "잔액", ExportCellKind.AMOUNT),
             col("currency", "통화"),
             col("institution", "기관"),
             col("memo", "메모"),
@@ -202,10 +202,10 @@ public class ExportDataService {
 
     private ExportTable budgetTable(Long userRowId, LocalDate start, LocalDate end, boolean mask) {
         List<ExportColumn> headers = List.of(
-            col("year", "연도"),
-            col("month", "월"),
+            col("year", "연도", ExportCellKind.NUMBER),
+            col("month", "월", ExportCellKind.NUMBER),
             col("category", "카테고리"),
-            col("budgetAmount", "예산액"));
+            col("budgetAmount", "예산액", ExportCellKind.AMOUNT));
         List<List<String>> rows = new ArrayList<>();
         YearMonth from = YearMonth.from(start);
         YearMonth to = YearMonth.from(end);
@@ -236,7 +236,7 @@ public class ExportDataService {
             col("categoryName", "카테고리명"),
             col("type", "유형", ExportCellKind.EXPENSE_TYPE),
             col("parentCategory", "상위 카테고리"),
-            col("sortOrder", "정렬순서"));
+            col("sortOrder", "정렬순서", ExportCellKind.NUMBER));
         var categories = expenseCategoryRepository.findAllByUser(userRowId);
         Map<Long, String> nameById = new HashMap<>();
         categories.forEach(c -> nameById.put(c.getRowId(), c.getCategoryName()));
@@ -342,7 +342,7 @@ public class ExportDataService {
         return new ExportColumn(key, label, ExportCellKind.TEXT);
     }
 
-    /** 키 셀 열 — 셀 값이 true · false 나 enum 이름이라 화면이 번역한다. */
+    /** 종류가 있는 열 — 키 셀(true · false · enum 이름, 화면이 번역) 또는 엑셀 숫자 칸(금액 · 셈 수). */
     private static ExportColumn col(String key, String label, ExportCellKind kind) {
         return new ExportColumn(key, label, kind);
     }

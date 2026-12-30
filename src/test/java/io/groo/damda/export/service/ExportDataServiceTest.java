@@ -349,6 +349,28 @@ class ExportDataServiceTest {
         }
 
         @Test
+        @DisplayName("엑셀 숫자 칸 열 — 금액 · 잔액 · 예산액은 AMOUNT, 연도 · 월 · 정렬순서는 NUMBER, 나머지는 글/키")
+        void numberColumnsAreMarkedForExcel() {
+            Map<ExportType, Map<String, ExportCellKind>> numeric = Map.of(
+                ExportType.EXPENSE, Map.of("amount", ExportCellKind.AMOUNT),
+                ExportType.ASSET, Map.of("balance", ExportCellKind.AMOUNT),
+                ExportType.BUDGET, Map.of("year", ExportCellKind.NUMBER, "month", ExportCellKind.NUMBER,
+                    "budgetAmount", ExportCellKind.AMOUNT),
+                ExportType.CATEGORY, Map.of("sortOrder", ExportCellKind.NUMBER));
+            for (ExportType type : ExportType.values()) {
+                ExportTable t = sutInSeoul().buildTable(type, USER_ID, START, END, false);
+                Map<String, ExportCellKind> expected = numeric.getOrDefault(type, Map.of());
+                for (ExportColumn c : t.columns()) {
+                    if (expected.containsKey(c.key())) {
+                        assertThat(c.kind()).as(type + "." + c.key()).isEqualTo(expected.get(c.key()));
+                    } else {
+                        assertThat(c.kind().excelFormat()).as(type + "." + c.key()).isNull();
+                    }
+                }
+            }
+        }
+
+        @Test
         @DisplayName("셀은 안정 키(true · false · enum 이름), 파일은 예 · 아니오 그대로 — 메모 고정 · 일정 종일 · 할 일 enum")
         void cellsAreKeysWhileFileKeepsText() {
             given(memoRepository.findAllByUser(USER_ID, null))
