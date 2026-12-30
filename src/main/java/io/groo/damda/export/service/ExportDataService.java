@@ -118,7 +118,11 @@ public class ExportDataService {
             col("description", "설명"),
             col("merchant", "거래처"),
             col("paymentMethod", "결제수단", ExportCellKind.PAYMENT_METHOD),
-            col("refunded", "환불", ExportCellKind.Y_N));
+            col("refunded", "환불", ExportCellKind.Y_N),
+            // 이체 줄만 채우는 두 열 — 끝에 붙여 앞 열 자리를 옮기지 않는다(사용자 결정, QA 12-25 W1 판단 4).
+            // 머리 글은 이체 화면 글과 같다. 담다 백업 가져오기는 두 머리를 어느 필드에도 잇지 않는다.
+            col("fee", "수수료", ExportCellKind.AMOUNT),
+            col("receivedAmount", "받는 금액", ExportCellKind.AMOUNT));
         // 이체도 싣는다 — 가계부 화면이 거래와 함께 보여 주는데 파일에만 빠져 있었다(QA 12-25 W1 판단 4, 사용자 결정).
         // 열은 그대로 두고 유형 TRANSFER · 자산 "보낸 → 받은"(가계부 이체 줄과 같은 표기) · 금액은 보낸 금액.
         // 담다 백업 가져오기는 유형이 이체인 줄을 오류가 아닌 건너뜀으로 센다 — 다시 가져와도 거래가 늘지 않는다.
@@ -134,7 +138,9 @@ public class ExportDataService {
                 cell(i.description()),
                 cell(i.merchant()),
                 cell(i.paymentMethod()),
-                String.valueOf(i.refundedAt() != null)
+                String.valueOf(i.refundedAt() != null),
+                "",
+                ""
             )));
         });
         assetTransferRepository.findByUser(userRowId, start, end).forEach(t -> dated.add(
@@ -146,7 +152,11 @@ public class ExportDataService {
         return new ExportTable(ExportType.EXPENSE, headers, rows);
     }
 
-    /** 이체 한 줄 — 거래 열 구성 그대로. 카테고리 · 거래처 · 결제수단 · 환불은 이체에 없는 칸이라 비운다. */
+    /**
+     * 이체 한 줄 — 거래 열 구성 그대로. 카테고리 · 거래처 · 결제수단 · 환불은 이체에 없는 칸이라 비운다.
+     * 수수료는 있을 때만(보내는 계좌 통화), 받는 금액은 통화가 다른 이체에서만(받는 계좌 통화 — 같은 통화면
+     * 보낸 금액과 같아 비운다).
+     */
     private List<String> transferRow(AssetTransfer t, boolean mask) {
         return List.of(
             wallClock(t.getTransferDate()),
@@ -157,7 +167,9 @@ public class ExportDataService {
             cell(t.getDescription()),
             "",
             "",
-            ""
+            "",
+            t.getFee() != null && t.getFee() > 0 ? money(mask, t.getFee()) : "",
+            money(mask, t.getToAmount())
         );
     }
 

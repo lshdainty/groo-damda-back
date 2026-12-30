@@ -451,6 +451,70 @@ class ExportServiceImplTest {
         }
     }
 
+    // ── 수수료 · 받는 금액 열이 든 새 파일을 다시 가져온다 ───────────────────────────
+    @Nested
+    @DisplayName("새 거래 내역 파일(수수료 · 받는 금액 열) 재업로드")
+    class FeeColumnsRoundTrip {
+
+        private ExportTable newLayout() {
+            List<ExportColumn> cols = List.of(
+                new ExportColumn("date", "날짜", ExportCellKind.TEXT),
+                new ExportColumn("type", "유형", ExportCellKind.EXPENSE_TYPE),
+                new ExportColumn("category", "카테고리", ExportCellKind.TEXT),
+                new ExportColumn("asset", "자산", ExportCellKind.TEXT),
+                new ExportColumn("amount", "금액", ExportCellKind.AMOUNT),
+                new ExportColumn("description", "설명", ExportCellKind.TEXT),
+                new ExportColumn("merchant", "거래처", ExportCellKind.TEXT),
+                new ExportColumn("paymentMethod", "결제수단", ExportCellKind.PAYMENT_METHOD),
+                new ExportColumn("refunded", "환불", ExportCellKind.Y_N),
+                new ExportColumn("fee", "수수료", ExportCellKind.AMOUNT),
+                new ExportColumn("receivedAmount", "받는 금액", ExportCellKind.AMOUNT));
+            return new ExportTable(ExportType.EXPENSE, cols, List.of(
+                List.of("2026-06-02 10:00", "TRANSFER", "", "원화통장 → 달러통장", "1300000", "환전", "", "", "",
+                    "500", "1000"),
+                List.of("2026-06-01 09:22", "EXPENSE", "식비", "카드", "12000", "점심", "식당", "CARD", "false",
+                    "", "")));
+        }
+
+        private List<StandardRow> roundTrip(ExportFormat format, String name, String contentType) throws Exception {
+            givenResolvedRange();
+            given(dataService.buildTable(eq(ExportType.EXPENSE), eq(USER_ID), eq(START), eq(END), eq(false)))
+                .willReturn(newLayout());
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            sut.writeExport(out, exportReq(format, false, ExportType.EXPENSE), USER_ID);
+            ParsedFile parsed = FileParser.parse(new MockMultipartFile("file", name, contentType, out.toByteArray()));
+            var mapping = ImportColumnMapper.suggest(ImportSource.POREST, parsed.headers());
+            List<StandardRow> rows = new ArrayList<>();
+            for (int i = 0; i < parsed.rows().size(); i++) {
+                rows.add(ImportColumnMapper.mapRow(mapping, parsed.rows().get(i), i + 2));
+            }
+            return rows;
+        }
+
+        private void assertRows(List<StandardRow> rows) {
+            // 이체 줄은 오류가 아닌 건너뜀 — 수수료 · 받는 금액이 금액 자리를 빼앗지 않는다
+            assertThat(rows.get(0).error()).isEqualTo(StandardRow.ERROR_TRANSFER);
+            StandardRow e = rows.get(1);
+            assertThat(e.error()).isNull();
+            assertThat(e.amount()).isEqualTo(12000L);
+            assertThat(e.memo()).isEqualTo("점심");
+            assertThat(e.merchant()).isEqualTo("식당");
+        }
+
+        @Test
+        @DisplayName("CSV — 거래 줄은 그대로 들어오고 이체 줄은 건너뜀")
+        void csv() throws Exception {
+            assertRows(roundTrip(ExportFormat.CSV, "groo-expense.csv", "text/csv"));
+        }
+
+        @Test
+        @DisplayName("Excel — 숫자 칸 수수료 · 받는 금액이 있어도 같다")
+        void excel() throws Exception {
+            assertRows(roundTrip(ExportFormat.EXCEL, "groo-expense.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+        }
+    }
+
     // ── writeExport: 실제 CSV/JSON/xlsx 바이트 생성 검증 ──────────────────────
     @Nested
     @DisplayName("writeExport")
