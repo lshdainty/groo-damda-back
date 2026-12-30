@@ -15,6 +15,7 @@ import io.groo.damda.export.controller.dto.ExportApiDto;
 import io.groo.damda.export.type.ExportFormat;
 import io.groo.damda.export.type.ExportPeriod;
 import io.groo.damda.export.type.ExportType;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -328,6 +329,125 @@ class ExportServiceImplTest {
                 assertThat(r1.getCell(1).getStringCellValue()).isEqualTo("N");
                 assertThat(sheet.getRow(2).getCell(0).getStringCellValue()).isEqualTo("아니오");
             }
+        }
+    }
+
+    // ── Excel 숫자 칸: 금액 · 셈 수 열만, 가린 칸 · 날짜는 글 칸 ──────────────────
+    @Nested
+    @DisplayName("Excel 숫자 칸")
+    class ExcelNumberCells {
+
+        private ExportTable numberTable() {
+            return new ExportTable(ExportType.EXPENSE, List.of(
+                new ExportColumn("date", "날짜", ExportCellKind.TEXT),
+                new ExportColumn("type", "유형", ExportCellKind.EXPENSE_TYPE),
+                new ExportColumn("amount", "금액", ExportCellKind.AMOUNT),
+                new ExportColumn("year", "연도", ExportCellKind.NUMBER),
+                new ExportColumn("description", "설명", ExportCellKind.TEXT)),
+                List.of(
+                    List.of("2026-09-03 09:30", "EXPENSE", "-997000", "2026", "1000"),
+                    List.of("2026-09-04 10:00", "INCOME", "12.50", "9", "메모"),
+                    List.of("2026-09-05 11:00", "EXPENSE", "****", "", ""),
+                    List.of("2026-09-06 12:00", "EXPENSE", "1234567890123456.78", "1", "")));
+        }
+
+        private Workbook export(ExportTable t) throws Exception {
+            givenResolvedRange();
+            given(dataService.buildTable(eq(ExportType.EXPENSE), eq(USER_ID), eq(START), eq(END), eq(false)))
+                .willReturn(t);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            sut.writeExport(out, exportReq(ExportFormat.EXCEL, false, ExportType.EXPENSE), USER_ID);
+            return WorkbookFactory.create(new ByteArrayInputStream(out.toByteArray()));
+        }
+
+        @Test
+        @DisplayName("금액은 쉼표 숫자 칸, 연도는 쉼표 없는 숫자 칸 — 날짜 · 글 · 유형은 글 칸")
+        void amountAndCountColumnsAreNumbers() throws Exception {
+            try (Workbook wb = export(numberTable())) {
+                Row r1 = wb.getSheetAt(0).getRow(1);
+                assertThat(r1.getCell(0).getCellType()).isEqualTo(CellType.STRING);
+                assertThat(r1.getCell(0).getStringCellValue()).isEqualTo("2026-09-03 09:30");
+                assertThat(r1.getCell(1).getCellType()).isEqualTo(CellType.STRING);
+                assertThat(r1.getCell(2).getCellType()).isEqualTo(CellType.NUMERIC);
+                assertThat(r1.getCell(2).getNumericCellValue()).isEqualTo(-997000d);
+                assertThat(r1.getCell(2).getCellStyle().getDataFormatString()).isEqualTo("#,##0");
+                assertThat(r1.getCell(3).getCellType()).isEqualTo(CellType.NUMERIC);
+                assertThat(r1.getCell(3).getNumericCellValue()).isEqualTo(2026d);
+                assertThat(r1.getCell(3).getCellStyle().getDataFormatString()).isEqualTo("0");
+                // 숫자처럼 보여도 글 열(설명)은 글 칸 그대로
+                assertThat(r1.getCell(4).getCellType()).isEqualTo(CellType.STRING);
+                assertThat(r1.getCell(4).getStringCellValue()).isEqualTo("1000");
+            }
+        }
+
+        @Test
+        @DisplayName("소수는 실제 자릿수만큼 서식(12.50 → 12.5, #,##0.0)")
+        void decimalsKeepTheirDigits() throws Exception {
+            try (Workbook wb = export(numberTable())) {
+                Row r2 = wb.getSheetAt(0).getRow(2);
+                assertThat(r2.getCell(2).getCellType()).isEqualTo(CellType.NUMERIC);
+                assertThat(r2.getCell(2).getNumericCellValue()).isEqualTo(12.5d);
+                assertThat(r2.getCell(2).getCellStyle().getDataFormatString()).isEqualTo("#,##0.0");
+            }
+        }
+
+        @Test
+        @DisplayName("가린 금액(****) · 빈 값은 글 칸, 엑셀 15자리를 넘는 값은 정밀도를 지키려 글 칸")
+        void maskedBlankAndTooPreciseStayText() throws Exception {
+            try (Workbook wb = export(numberTable())) {
+                Sheet sheet = wb.getSheetAt(0);
+                assertThat(sheet.getRow(3).getCell(2).getCellType()).isEqualTo(CellType.STRING);
+                assertThat(sheet.getRow(3).getCell(2).getStringCellValue()).isEqualTo("****");
+                assertThat(sheet.getRow(3).getCell(3).getCellType()).isEqualTo(CellType.STRING);
+                assertThat(sheet.getRow(3).getCell(3).getStringCellValue()).isEmpty();
+                assertThat(sheet.getRow(4).getCell(2).getCellType()).isEqualTo(CellType.STRING);
+                assertThat(sheet.getRow(4).getCell(2).getStringCellValue()).isEqualTo("1234567890123456.78");
+            }
+        }
+
+        @Test
+        @DisplayName("CSV · JSON 은 그대로 — 숫자 칸은 엑셀만")
+        void csvAndJsonUnchanged() throws Exception {
+            givenResolvedRange();
+            given(dataService.buildTable(eq(ExportType.EXPENSE), eq(USER_ID), eq(START), eq(END), eq(false)))
+                .willReturn(numberTable());
+            ByteArrayOutputStream csv = new ByteArrayOutputStream();
+            sut.writeExport(csv, exportReq(ExportFormat.CSV, false, ExportType.EXPENSE), USER_ID);
+            assertThat(csv.toString(StandardCharsets.UTF_8))
+                .contains("\"2026-09-03 09:30\",\"EXPENSE\",\"-997000\",\"2026\",\"1000\"")
+                .contains("\"12.50\"");
+
+            ByteArrayOutputStream json = new ByteArrayOutputStream();
+            sut.writeExport(json, exportReq(ExportFormat.JSON, false, ExportType.EXPENSE), USER_ID);
+            JsonNode root = new ObjectMapper().readTree(json.toByteArray());
+            assertThat(root.get(0).get("금액").isTextual()).isTrue();
+            assertThat(root.get(0).get("금액").asText()).isEqualTo("-997000");
+        }
+
+        @Test
+        @DisplayName("내보낸 xlsx 재업로드 왕복 — 숫자 칸 금액 · 글 칸 날짜를 가져오기가 그대로 읽는다")
+        void excelNumbersSurviveImportRoundTrip() throws Exception {
+            givenResolvedRange();
+            given(dataService.buildTable(eq(ExportType.EXPENSE), eq(USER_ID), eq(START), eq(END), eq(false)))
+                .willReturn(new ExportTable(ExportType.EXPENSE, List.of(
+                    new ExportColumn("date", "날짜", ExportCellKind.TEXT),
+                    new ExportColumn("type", "유형", ExportCellKind.EXPENSE_TYPE),
+                    new ExportColumn("amount", "금액", ExportCellKind.AMOUNT),
+                    new ExportColumn("description", "설명", ExportCellKind.TEXT)),
+                    List.of(List.of("2026-06-01 09:22", "EXPENSE", "1234000", "점심"))));
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            sut.writeExport(out, exportReq(ExportFormat.EXCEL, false, ExportType.EXPENSE), USER_ID);
+
+            ParsedFile parsed = FileParser.parse(new MockMultipartFile("file", "groo-expense.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", out.toByteArray()));
+            var mapping = ImportColumnMapper.suggest(ImportSource.POREST, parsed.headers());
+            StandardRow row = ImportColumnMapper.mapRow(mapping, parsed.rows().get(0), 2);
+
+            assertThat(row.error()).isNull();
+            assertThat(row.amount()).isEqualTo(1234000L);
+            assertThat(row.date()).isEqualTo(java.time.LocalDateTime.of(2026, 6, 1, 9, 22));
+            assertThat(row.memo()).isEqualTo("점심");
         }
     }
 
