@@ -157,4 +157,29 @@ class ExportApiControllerTest {
 
         verify(exportService).preview(any(), eq(1L));
     }
+
+    @Test
+    @DisplayName("POST /export/preview — 가리기(mask)를 바디로 받는다, 안 보내면 끔(옛 화면)")
+    void previewReadsMask() throws Exception {
+        given(exportService.preview(any(), eq(1L)))
+                .willReturn(new ExportApiDto.PreviewResponse(List.of()));
+        var captor = org.mockito.ArgumentCaptor.forClass(ExportApiDto.PreviewRequest.class);
+
+        mockMvc.perform(post("/api/v1/export/preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"period":"THIS_MONTH","types":["EXPENSE"],"mask":true}
+                                """))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/export/preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"period":"THIS_MONTH","types":["EXPENSE"]}
+                                """))
+                .andExpect(status().isOk());
+
+        verify(exportService, org.mockito.Mockito.times(2)).preview(captor.capture(), eq(1L));
+        assertThat(captor.getAllValues()).extracting(ExportApiDto.PreviewRequest::mask)
+                .containsExactly(true, false);
+    }
 }

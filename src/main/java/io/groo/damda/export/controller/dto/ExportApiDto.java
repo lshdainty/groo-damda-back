@@ -30,13 +30,22 @@ public class ExportApiDto {
         List<ExportType> types
     ) {}
 
-    /** 미리보기 요청 (선택 종 + 기간, 종별 상위 N행). */
+    /**
+     * 미리보기 요청 (선택 종 + 기간, 종별 상위 N행) — {@code mask} 는 내보내기의 "민감 정보 가리기"와 같은 뜻이다. 켜면 미리보기도 파일과
+     * 같은 칸(금액 · 잔액 · 수수료 · 받는 금액 · 기관 …)을 가린다. 안 보내는 옛 화면은 끔(false) —
+     * 원시 boolean 이면 칸이 없는 바디를 400 으로 거절하므로 Boolean 으로 받아 null 을 끔으로 본다.
+     */
     public record PreviewRequest(
         ExportPeriod period,
         LocalDate startDate,
         LocalDate endDate,
-        List<ExportType> types
-    ) {}
+        List<ExportType> types,
+        Boolean mask
+    ) {
+        public PreviewRequest {
+            mask = Boolean.TRUE.equals(mask);
+        }
+    }
 
     public record TypeCount(
         String type,        // ExportType.slug() — 화면이 이 키로 종류 이름을 번역한다
