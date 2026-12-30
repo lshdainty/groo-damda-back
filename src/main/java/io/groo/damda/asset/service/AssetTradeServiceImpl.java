@@ -160,6 +160,8 @@ public class AssetTradeServiceImpl implements AssetTradeService {
             line.applyFxDelta(trade.fxDeltaOf());
         }
 
+        // 손으로 넣은 평가액은 매매 순서를 탄다(매수 더하기 · 매도 비율) — 과거 날짜로 끼면 그 자리에서 다시 맞추려고 넣기 전 값을 쥔다
+        ValuationPoint valuationBefore = ValuationPoint.of(holding);
         AssetHolding applied = applyToHolding(asset, command, holdingKey, holding, quantityDelta, costDelta);
         // 이 거래가 어느 보유를 건드렸는지 id 로 남긴다 — 이름이 바뀌어도 안 끊긴다.
         if (applied != null && applied.getRowId() != null) {
@@ -201,6 +203,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         // 붙은 게 아니면 그 종목을 다시 쌓는다(맨 뒤면 방금 계산한 값이 이미 맞다).
         if (isBackdated(asset, trade)) {
             replayHolding(asset, trade.getHoldingRowId(), holdingKey);
+            revalueAt(asset, trade, holdingKey, valuationBefore, true);
         }
         // 보유가 확정된 뒤에 평가금액을 맞춘다 — 안 하면 예수금만 빠지고 산 물건 값이
         // 어디에도 안 잡혀 순자산이 매수금액만큼 증발한다.
@@ -235,6 +238,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
             line.applyFxDelta(trade.fxDeltaOf().negate());
         }
         AssetHolding holding = findHolding(asset.getRowId(), trade.getHoldingRowId(), trade.getHoldingKey());
+        ValuationPoint valuationBefore = ValuationPoint.of(holding);
         if (holding != null) {
             // 남겨 둔 변동분을 부호만 뒤집어 되돌린다 — 현재 원가로 다시 계산하면 어긋난다.
             holding.applyTrade(trade.getQuantityDelta().negate(), -trade.getCostDelta(),
@@ -278,6 +282,8 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         // 이동평균은 순서에 의존한다 — 중간 거래를 지우면 그 뒤 매도들의 원가·손익이 달라진다.
         // 그 종목만 처음부터 다시 쌓아 맞춘다.
         replayHolding(asset, trade.getHoldingRowId(), trade.getHoldingKey());
+        // 손으로 넣은 평가액도 그 매매의 자리에서 빼낸다 — 끝에서 거꾸로 되돌리면 뒤 매매와 순서가 섞여 평가가 샌다.
+        revalueAt(asset, trade, trade.getHoldingKey(), valuationBefore, false);
         // 생성과 같은 규칙 — 매매 시각의 앵커(생성 때 찍은, 이 매매가 든 값)를 덮고, 지금보다 이르면 지금에도.
         syncValuationForTrade(asset, trade.getTradeDate(), userClock.now(userRowId));
         log.info("투자 거래 취소: tradeId={}, assetId={}", tradeRowId, asset.getRowId());
@@ -545,6 +551,106 @@ public class AssetTradeServiceImpl implements AssetTradeService {
     }
 
     /** 방금 넣은 거래가 그 종목의 마지막이 아니면 소급 입력이다. */
+    /** 평가액을 손으로 넣은 보유의 그때 평가액 · 수량 — 평가액이 없으면(연동 · 미입력) null. */
+    private record ValuationPoint(long value, BigDecimal quantity) {
+        static ValuationPoint of(AssetHolding holding) {
+            return holding == null || holding.getHoldingValue() == null ? null
+                : new ValuationPoint(holding.getHoldingValue(),
+                    holding.getQuantity() != null ? holding.getQuantity() : BigDecimal.ZERO);
+        }
+    }
+
+    /**
+     * 손으로 넣은 평가액을 매매 <b>그 자리</b>에서 넣거나 빼고 다시 맞춘다 — 넣기(과거 날짜 매매) · 지우기(취소) 모두.
+     *
+     * <p>평가액은 매수면 치른 값을 더하고 매도면 판 비율을 곱한다({@link AssetHolding#applyTrade}). 더하기와 곱하기는
+     * 순서를 바꾸면 값이 달라서, 매매를 끝에서 거꾸로 되돌리면 그 뒤 매매와 순서가 섞인다. QA(12-30, dev): 평가액 123,456 인
+     * 직접 입력 종목에 매수 → 매도 → 매수를 적고 가운데 매도부터 취소하면, 셋 다 취소해도 평가가 122,872 로 남아 순자산이
+     * 그만큼 줄었다(#499 전 코드에서도 같다). 그래서 그 뒤 매매를 거꾸로 되감고 → 이 매매를 넣거나 빼고 → 뒤 매매를 다시 적용한다.
+     * 끝에서 한 번만 반올림한다. 맨 뒤 매매면 되감을 것이 없어 지금과 같다.
+     *
+     * <p>되감는 길에 다 판 매도(평가 0)가 있으면 그 앞 값을 알 수 없어 손대지 않는다(지금 동작 그대로).
+     */
+    private void revalueAt(Asset asset, AssetTrade changed, String holdingKey, ValuationPoint before, boolean insert) {
+        if (before == null) {
+            return;
+        }
+        AssetHolding holding = findHolding(asset.getRowId(), changed.getHoldingRowId(), holdingKey);
+        if (holding == null || holding.getHoldingValue() == null) {
+            return;
+        }
+        List<AssetTrade> later = tradeRepository.findForReplay(asset.getRowId(), changed.getHoldingRowId(), holdingKey)
+            .stream()
+            .filter(t -> !t.getRowId().equals(changed.getRowId()) && isAfterInReplay(t, changed))
+            .toList();
+        Long value = revalue(before, later, changed, insert);
+        if (value != null) {
+            holding.adjust(holding.getQuantity(), value, holding.getTotalCost());
+        }
+    }
+
+    /** 다시 쌓는 순서(시각 → row_id)로 {@code t} 가 {@code ref} 보다 뒤인가 — {@code findForReplay} 정렬과 같다. */
+    private static boolean isAfterInReplay(AssetTrade t, AssetTrade ref) {
+        int byTime = t.getTradeDate().compareTo(ref.getTradeDate());
+        return byTime != 0 ? byTime > 0 : t.getRowId() > ref.getRowId();
+    }
+
+    /**
+     * {@link #revalueAt} 의 계산 — 바꾸기 전 평가 · 수량에서 뒤 매매를 되감고, 이 매매를 넣거나 빼고, 뒤 매매를 다시 적용한다.
+     *
+     * @return 다시 맞춘 평가액(0 아래면 0). 되감을 수 없으면 null
+     */
+    private static Long revalue(ValuationPoint before, List<AssetTrade> later, AssetTrade changed, boolean insert) {
+        BigDecimal[] vq = {BigDecimal.valueOf(before.value()), before.quantity()};
+        for (int i = later.size() - 1; i >= 0; i--) {
+            if (!undoValuation(vq, later.get(i))) {
+                return null;
+            }
+        }
+        if (insert) {
+            applyValuation(vq, changed);
+        } else if (!undoValuation(vq, changed)) {
+            return null;
+        }
+        for (AssetTrade t : later) {
+            applyValuation(vq, t);
+        }
+        return Math.max(0L, vq[0].setScale(0, RoundingMode.HALF_UP).longValue());
+    }
+
+    private static final java.math.MathContext VALUATION_MATH = java.math.MathContext.DECIMAL128;
+
+    /** 매매 하나를 평가에 적용 — 매수 · 기초 보유는 치른 값(대금 + 수수료)을 더하고, 매도는 남는 비율을 곱한다(다 팔면 0). */
+    private static void applyValuation(BigDecimal[] vq, AssetTrade t) {
+        BigDecimal q = vq[1];
+        if (t.getTradeType() == TradeType.SELL) {
+            BigDecimal after = q.subtract(t.getQuantity());
+            vq[0] = q.signum() <= 0 || after.signum() <= 0 ? BigDecimal.ZERO
+                : vq[0].multiply(after).divide(q, VALUATION_MATH);
+            vq[1] = after;
+        } else {
+            vq[0] = vq[0].add(BigDecimal.valueOf(t.getAmount() + t.getFee()));
+            vq[1] = q.add(t.getQuantity());
+        }
+    }
+
+    /** {@link #applyValuation} 의 역 — 다 판 매도(남은 수량 0)는 그 앞 평가를 알 수 없어 false. */
+    private static boolean undoValuation(BigDecimal[] vq, AssetTrade t) {
+        BigDecimal q = vq[1];
+        if (t.getTradeType() == TradeType.SELL) {
+            if (q.signum() <= 0) {
+                return false;
+            }
+            BigDecimal before = q.add(t.getQuantity());
+            vq[0] = vq[0].multiply(before).divide(q, VALUATION_MATH);
+            vq[1] = before;
+        } else {
+            vq[0] = vq[0].subtract(BigDecimal.valueOf(t.getAmount() + t.getFee()));
+            vq[1] = q.subtract(t.getQuantity());
+        }
+        return true;
+    }
+
     private boolean isBackdated(Asset asset, AssetTrade trade) {
         List<AssetTrade> all = tradeRepository.findForReplay(
             asset.getRowId(), trade.getHoldingRowId(), trade.getHoldingKey());
