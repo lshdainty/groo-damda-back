@@ -389,4 +389,37 @@ public class AssetHolding extends AuditingFieldsWithIp {
     public void deleteHolding() {
         this.isDeleted = YNType.Y;
     }
+
+    /**
+     * 매도로 다 팔려 지운다 — 매도를 취소할 때 되살릴 수 있게 <b>기초 몫</b>(매매 기록으로 설명되지 않는 몫 = 편집 폼으로
+     * 담은 원가 · 평가액)을 지운 행에 남긴다. 다 판 매도는 평가에 0 을 곱한 것이라 결과만으로는 앞 값을 알 수 없다.
+     *
+     * <p>지운 행의 칸 뜻이 활성 행과 다르다: 수량 = 다 판 뒤 남은 수(0, 앞선 매수를 취소해 보유보다 많이 판 상태면 음수),
+     * 원가 · 평가액 = 기초 몫. 지운 행은 보유 · 평가 집계에 들지 않아(모두 활성만 읽는다) 순자산에 닿지 않는다.
+     * 이 규칙 전에 지워진 행은 원가 0 · 평가 0(평가를 안 넣은 종목은 null)이다.
+     */
+    public void closeByTrade(BigDecimal remaining, long openingCost, Long openingValue) {
+        this.quantity = remaining;
+        this.totalCost = openingCost;
+        this.holdingValue = openingValue;
+        this.isDeleted = YNType.Y;
+    }
+
+    /** 매매로 다 팔려 지워진 행인가 — 편집 폼에서 지운 행은 수량이 남아 있다. */
+    public boolean isClosedByTrade() {
+        return isDeleted == YNType.Y && !isFxCash() && quantity != null && quantity.signum() <= 0;
+    }
+
+    /** 다시 쌓은 값으로 맞춘다 — 다 팔려 지워졌던 행이면 같은 행(row_id · 별칭 · 자리 그대로)을 되살린다. */
+    public void settleTo(BigDecimal quantity, long totalCost, Long holdingValue) {
+        this.quantity = quantity;
+        this.totalCost = totalCost;
+        this.holdingValue = holdingValue;
+        this.isDeleted = YNType.N;
+    }
+
+    /** 비어 있던 시장코드를 확정한다. */
+    public void confirmMarketCode(String marketCode) {
+        this.marketCode = marketCode;
+    }
 }

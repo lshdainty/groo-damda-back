@@ -162,6 +162,10 @@ public class AssetTradeServiceImpl implements AssetTradeService {
 
         // 손으로 넣은 평가액은 매매 순서를 탄다(매수 더하기 · 매도 비율) — 과거 날짜로 끼면 그 자리에서 다시 맞추려고 넣기 전 값을 쥔다
         ValuationPoint valuationBefore = ValuationPoint.of(holding);
+        // 매도는 보유를 0 으로 만들 수 있다 — 취소할 때 되살릴 기초 몫을 팔기 전에 쥔다.
+        List<AssetTrade> sequence = type == TradeType.SELL && holding.getRowId() != null
+            ? inReplayOrder(rowTrades(holding, holdingKey), trade) : List.of();
+        Opening opening = sequence.isEmpty() ? null : openingOf(holding, without(sequence, trade));
         AssetHolding applied = applyToHolding(asset, command, holdingKey, holding, quantityDelta, costDelta);
         // 이 거래가 어느 보유를 건드렸는지 id 로 남긴다 — 이름이 바뀌어도 안 끊긴다.
         if (applied != null && applied.getRowId() != null) {
@@ -201,7 +205,9 @@ public class AssetTradeServiceImpl implements AssetTradeService {
 
         // 과거 날짜 거래를 뒤늦게 넣으면 그 뒤 매도들의 원가·손익이 달라진다 — 맨 뒤에
         // 붙은 게 아니면 그 종목을 다시 쌓는다(맨 뒤면 방금 계산한 값이 이미 맞다).
-        if (isBackdated(asset, trade)) {
+        if (opening != null && sellsOut(opening.quantity(), sequence)) {
+            settle(asset, holding, opening, sequence);
+        } else if (isBackdated(asset, trade)) {
             replayHolding(asset, trade.getHoldingRowId(), holdingKey);
             revalueAt(asset, trade, holdingKey, valuationBefore, true);
         }
@@ -239,7 +245,11 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         }
         AssetHolding holding = findHolding(asset.getRowId(), trade.getHoldingRowId(), trade.getHoldingKey());
         ValuationPoint valuationBefore = ValuationPoint.of(holding);
-        if (holding != null) {
+        // 다 판 매도가 끼어 있으면 부호를 뒤집는 것으로는 못 되돌린다(평가에 0 을 곱했다) — 기초 몫에서 다시 쌓는다.
+        Resettle resettle = resettleFor(asset, trade, holding);
+        if (resettle != null) {
+            log.debug("다 판 매도를 지나는 취소 — 기초 몫부터 다시 쌓는다: tradeId={}", tradeRowId);
+        } else if (holding != null) {
             // 남겨 둔 변동분을 부호만 뒤집어 되돌린다 — 현재 원가로 다시 계산하면 어긋난다.
             holding.applyTrade(trade.getQuantityDelta().negate(), -trade.getCostDelta(),
                 trade.getTradeType() == TradeType.SELL);
@@ -281,9 +291,13 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         trade.deleteTrade();
         // 이동평균은 순서에 의존한다 — 중간 거래를 지우면 그 뒤 매도들의 원가·손익이 달라진다.
         // 그 종목만 처음부터 다시 쌓아 맞춘다.
-        replayHolding(asset, trade.getHoldingRowId(), trade.getHoldingKey());
-        // 손으로 넣은 평가액도 그 매매의 자리에서 빼낸다 — 끝에서 거꾸로 되돌리면 뒤 매매와 순서가 섞여 평가가 샌다.
-        revalueAt(asset, trade, trade.getHoldingKey(), valuationBefore, false);
+        if (resettle != null) {
+            settle(asset, resettle.row(), resettle.opening(), resettle.trades());
+        } else {
+            replayHolding(asset, trade.getHoldingRowId(), trade.getHoldingKey());
+            // 손으로 넣은 평가액도 그 매매의 자리에서 빼낸다 — 끝에서 거꾸로 되돌리면 뒤 매매와 순서가 섞여 평가가 샌다.
+            revalueAt(asset, trade, trade.getHoldingKey(), valuationBefore, false);
+        }
         // 생성과 같은 규칙 — 매매 시각의 앵커(생성 때 찍은, 이 매매가 든 값)를 덮고, 지금보다 이르면 지금에도.
         syncValuationForTrade(asset, trade.getTradeDate(), userClock.now(userRowId));
         log.info("투자 거래 취소: tradeId={}, assetId={}", tradeRowId, asset.getRowId());
@@ -569,7 +583,8 @@ public class AssetTradeServiceImpl implements AssetTradeService {
      * 그만큼 줄었다(#499 전 코드에서도 같다). 그래서 그 뒤 매매를 거꾸로 되감고 → 이 매매를 넣거나 빼고 → 뒤 매매를 다시 적용한다.
      * 끝에서 한 번만 반올림한다. 맨 뒤 매매면 되감을 것이 없어 지금과 같다.
      *
-     * <p>되감는 길에 다 판 매도(평가 0)가 있으면 그 앞 값을 알 수 없어 손대지 않는다(지금 동작 그대로).
+     * <p>다 판 매도를 지나는 매매는 여기로 오지 않는다 — 기초 몫에서 다시 쌓는다({@link #settle}). 보유 행 아이디가 없는
+     * 옛 매매로 그런 길을 만나면 앞 값을 알 수 없어 손대지 않는다.
      */
     private void revalueAt(Asset asset, AssetTrade changed, String holdingKey, ValuationPoint before, boolean insert) {
         if (before == null) {
@@ -649,6 +664,266 @@ public class AssetTradeServiceImpl implements AssetTradeService {
             vq[1] = q.subtract(t.getQuantity());
         }
         return true;
+    }
+
+    // === 다 판 매도를 지나는 다시 쌓기 =============================================
+
+    /**
+     * 기초 몫 — 매매 기록으로 설명되지 않는 보유(편집 폼으로 담은 것). 매매를 하나도 안 했을 때의 보유다.
+     *
+     * @param value 손으로 넣은 평가액의 기초 몫(매매로만 쌓인 종목은 0 아래일 수 있다). 평가액이 없거나 알 수 없으면 null
+     */
+    private record Opening(BigDecimal quantity, long cost, BigDecimal value) {
+        BigDecimal valueOrCost() {
+            return value != null ? value : BigDecimal.valueOf(cost);
+        }
+
+        Long roundedValue() {
+            return value == null ? null : value.setScale(0, RoundingMode.HALF_UP).longValue();
+        }
+    }
+
+    /** 취소를 기초 몫에서 다시 쌓을 때의 재료 — 결과를 담을 행 · 기초 몫 · 남는 매매(시간순). */
+    private record Resettle(AssetHolding row, Opening opening, List<AssetTrade> trades) {}
+
+    /**
+     * 이 취소를 기초 몫에서 다시 쌓아야 하는지 — 다 팔린 구간에 걸리면 그 재료를, 아니면 null(지금 길).
+     *
+     * <ul>
+     *   <li>매매의 보유가 <b>다 팔려 지워졌다</b> — 전량 매도의 취소, 그 앞 매매를 먼저 취소하는 것. 그 뒤 다시 사서 활성
+     *       행이 따로 있고, 취소해서 지워진 행에 남는 것이 생기면 두 행을 먼저 만든 행으로 합친다(활성 행은 종목당 하나다).</li>
+     *   <li>활성 보유지만 이 매매를 빼면 가운데 어떤 매도가 <b>보유를 0 이하</b>로 만든다.</li>
+     * </ul>
+     */
+    private Resettle resettleFor(Asset asset, AssetTrade trade, AssetHolding active) {
+        if (trade.getHoldingRowId() == null) {
+            return null; // 보유 행 아이디가 없는 옛 매매 — 어느 행인지 알 수 없다
+        }
+        if (active != null && trade.getHoldingRowId().equals(active.getRowId())) {
+            List<AssetTrade> all = rowTrades(active, trade.getHoldingKey());
+            Opening opening = openingOf(active, all);
+            List<AssetTrade> rest = without(all, trade);
+            return sellsOut(opening.quantity(), rest) ? new Resettle(active, opening, rest) : null;
+        }
+        AssetHolding closed = deletedOrigin(asset, trade.getHoldingRowId());
+        if (closed == null || !closed.isClosedByTrade()) {
+            return null;
+        }
+        List<AssetTrade> all = rowTrades(closed, trade.getHoldingKey());
+        Opening opening = openingOfClosed(closed, all);
+        if (opening.quantity().signum() < 0 || all.isEmpty()
+                || all.get(all.size() - 1).getTradeType() != TradeType.SELL
+                || run(opening, all).quantity().signum() > 0) {
+            return null; // 매매로 닫힌 구간이 아니다(이 규칙 전에 새 행으로 되살아나고 남은 옛 행)
+        }
+        List<AssetTrade> rest = without(all, trade);
+        if (active == null || active.getRowId() == null) {
+            return new Resettle(closed, opening, rest);
+        }
+        List<AssetTrade> later = rowTrades(active, trade.getHoldingKey());
+        Opening laterOpening = openingOf(active, later);
+        if (!keepsOpening(closed) && laterOpening.quantity().signum() > 0
+                && active.getRowId() > closed.getRowId()) {
+            return null; // 나중에 생긴 활성 행이 바로 되살아난 그 보유일 수 있다(고치기 전 취소) — 겹쳐 세지 않는다
+        }
+        if (run(opening, rest).quantity().signum() <= 0) {
+            return new Resettle(closed, opening, rest); // 앞 구간은 여전히 다 팔린 상태 — 다시 산 행은 그대로다
+        }
+        if (active.getLinked() != closed.getLinked()) {
+            return null; // 그 사이 연동 방식이 바뀐 다른 줄 — 정체가 달라 합치지 않는다
+        }
+        boolean valued = !active.isLinked() && (opening.value() != null || active.getHoldingValue() != null);
+        Opening merged = new Opening(opening.quantity().add(laterOpening.quantity()),
+            opening.cost() + laterOpening.cost(),
+            valued ? opening.valueOrCost().add(laterOpening.valueOrCost()) : null);
+        // 먼저 만든 행에 남긴다 — 종목코드 · 별칭 · 자리가 그 행에 있다. 나중 행에 새로 붙인 별칭은 잇는다.
+        AssetHolding kept = active.getRowId() < closed.getRowId() ? active : closed;
+        AssetHolding emptied = kept == active ? closed : active;
+        if (emptied.getHoldingAlias() != null) {
+            kept.changeAlias(emptied.getHoldingAlias());
+        }
+        (kept == active ? rest : later).forEach(t -> t.linkHolding(kept.getRowId()));
+        emptied.closeByTrade(BigDecimal.ZERO, 0L, null); // 매매를 모두 넘긴 빈 행
+        // 남길 행을 되살리기 전에 내려보낸다 — 한 번에 내려가면 활성 행 유일성(UK_asset_holding_active_key)에 걸릴 수 있다
+        holdingRepository.saveAndFlush(emptied);
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        List<AssetTrade> mergedTrades = java.util.stream.Stream.concat(rest.stream(), later.stream())
+            .filter(t -> !t.getRowId().equals(trade.getRowId()) && seen.add(t.getRowId()))
+            .sorted(REPLAY_ORDER)
+            .toList();
+        return new Resettle(kept, merged, mergedTrades);
+    }
+
+    /**
+     * 기초 몫에서 매매를 시간순으로 다시 쌓아 행 · 매매 변동분 · 실현손익 · 평가를 맞춘다.
+     *
+     * <p>매도가 보유를 0 이하로 만들면 거기서 구간이 끝난다. 실제로 그 순서로 적었을 때와 같은 모양이 되게, 앞 구간은
+     * 지운 행(기초 몫을 남긴다)으로 떼어 내고 그 뒤 매매는 0 에서 새로 쌓아 {@code row} 에 남긴다. 보유보다 많이 판
+     * 상태(앞선 매수를 취소했을 때)는 막지 않고 0 으로 본다 — 판 원가는 가진 원가까지만이다.
+     */
+    private void settle(Asset asset, AssetHolding row, Opening opening, List<AssetTrade> trades) {
+        Opening segment = opening;
+        int from = 0;
+        Run state = Run.from(opening);
+        for (int i = 0; i < trades.size(); i++) {
+            AssetTrade t = trades.get(i);
+            long costBefore = state.cost;
+            state.apply(t);
+            if (t.getTradeType() != TradeType.SELL) {
+                t.replaceDeltas(t.getQuantity(), t.getAmount() + t.getFee(), null);
+                continue;
+            }
+            long soldCost = costBefore - state.cost;
+            long realized = (t.getAmount() - t.getFee()) - soldCost;
+            t.replaceDeltas(t.getQuantity().negate(), -soldCost, realized);
+            syncRealizedExpense(t, realized);
+            if (state.quantity.signum() <= 0 && i < trades.size() - 1) {
+                AssetHolding part = AssetHolding.create(asset, row.getHoldingType(), row.getLinked(),
+                    row.getMarketCode(), row.getSymbol(), BigDecimal.ZERO, row.getHoldingName(), null, 0L,
+                    row.getSortOrder());
+                part.changeAlias(row.getHoldingAlias());
+                part.closeByTrade(state.quantity, segment.cost(), segment.roundedValue());
+                holdingRepository.save(part);
+                trades.subList(from, i + 1).forEach(x -> x.linkHolding(part.getRowId()));
+                from = i + 1;
+                segment = new Opening(BigDecimal.ZERO, 0L, row.getHoldingValue() != null ? BigDecimal.ZERO : null);
+                state = Run.from(segment);
+            }
+        }
+        if (state.quantity.signum() <= 0) {
+            row.closeByTrade(state.quantity, segment.cost(), segment.roundedValue());
+            return;
+        }
+        row.settleTo(state.quantity, state.cost, state.roundedValue());
+        if (row.isLinked() && row.getMarketCode() == null) {
+            row.confirmMarketCode(stockMasterResolver.confirmMarketCode(null, row.getSymbol()));
+        }
+    }
+
+    /** 다시 쌓는 중의 보유 — 평가는 끝에서 한 번만 반올림한다. */
+    private static final class Run {
+        private BigDecimal quantity;
+        private long cost;
+        private BigDecimal value;
+
+        static Run from(Opening opening) {
+            Run r = new Run();
+            r.quantity = opening.quantity();
+            r.cost = opening.cost();
+            r.value = opening.value();
+            return r;
+        }
+
+        BigDecimal quantity() {
+            return quantity;
+        }
+
+        void apply(AssetTrade t) {
+            BigDecimal[] vq = {value != null ? value : BigDecimal.ZERO, quantity};
+            applyValuation(vq, t);
+            if (t.getTradeType() == TradeType.SELL) {
+                cost = vq[1].signum() <= 0 ? 0L
+                    : Math.max(0L, cost - proportionalCost(cost, t.getQuantity(), quantity));
+            } else {
+                cost += t.getAmount() + t.getFee();
+            }
+            value = value != null ? vq[0] : null;
+            quantity = vq[1];
+        }
+
+        Long roundedValue() {
+            return value == null ? null : Math.max(0L, value.setScale(0, RoundingMode.HALF_UP).longValue());
+        }
+    }
+
+    /** {@link #settle} 과 같은 규칙으로 끝 보유만 본다 — 다 팔린 뒤의 매매는 0 에서 다시 쌓는다. */
+    private static Run run(Opening opening, List<AssetTrade> trades) {
+        Run state = Run.from(opening);
+        for (int i = 0; i < trades.size(); i++) {
+            state.apply(trades.get(i));
+            if (trades.get(i).getTradeType() == TradeType.SELL && state.quantity.signum() <= 0
+                    && i < trades.size() - 1) {
+                state = Run.from(new Opening(BigDecimal.ZERO, 0L, null));
+            }
+        }
+        return state;
+    }
+
+    /** 어느 매도에서든 보유가 0 이하가 되는가. */
+    private static boolean sellsOut(BigDecimal openingQuantity, List<AssetTrade> trades) {
+        BigDecimal quantity = openingQuantity;
+        for (AssetTrade t : trades) {
+            boolean sell = t.getTradeType() == TradeType.SELL;
+            quantity = sell ? quantity.subtract(t.getQuantity()) : quantity.add(t.getQuantity());
+            if (sell && quantity.signum() <= 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 활성 보유의 기초 몫 — 수량 · 원가는 {@link #replayHolding} 과 같이 "지금 − 변동분 합", 평가는 매매를 모두 되감은 값. */
+    private static Opening openingOf(AssetHolding holding, List<AssetTrade> trades) {
+        BigDecimal held = holding.getQuantity() != null ? holding.getQuantity() : BigDecimal.ZERO;
+        BigDecimal quantity = held.subtract(tradedQuantity(trades)).max(BigDecimal.ZERO);
+        long heldCost = holding.getTotalCost() != null ? holding.getTotalCost() : 0L;
+        long cost = quantity.signum() > 0 ? Math.max(0L, heldCost - tradedCost(trades)) : 0L;
+        BigDecimal value = null;
+        if (holding.getHoldingValue() != null) {
+            BigDecimal[] vq = {BigDecimal.valueOf(holding.getHoldingValue()), held};
+            boolean known = true;
+            for (int i = trades.size() - 1; i >= 0 && known; i--) {
+                known = undoValuation(vq, trades.get(i));
+            }
+            value = known ? vq[0] : null;
+        }
+        return new Opening(quantity, cost, value);
+    }
+
+    /**
+     * 다 팔려 지워진 행의 기초 몫 — 원가 · 평가는 행에 남긴 값({@link AssetHolding#closeByTrade}).
+     * 그 값을 남기기 전에 지워진 행이면 원가는 변동분 합으로 구하고(다 팔아 0 이 됐다), 평가는 알 수 없어 null 이다.
+     */
+    private static Opening openingOfClosed(AssetHolding closed, List<AssetTrade> trades) {
+        BigDecimal quantity = closed.getQuantity().subtract(tradedQuantity(trades));
+        if (!keepsOpening(closed)) {
+            return new Opening(quantity, Math.max(0L, -tradedCost(trades)), null);
+        }
+        return new Opening(quantity, closed.getTotalCost(),
+            closed.getHoldingValue() != null ? BigDecimal.valueOf(closed.getHoldingValue()) : null);
+    }
+
+    /** 지워진 행이 기초 몫을 남겼는가 — 원가 0 · 평가 0(또는 없음)이면 남기기 전에 지워졌거나 기초 몫이 없는 행이다. */
+    private static boolean keepsOpening(AssetHolding closed) {
+        return (closed.getTotalCost() != null && closed.getTotalCost() != 0L)
+            || (closed.getHoldingValue() != null && closed.getHoldingValue() != 0L);
+    }
+
+    private static BigDecimal tradedQuantity(List<AssetTrade> trades) {
+        return trades.stream().map(AssetTrade::getQuantityDelta).filter(Objects::nonNull)
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private static long tradedCost(List<AssetTrade> trades) {
+        return trades.stream().map(AssetTrade::getCostDelta).filter(Objects::nonNull)
+            .mapToLong(Long::longValue).sum();
+    }
+
+    /** 다시 쌓는 순서 — {@code findForReplay} 정렬과 같다. */
+    private static final java.util.Comparator<AssetTrade> REPLAY_ORDER =
+        java.util.Comparator.comparing(AssetTrade::getTradeDate).thenComparing(AssetTrade::getRowId);
+
+    private List<AssetTrade> rowTrades(AssetHolding row, String holdingKey) {
+        return tradeRepository.findForReplay(row.getAsset().getRowId(), row.getRowId(), holdingKey);
+    }
+
+    private static List<AssetTrade> without(List<AssetTrade> trades, AssetTrade trade) {
+        return trades.stream().filter(t -> !t.getRowId().equals(trade.getRowId())).toList();
+    }
+
+    private static List<AssetTrade> inReplayOrder(List<AssetTrade> trades, AssetTrade added) {
+        return java.util.stream.Stream.concat(without(trades, added).stream(), java.util.stream.Stream.of(added))
+            .sorted(REPLAY_ORDER).toList();
     }
 
     private boolean isBackdated(Asset asset, AssetTrade trade) {
@@ -1006,7 +1281,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
     }
 
     /** 판 만큼의 원가 — 총원가 × (판 수량 / 보유 수량). 마지막 한 주까지 팔면 잔여 원가가 0 이 된다. */
-    private long proportionalCost(Long totalCost, BigDecimal sellQty, BigDecimal heldQty) {
+    private static long proportionalCost(Long totalCost, BigDecimal sellQty, BigDecimal heldQty) {
         long cost = totalCost != null ? totalCost : 0L;
         if (cost == 0L || heldQty.signum() == 0) {
             return 0L;
