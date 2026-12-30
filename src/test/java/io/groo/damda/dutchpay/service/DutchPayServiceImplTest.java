@@ -1186,6 +1186,25 @@ class DutchPayServiceImplTest {
         }
 
         @Test
+        @DisplayName("정산이 끝난 건은 거절하지 않고 건너뛴다 — 안 끝난 건만 새 총액, 결과엔 둘 다")
+        void skipsSettled() {
+            myExpense(50L);
+            DutchPay open = linked(30_000L, 10_000L, 20_000L);
+            DutchPay settled = linked(30_000L, 15_000L, 15_000L);
+            settled.settleAll();
+            given(dutchPayRepository.findAllBySourceExpense(USER_ID, 50L)).willReturn(List.of(open, settled));
+
+            List<DutchPayServiceDto.DutchPayInfo> result = sut.retotalBySourceExpense(
+                    new DutchPayServiceDto.RetotalCommand(USER_ID, 50L, 60_000L));
+
+            assertThat(result).hasSize(2);
+            assertThat(open.getTotalAmount()).isEqualTo(60_000L);
+            assertThat(settled.getTotalAmount()).isEqualTo(30_000L);
+            assertThat(settled.getActiveParticipants()).extracting(DutchPayParticipant::getAmount)
+                    .containsExactly(15_000L, 15_000L);
+        }
+
+        @Test
         @DisplayName("남의 거래면 403 — 더치페이를 찾지도 않는다")
         void rejectsOthersExpense() {
             Expense e = mock(Expense.class);

@@ -3,6 +3,7 @@ package io.groo.damda.dutchpay.service;
 import io.groo.core.exception.EntityNotFoundException;
 import io.groo.core.exception.ForbiddenException;
 import io.groo.core.exception.InvalidValueException;
+import io.groo.core.type.YNType;
 import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.core.exception.IntegrityViolations;
 import io.groo.damda.common.util.NameNormalizer;
@@ -198,7 +199,11 @@ public class DutchPayServiceImpl implements DutchPayService {
         }
         List<DutchPay> linked = dutchPayRepository.findAllBySourceExpense(
             command.userRowId(), command.sourceExpenseRowId());
+        // 정산이 끝난 건(is_settled=Y)은 금액을 바꿔도 그대로 둔다 — 거절이 아니라 건너뛴다.
+        // 한 거래에 여러 건이 걸리므로 끝난 건 하나 때문에 안 끝난 건까지 못 바꾸게 하면 안 되고,
+        // 확인창이 열린 사이 다른 기기에서 정산을 끝내도 요청이 실패하지 않아야 한다(화면도 끝난 건은 묻지 않는다)
         for (DutchPay dutchPay : linked) {
+            if (dutchPay.getIsSettled() == YNType.Y) continue;
             if (!dutchPay.getTotalAmount().equals(command.totalAmount())) {
                 dutchPay.retotal(command.totalAmount());
             }
