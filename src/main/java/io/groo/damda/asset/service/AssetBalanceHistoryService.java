@@ -121,6 +121,15 @@ public class AssetBalanceHistoryService {
             : repository.findInitAnchorAt(asset.getRowId(), YNType.N);
     }
 
+    /**
+     * 기준시각 <b>뒤</b>에 찍힌 보유 평가(VALUATION · HOLDING) 앵커 시각들 — [userClock], 오름차순, 겹치면 하나.
+     * 지금보다 늦은 매매를 받던 때 남은 앵커를 매매 뒤 다시 맞추는 데 쓴다. 자산이 없으면 빈 목록.
+     */
+    public List<LocalDateTime> valuationAnchorTimesAfter(Asset asset, LocalDateTime after) {
+        return asset == null || asset.getRowId() == null || after == null ? List.of()
+            : repository.findValuationAnchorTimesAfter(asset.getRowId(), after, YNType.N);
+    }
+
     /** 사용자의 수동 잔액 수정 — 절대 앵커(점프). 가계부 통계엔 영향 없음. */
     public void recordManual(Asset asset, long newBalance, LocalDateTime effectiveAt) {
         repository.save(AssetBalanceHistory.of(

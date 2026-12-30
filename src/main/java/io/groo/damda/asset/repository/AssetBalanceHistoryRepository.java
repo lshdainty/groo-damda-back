@@ -50,6 +50,26 @@ public interface AssetBalanceHistoryRepository extends JpaRepository<AssetBalanc
                                    @Param("isDeleted") YNType isDeleted);
 
     /**
+     * 자산의 보유 평가(HOLDING) 앵커 중 기준시각 <b>뒤</b>에 찍힌 것들의 시각 — 겹치면 하나, 오름차순.
+     *
+     * <p>매매로 찍는 평가 앵커(VALUATION)만 본다. 지금보다 늦은 앵커는 "지금보다 늦은 시각의 매매" 를 받던 때
+     * (QA 12-30 1번 전)에만 생겼다 — 그 매매가 품은 보유 값을 들고 있어, 그 뒤 다른 매매가 바뀐 보유를 거기에
+     * 다시 찍어 주지 않으면 그 시각이 오는 순간 평가가 옛 값으로 돌아간다.
+     */
+    @Query("""
+        select distinct h.effectiveAt from AssetBalanceHistory h
+        where h.asset.rowId = :assetRowId
+          and h.sourceType = io.groo.damda.asset.type.BalanceSourceType.VALUATION
+          and h.channel = io.groo.damda.asset.type.BalanceChannel.HOLDING
+          and h.effectiveAt > :after
+          and h.isDeleted = :isDeleted
+        order by h.effectiveAt asc
+        """)
+    List<LocalDateTime> findValuationAnchorTimesAfter(@Param("assetRowId") Long assetRowId,
+                                                      @Param("after") LocalDateTime after,
+                                                      @Param("isDeleted") YNType isDeleted);
+
+    /**
      * 특정 자산으로 <b>결제한</b> 지출의 활성 이력 row 들.
      *
      * <p>이력의 asset 이 아니라 <b>거래의 asset</b> 으로 찾는다 — 체크카드 지출은 이력이

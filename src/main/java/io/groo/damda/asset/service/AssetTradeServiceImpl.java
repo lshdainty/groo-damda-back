@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.math.RoundingMode;
@@ -87,8 +88,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
         if (command.holdingType() == HoldingType.CASH_FX) {
             throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_FX_LINE_NOT_TRADABLE);
         }
-        LocalDateTime tradeAt = command.tradeDate() != null ? command.tradeDate() : userClock.now(command.userRowId());
-        requireNotAfterToday(command.userRowId(), tradeAt);
+        LocalDateTime tradeAt = resolveTradeAt(command);
         requireNotBeforeAssetCreated(earliestTradeAt(asset, type), tradeAt);
         BigDecimal quantity = command.quantity();
         if (quantity == null || quantity.signum() <= 0) {
@@ -444,7 +444,7 @@ public class AssetTradeServiceImpl implements AssetTradeService {
      * <ol>
      *   <li><b>매매 시각</b>에 찍는다 — 그 시각부터 보유가 바뀌었다. 취소면 생성 때 이 시각에 찍은(이 매매가 든)
      *       앵커를 같은 시각의 새 앵커가 덮는다(같은 시각이면 row_id 큰 쪽이 이긴다).</li>
-     *   <li>매매 시각이 <b>지금보다 이르면 지금에도</b> 찍는다. 평가는 "기준시각 이하 마지막 앵커" 라, 매매 시각과
+     *   <li>매매 시각이 <b>지금과 다르면 지금에도</b> 찍는다. 평가는 "기준시각 이하 마지막 앵커" 라, 매매 시각과
      *       지금 사이에 찍힌 앵커(자산 편집 · 16시 스냅샷 · 다른 매매)가 있으면 ① 은 지금 평가에서 가려진다.</li>
      * </ol>
      *
@@ -454,21 +454,37 @@ public class AssetTradeServiceImpl implements AssetTradeService {
      * 차이가 없고, 좁히려면 무엇이 앵커인지(INIT · MANUAL · VALUATION, 채널)를 집계 SQL 과 따로 한 벌 더 들어야
      * 한다. 그 두 벌이 어긋나는 순간 이 결함이 조용히 되살아난다.
      *
-     * <p>지금보다 늦은 매매(오늘 이후 시각 · 미래 날짜)는 ② 를 하지 않는다 — 그 매매의 예수금 flow 도 그
-     * 시각에 잡히므로, 평가만 지금 앞당기면 그 사이 순자산이 매매 대금만큼 부푼다.
+     * <p>생성은 지금 뒤 매매를 받지 않아({@link #resolveTradeAt}) 매매 시각이 늘 지금 이하다. 지금 뒤 매매는
+     * 규칙 전에 저장된 것뿐이고, 그 둘을 위해 두 가지를 더 한다(QA 12-30 1번).
+     * <ul>
+     *   <li>매매 시각이 지금보다 늦어도(그런 매매의 <b>취소</b>) 지금에 찍는다. 안 찍으면 그 사이 다른 매매가 지금에
+     *       찍어 둔 앵커(취소한 매매가 든 값)가 남아, 둘 다 취소해도 순자산이 그만큼 부푼 채 남았다.</li>
+     *   <li>지금 뒤에 찍힌 평가 앵커(그 매매가 생성 때 찍은 것)를 지금 보유로 다시 찍는다. 안 하면 그 시각이 오는
+     *       순간 평가가 그 뒤 적은 매매를 빼먹은 옛 값으로 돌아간다. 지금 뒤 매매가 하나도 없으면 지금 보유가 곧
+     *       그 시각의 보유다.</li>
+     * </ul>
      *
      * @param tradeAt [userClock] 매매 시각
      * @param now     [userClock] 지금 — {@link UserClock} 으로 잰 벽시계. DB NOW() 와 비교하지 않는다.
      */
     private void syncValuationForTrade(Asset asset, LocalDateTime tradeAt, LocalDateTime now) {
-        syncHoldingValuation(asset, tradeAt);
-        if (now != null && tradeAt.isBefore(now)) {
-            syncHoldingValuation(asset, now);
+        long total = currentHoldingValuation(asset);
+        balanceHistoryService.recordValuation(asset, total, tradeAt);
+        if (now == null) {
+            return;
+        }
+        if (!tradeAt.isEqual(now)) {
+            balanceHistoryService.recordValuation(asset, total, now);
+        }
+        for (LocalDateTime later : balanceHistoryService.valuationAnchorTimesAfter(asset, now)) {
+            if (!later.isEqual(tradeAt)) {
+                balanceHistoryService.recordValuation(asset, total, later);
+            }
         }
     }
 
     /**
-     * 보유 평가금액(HOLDING 채널)을 지금 보유 상태에 맞춘다.
+     * 지금 보유의 평가 합 — 보유 평가금액(HOLDING 채널) 앵커에 찍을 값.
      *
      * <p>이게 없으면 매수할 때 예수금만 빠지고 산 물건의 값이 어디에도 안 잡혀 <b>순자산이
      * 매수금액만큼 증발</b>한다. 매도는 반대로 부풀어 오른다. 돈이 자산 안에서 자리만 옮긴
@@ -478,8 +494,8 @@ public class AssetTradeServiceImpl implements AssetTradeService {
      * 산 값이 곧 현재 값이고, 사용자가 시세를 알게 되면 손으로 고친다. 연동 종목은 토스
      * 스냅샷이 다음 갱신 때 이 값을 덮어쓴다.
      */
-    private void syncHoldingValuation(Asset asset, LocalDateTime at) {
-        long total = holdingRepository.findActiveByAsset(asset.getRowId()).stream()
+    private long currentHoldingValuation(Asset asset) {
+        return holdingRepository.findActiveByAsset(asset.getRowId()).stream()
             .mapToLong(h -> {
                 if (h.getHoldingValue() != null) {
                     return h.getHoldingValue();
@@ -487,7 +503,6 @@ public class AssetTradeServiceImpl implements AssetTradeService {
                 return h.getTotalCost() != null ? h.getTotalCost() : 0L;
             })
             .sum();
-        balanceHistoryService.recordValuation(asset, total, at);
     }
 
     /** 수량이 바뀐 비율만큼 평가액을 옮긴다. 평가액이 없으면(연동·미입력) 그대로 둔다. */
@@ -539,9 +554,8 @@ public class AssetTradeServiceImpl implements AssetTradeService {
     @Override
     public AssetTradeServiceDto.TradePreview previewTrade(AssetTradeServiceDto.CreateTradeCommand command) {
         Asset asset = findInvestmentAsset(command.assetRowId(), command.userRowId());
-        LocalDateTime tradeAt = command.tradeDate() != null ? command.tradeDate() : userClock.now(command.userRowId());
         // 저장과 같은 규칙으로 막는다 — 미리보기만 통과시키면 저장에서야 막힌다. 통과하면 그 하한을 실어 준다.
-        requireNotAfterToday(command.userRowId(), tradeAt);
+        LocalDateTime tradeAt = resolveTradeAt(command);
         LocalDateTime earliest = earliestTradeAt(asset, command.tradeType());
         requireNotBeforeAssetCreated(earliest, tradeAt);
         // 달러 결제 — 저장과 같은 계산이되 폼을 막지 않는다(입력이 덜 찼으면 원화 칸만 비운다).
@@ -625,13 +639,35 @@ public class AssetTradeServiceImpl implements AssetTradeService {
     }
 
     /**
-     * 매매 날짜가 오늘(사용자 시간대)보다 뒤면 400(AST_047) — 매매는 일어난 일만 적는다(QA 12-25 결정 6).
-     * 날짜 단위다: 오늘이면 지금보다 늦은 시각도 된다(웹 · 앱 날짜 고르개가 내일부터 막는 선과 같다).
+     * 기기 시계가 이만큼 빨라도 "지금" 으로 받는다 — 넘으면 400(AST_047).
+     *
+     * <p>매매 시각은 기기 벽시계로 고른다. 폼은 저장 직전 지금을 넘는 시각을 지금으로 바꾸지만, 그 "지금" 은 기기
+     * 시계라 서버([userClock])보다 조금 빠를 수 있다. 자동 시각 동기화를 켠 기기는 1초 안쪽이고, 끈 PC · 폰도
+     * 하루 이틀이면 몇 초 · 몇 분이라 5분이면 넉넉하다. 그 이상은 시계가 틀렸거나(시간대가 다른 기기 포함) 정말
+     * 나중 시각을 고른 것이라 받지 않는다 — 받으면 순자산이 그 시각까지 부푼다(QA 12-30 1번).
      */
-    private void requireNotAfterToday(Long userRowId, LocalDateTime tradeAt) {
-        if (tradeAt != null && tradeAt.toLocalDate().isAfter(userClock.now(userRowId).toLocalDate())) {
+    private static final Duration CLOCK_SKEW_GRACE = Duration.ofMinutes(5);
+
+    /**
+     * 매매 시각을 정한다 — 생략하면 지금, 지금 이하면 그대로, 지금 뒤 {@link #CLOCK_SKEW_GRACE} 안이면 지금,
+     * 그보다 늦으면 400(AST_047). 매매는 일어난 일만 적는다(QA 12-25 결정 6 → 12-30 1번에서 "오늘까지" 를 "지금까지" 로).
+     *
+     * <p>날짜만 보던 때는 오늘의 나중 시각(10시에 23:06)이 들어왔다. 보유는 바로 바뀌는데 예수금은 그 시각에야 빠져
+     * 그 사이 순자산이 매매 대금만큼 부풀었다. 지금 뒤를 받지 않으면 저장되는 매매는 모두 지금 이하라 그런 틈이 없다.
+     * 기초 보유(OPENING)도 같다. 취소는 막지 않는다 — 규칙 전에 들어간 나중 시각 매매도 지울 수 있어야 한다.
+     *
+     * @return [userClock] 저장 · 미리보기에 쓸 매매 시각
+     */
+    private LocalDateTime resolveTradeAt(AssetTradeServiceDto.CreateTradeCommand command) {
+        LocalDateTime now = userClock.now(command.userRowId());
+        LocalDateTime requested = command.tradeDate();
+        if (requested == null) {
+            return now;
+        }
+        if (requested.isAfter(now.plus(CLOCK_SKEW_GRACE))) {
             throw new InvalidValueException(DeskErrorCode.ASSET_TRADE_FUTURE_DATE);
         }
+        return requested.isAfter(now) ? now : requested;
     }
 
     /** 매매 시각이 하한보다 이르면 400 — 문구에 자산을 만든 시각을 넣는다. 같은 시각은 된다. */
