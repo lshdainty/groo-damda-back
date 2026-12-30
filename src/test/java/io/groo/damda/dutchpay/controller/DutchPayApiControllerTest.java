@@ -292,4 +292,31 @@ class DutchPayApiControllerTest {
 
         verify(dutchPayService).settleAll(100L, 1L);
     }
+
+    @Test
+    @DisplayName("PATCH /dutch-pays/total — 로그인 사용자·거래·새 총액으로 위임, 음수도 받는다")
+    void retotalBySourceExpense() throws Exception {
+        given(dutchPayService.retotalBySourceExpense(any())).willReturn(List.of(sampleDutchPay()));
+
+        mockMvc.perform(patch("/api/v1/dutch-pays/total")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceExpenseRowId\":50,\"totalAmount\":-1000}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.dutchPays[0].rowId").value(100));
+
+        ArgumentCaptor<DutchPayServiceDto.RetotalCommand> captor =
+                ArgumentCaptor.forClass(DutchPayServiceDto.RetotalCommand.class);
+        verify(dutchPayService).retotalBySourceExpense(captor.capture());
+        assertThat(captor.getValue()).isEqualTo(new DutchPayServiceDto.RetotalCommand(1L, 50L, -1000L));
+    }
+
+    @Test
+    @DisplayName("PATCH /dutch-pays/total — 거래 없이 오면 400")
+    void retotalNeedsExpense() throws Exception {
+        mockMvc.perform(patch("/api/v1/dutch-pays/total")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"totalAmount\":1000}"))
+                .andExpect(status().isBadRequest());
+        verify(dutchPayService, never()).retotalBySourceExpense(any());
+    }
 }

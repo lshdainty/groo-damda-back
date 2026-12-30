@@ -3,6 +3,7 @@ package io.groo.damda.dutchpay.service;
 import io.groo.core.exception.EntityNotFoundException;
 import io.groo.core.exception.ForbiddenException;
 import io.groo.core.exception.InvalidValueException;
+import io.groo.core.type.YNType;
 import io.groo.damda.common.exception.DeskErrorCode;
 import io.groo.core.exception.IntegrityViolations;
 import io.groo.damda.common.util.NameNormalizer;
@@ -179,6 +180,37 @@ public class DutchPayServiceImpl implements DutchPayService {
         log.info("더치페이 전체 정산 완료: dutchPayId={}", dutchPayId);
 
         return DutchPayServiceDto.DutchPayInfo.from(dutchPay);
+    }
+
+    /**
+     * 거래의 금액을 고친 뒤 [바꾸기] — 그 거래로 만든 더치페이마다 총액을 새 금액으로 바꾸고 몫을 지금 비율대로 다시 나눈다.
+     *
+     * <p>한 거래에 더치페이가 여럿일 수 있어 <b>한 트랜잭션</b>으로 다 바꾼다 — 일부만 바뀌고 멈추면 확인창이 말한 것과 다르다.
+     * 총액이 이미 새 금액인 것은 건드리지 않는다. 고쳐 쓰기로 저장한 거래도 같다 — 더치페이가 새 거래로 옮겨져 있다(D13).
+     */
+    @Override
+    @Transactional
+    public List<DutchPayServiceDto.DutchPayInfo> retotalBySourceExpense(DutchPayServiceDto.RetotalCommand command) {
+        log.debug("더치페이 총액 따라 바꾸기: userRowId={}, expenseRowId={}", command.userRowId(), command.sourceExpenseRowId());
+        Expense expense = expenseRepository.findById(command.sourceExpenseRowId())
+            .orElseThrow(() -> new EntityNotFoundException(DeskErrorCode.EXPENSE_NOT_FOUND));
+        if (!expense.getUser().getRowId().equals(command.userRowId())) {
+            throw new ForbiddenException(DeskErrorCode.EXPENSE_ACCESS_DENIED);
+        }
+        List<DutchPay> linked = dutchPayRepository.findAllBySourceExpense(
+            command.userRowId(), command.sourceExpenseRowId());
+        // 정산이 끝난 건(is_settled=Y)은 금액을 바꿔도 그대로 둔다 — 거절이 아니라 건너뛴다.
+        // 한 거래에 여러 건이 걸리므로 끝난 건 하나 때문에 안 끝난 건까지 못 바꾸게 하면 안 되고,
+        // 확인창이 열린 사이 다른 기기에서 정산을 끝내도 요청이 실패하지 않아야 한다(화면도 끝난 건은 묻지 않는다)
+        for (DutchPay dutchPay : linked) {
+            if (dutchPay.getIsSettled() == YNType.Y) continue;
+            if (!dutchPay.getTotalAmount().equals(command.totalAmount())) {
+                dutchPay.retotal(command.totalAmount());
+            }
+        }
+        dutchPayRepository.flush();
+        log.info("더치페이 총액 따라 바꾸기 완료: expenseRowId={}, count={}", command.sourceExpenseRowId(), linked.size());
+        return linked.stream().map(DutchPayServiceDto.DutchPayInfo::from).toList();
     }
 
     private Expense resolveSourceExpense(Long sourceExpenseRowId, Long userRowId) {

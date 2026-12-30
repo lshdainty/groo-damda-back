@@ -33,6 +33,17 @@ public class DutchPayServiceDto {
         List<ParticipantCommand> participants
     ) {}
 
+    /**
+     * 거래로 만든 더치페이의 총액을 새 금액으로 — 거래 금액을 고친 뒤 [바꾸기]다. 몫은 지금 비율대로 다시 나눈다.
+     *
+     * @param totalAmount 새 총액. 기록용 앱이라 음수를 막지 않는다
+     */
+    public record RetotalCommand(
+        Long userRowId,
+        Long sourceExpenseRowId,
+        Long totalAmount
+    ) {}
+
     public record ParticipantCommand(
         /**
          * 기존 참가자 행 아이디 — 있으면 제자리 수정, 없으면 신규.

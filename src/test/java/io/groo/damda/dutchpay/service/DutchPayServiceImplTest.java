@@ -1145,4 +1145,86 @@ class DutchPayServiceImplTest {
             assertThat(other.isPayer()).isFalse();
         }
     }
+
+    @Nested
+    @DisplayName("retotalBySourceExpense — 거래 금액을 고친 뒤 [바꾸기]")
+    class Retotal {
+
+        private Expense myExpense(long rowId) {
+            Expense e = mock(Expense.class);
+            given(e.getUser()).willReturn(user(USER_ID));
+            given(expenseRepository.findById(rowId)).willReturn(Optional.of(e));
+            return e;
+        }
+
+        private DutchPay linked(long total, long payerAmount, long otherAmount) {
+            DutchPay d = DutchPay.createDutchPay(user(USER_ID), null, "저녁", null, total, "KRW",
+                    SplitMethod.CUSTOM, LocalDate.of(2026, 12, 1));
+            d.addParticipant(DutchPayParticipant.create(d, null, "나", payerAmount, true));
+            d.addParticipant(DutchPayParticipant.create(d, null, "A", otherAmount, false));
+            return d;
+        }
+
+        @Test
+        @DisplayName("이 거래로 만든 더치페이를 모두 새 총액으로 — 이미 같은 총액은 건드리지 않는다")
+        void retotalsAllLinked() {
+            myExpense(50L);
+            DutchPay first = linked(30_000L, 10_000L, 20_000L);
+            DutchPay same = linked(60_000L, 30_000L, 30_000L);
+            given(dutchPayRepository.findAllBySourceExpense(USER_ID, 50L)).willReturn(List.of(first, same));
+
+            List<DutchPayServiceDto.DutchPayInfo> result = sut.retotalBySourceExpense(
+                    new DutchPayServiceDto.RetotalCommand(USER_ID, 50L, 60_000L));
+
+            assertThat(result).hasSize(2);
+            assertThat(first.getTotalAmount()).isEqualTo(60_000L);
+            assertThat(first.getActiveParticipants()).extracting(DutchPayParticipant::getAmount)
+                    .containsExactly(20_000L, 40_000L);
+            assertThat(same.getActiveParticipants()).extracting(DutchPayParticipant::getAmount)
+                    .containsExactly(30_000L, 30_000L);
+            verify(dutchPayRepository).flush();
+        }
+
+        @Test
+        @DisplayName("정산이 끝난 건은 거절하지 않고 건너뛴다 — 안 끝난 건만 새 총액, 결과엔 둘 다")
+        void skipsSettled() {
+            myExpense(50L);
+            DutchPay open = linked(30_000L, 10_000L, 20_000L);
+            DutchPay settled = linked(30_000L, 15_000L, 15_000L);
+            settled.settleAll();
+            given(dutchPayRepository.findAllBySourceExpense(USER_ID, 50L)).willReturn(List.of(open, settled));
+
+            List<DutchPayServiceDto.DutchPayInfo> result = sut.retotalBySourceExpense(
+                    new DutchPayServiceDto.RetotalCommand(USER_ID, 50L, 60_000L));
+
+            assertThat(result).hasSize(2);
+            assertThat(open.getTotalAmount()).isEqualTo(60_000L);
+            assertThat(settled.getTotalAmount()).isEqualTo(30_000L);
+            assertThat(settled.getActiveParticipants()).extracting(DutchPayParticipant::getAmount)
+                    .containsExactly(15_000L, 15_000L);
+        }
+
+        @Test
+        @DisplayName("남의 거래면 403 — 더치페이를 찾지도 않는다")
+        void rejectsOthersExpense() {
+            Expense e = mock(Expense.class);
+            given(e.getUser()).willReturn(user(999L));
+            given(expenseRepository.findById(50L)).willReturn(Optional.of(e));
+
+            assertThatThrownBy(() -> sut.retotalBySourceExpense(
+                    new DutchPayServiceDto.RetotalCommand(USER_ID, 50L, 1_000L)))
+                    .isInstanceOf(ForbiddenException.class);
+            verify(dutchPayRepository, never()).findAllBySourceExpense(any(), any());
+        }
+
+        @Test
+        @DisplayName("없는 거래면 404")
+        void missingExpense() {
+            given(expenseRepository.findById(50L)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> sut.retotalBySourceExpense(
+                    new DutchPayServiceDto.RetotalCommand(USER_ID, 50L, 1_000L)))
+                    .isInstanceOf(EntityNotFoundException.class);
+        }
+    }
 }

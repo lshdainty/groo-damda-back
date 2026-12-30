@@ -118,4 +118,15 @@ public class DutchPayApiController {
         DutchPayServiceDto.DutchPayInfo info = dutchPayService.settleAll(id, loginUser.getRowId());
         return ApiResponse.success(DutchPayApiDto.Response.from(info));
     }
+
+    /** 거래 금액을 고친 뒤 [바꾸기] — 그 거래로 만든 더치페이 전부의 총액을 바꾸고 몫을 지금 비율대로 다시 나눈다. */
+    @PatchMapping("/dutch-pays/total")
+    public ApiResponse<DutchPayApiDto.ListResponse> retotalBySourceExpense(
+            @LoginUser UserPrincipal loginUser,
+            @Valid @RequestBody DutchPayApiDto.RetotalRequest request) {
+        List<DutchPayServiceDto.DutchPayInfo> infos = dutchPayService.retotalBySourceExpense(
+            new DutchPayServiceDto.RetotalCommand(
+                loginUser.getRowId(), request.sourceExpenseRowId(), request.totalAmount()));
+        return ApiResponse.success(DutchPayApiDto.ListResponse.from(infos));
+    }
 }

@@ -51,6 +51,18 @@ public class DutchPayQueryDslRepository implements DutchPayRepository {
     }
 
     @Override
+    public List<DutchPay> findAllBySourceExpense(Long userRowId, Long sourceExpenseRowId) {
+        return queryFactory.selectFrom(dutchPay)
+            .leftJoin(dutchPay.participants).fetchJoin()
+            .where(dutchPay.user.rowId.eq(userRowId),
+                dutchPay.sourceExpense.rowId.eq(sourceExpenseRowId),
+                dutchPay.isDeleted.eq(YNType.N))
+            .orderBy(dutchPay.rowId.asc())
+            .distinct()
+            .fetch();
+    }
+
+    @Override
     public DutchPay save(DutchPay entity) {
         entityManager.persist(entity);
         return entity;

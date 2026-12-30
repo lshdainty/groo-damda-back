@@ -12,4 +12,5 @@ public interface DutchPayService {
     void deleteDutchPay(Long dutchPayId, Long userRowId);
     DutchPayServiceDto.DutchPayInfo markParticipantPaid(Long dutchPayId, Long userRowId, Long participantId);
     DutchPayServiceDto.DutchPayInfo settleAll(Long dutchPayId, Long userRowId);
+    List<DutchPayServiceDto.DutchPayInfo> retotalBySourceExpense(DutchPayServiceDto.RetotalCommand command);
 }

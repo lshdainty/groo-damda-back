@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
@@ -65,6 +66,20 @@ public class DutchPayApiDto {
         LocalDate dutchPayDate,
         @Size(min = 1, message = "함께 나눌 사람을 한 명 이상 골라주세요")
         List<ParticipantRequest> participants
+    ) {}
+
+    /**
+     * 거래 금액을 고친 뒤 [바꾸기] — 그 거래로 만든 더치페이 전부의 총액을 {@code totalAmount} 로 바꾸고 몫을 지금 비율대로 다시 나눈다.
+     *
+     * <p>총액 하한은 두지 않는다 — 기록용 앱이라 마이너스로 막지 않는다. 상한만 다른 금액과 같다.
+     */
+    @Schema(name = "DutchPayRetotalRequest")
+    public record RetotalRequest(
+        @NotNull(message = "거래를 골라주세요")
+        Long sourceExpenseRowId,
+        @NotNull(message = "금액을 입력해주세요")
+        @Max(value = AmountLimits.MAX_TX_AMOUNT, message = "금액은 100억원까지 입력할 수 있어요")
+        Long totalAmount
     ) {}
 
     public record ParticipantRequest(
