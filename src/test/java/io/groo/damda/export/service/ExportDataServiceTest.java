@@ -18,6 +18,9 @@ import io.groo.damda.expense.repository.ExpenseBudgetRepository;
 import io.groo.damda.expense.repository.ExpenseCategoryRepository;
 import io.groo.damda.expense.repository.ExpenseRepository;
 import io.groo.damda.expense.type.ExpenseType;
+import io.groo.damda.dataimport.service.ImportColumnMapper;
+import io.groo.damda.dataimport.type.ImportField;
+import io.groo.damda.dataimport.type.ImportSource;
 import io.groo.damda.export.repository.ExportCountRepository;
 import io.groo.damda.export.type.ExportType;
 import io.groo.damda.memo.domain.Memo;
@@ -216,13 +219,14 @@ class ExportDataServiceTest {
 
             ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
 
-            assertThat(t.headers()).endsWith("환불");
+            int refundedAt = t.headers().indexOf("환불");
+            assertThat(refundedAt).isEqualTo(8);
             assertThat(t.fileRows()).hasSize(2);
             // 파일은 Y · N 그대로(가져오기 · 사용자 스프레드시트 보호), 화면용 셀은 true · false 키
-            assertThat(t.fileRows().get(0)).endsWith("Y");
-            assertThat(t.fileRows().get(1)).endsWith("N");
-            assertThat(t.rows().get(0)).endsWith("true");
-            assertThat(t.rows().get(1)).endsWith("false");
+            assertThat(t.fileRows().get(0).get(refundedAt)).isEqualTo("Y");
+            assertThat(t.fileRows().get(1).get(refundedAt)).isEqualTo("N");
+            assertThat(t.rows().get(0).get(refundedAt)).isEqualTo("true");
+            assertThat(t.rows().get(1).get(refundedAt)).isEqualTo("false");
         }
 
         @Test
@@ -299,7 +303,7 @@ class ExportDataServiceTest {
         /** 웹 translations.csv(export:section.column.*) · 앱(amount 열) 과 맞물린 계약. */
         private static final Map<ExportType, List<String>> KEYS = Map.of(
             ExportType.EXPENSE, List.of("date", "type", "category", "asset", "amount", "description",
-                "merchant", "paymentMethod", "refunded"),
+                "merchant", "paymentMethod", "refunded", "fee", "receivedAmount"),
             ExportType.ASSET, List.of("assetName", "type", "balance", "currency", "institution", "memo",
                 "includedInTotal", "amountHidden"),
             ExportType.BUDGET, List.of("year", "month", "category", "budgetAmount"),
@@ -325,7 +329,7 @@ class ExportDataServiceTest {
         /** 셀 종류 — 화면이 셀 값을 무엇으로 번역할지. text 는 그대로 그린다. */
         private static final Map<ExportType, List<String>> KINDS = Map.of(
             ExportType.EXPENSE, List.of("text", "expenseType", "text", "text", "text", "text",
-                "text", "paymentMethod", "boolean"),
+                "text", "paymentMethod", "boolean", "text", "text"),
             ExportType.ASSET, List.of("text", "assetType", "text", "text", "text", "text",
                 "boolean", "boolean"),
             ExportType.BUDGET, List.of("text", "text", "text", "text"),
@@ -352,7 +356,8 @@ class ExportDataServiceTest {
         @DisplayName("엑셀 숫자 칸 열 — 금액 · 잔액 · 예산액은 AMOUNT, 연도 · 월 · 정렬순서는 NUMBER, 나머지는 글/키")
         void numberColumnsAreMarkedForExcel() {
             Map<ExportType, Map<String, ExportCellKind>> numeric = Map.of(
-                ExportType.EXPENSE, Map.of("amount", ExportCellKind.AMOUNT),
+                ExportType.EXPENSE, Map.of("amount", ExportCellKind.AMOUNT, "fee", ExportCellKind.AMOUNT,
+                    "receivedAmount", ExportCellKind.AMOUNT),
                 ExportType.ASSET, Map.of("balance", ExportCellKind.AMOUNT),
                 ExportType.BUDGET, Map.of("year", ExportCellKind.NUMBER, "month", ExportCellKind.NUMBER,
                     "budgetAmount", ExportCellKind.AMOUNT),
@@ -400,7 +405,7 @@ class ExportDataServiceTest {
             assertThat(exp.rows().get(0).get(1)).isEqualTo("EXPENSE");
             assertThat(exp.rows().get(0).get(7)).isEqualTo("CARD");
             assertThat(exp.fileRows().get(0)).containsExactly(
-                "2026-09-03 09:00", "EXPENSE", "", "", "1000", "커피", "카페", "CARD", "N");
+                "2026-09-03 09:00", "EXPENSE", "", "", "1000", "커피", "카페", "CARD", "N", "", "");
         }
 
         @Test
@@ -409,7 +414,24 @@ class ExportDataServiceTest {
             ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
 
             assertThat(t.headers()).containsExactly("날짜", "유형", "카테고리", "자산", "금액", "설명",
-                "거래처", "결제수단", "환불");
+                "거래처", "결제수단", "환불", "수수료", "받는 금액");
+        }
+
+        @Test
+        @DisplayName("새 두 머리(수수료 · 받는 금액)는 담다 백업 가져오기가 어느 필드에도 잇지 않는다 — 금액은 '금액' 그대로")
+        void newHeadersDoNotStealImportFields() {
+            ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
+
+            var mapping = ImportColumnMapper.suggest(ImportSource.POREST, t.headers());
+
+            // '받은 금액' 같은 머리면 동의어(입금 · 받은금액)로 AMOUNT_IN 이 잡혀 단일 금액 매핑이 버려진다
+            assertThat(mapping).doesNotContainKeys(ImportField.AMOUNT_IN, ImportField.AMOUNT_OUT);
+            assertThat(mapping.get(ImportField.AMOUNT)).isEqualTo(t.headers().indexOf("금액"));
+            assertThat(mapping.values()).doesNotContain(
+                t.headers().indexOf("수수료"), t.headers().indexOf("받는 금액"));
+            // 옛 파일(두 열 없음)과 같은 매핑
+            var old = ImportColumnMapper.suggest(ImportSource.POREST, t.headers().subList(0, 9));
+            assertThat(mapping).isEqualTo(old);
         }
     }
 
@@ -482,10 +504,32 @@ class ExportDataServiceTest {
             ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
 
             assertThat(t.rows()).containsExactly(List.of(
-                "2026-09-05 09:30", "TRANSFER", "", "월급통장 → 생활비통장", "200000", "생활비", "", "", ""));
+                "2026-09-05 09:30", "TRANSFER", "", "월급통장 → 생활비통장", "200000", "생활비", "", "", "",
+                "500", ""));
             // 파일 글도 같다 — 환불 칸은 Y/N 이 아니라 빈칸, 유형은 키 그대로(가져오기는 이체를 건너뜀으로 센다)
             assertThat(t.fileRows().get(0).get(1)).isEqualTo("TRANSFER");
             assertThat(t.fileRows().get(0).get(8)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("수수료 0 은 빈칸, 통화가 다른 이체는 받는 금액(받는 계좌 통화)을 싣는다")
+        void feeAndReceivedAmount() {
+            AssetTransfer noFee = AssetTransfer.createTransfer(user(), account(1L, "월급통장"),
+                account(2L, "생활비통장"), 10_000L, 0L, 0L, "", LocalDateTime.of(2026, 9, 6, 9, 0));
+            AssetTransfer fx = transfer(LocalDateTime.of(2026, 9, 5, 9, 30), 1_300_000L);
+            ReflectionTestUtils.setField(fx, "toAmount", 1_000L);
+            given(assetTransferRepository.findByUser(USER_ID, START, END)).willReturn(List.of(noFee, fx));
+
+            ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, false);
+            int fee = t.columnKeys().indexOf("fee");
+            int received = t.columnKeys().indexOf("receivedAmount");
+
+            assertThat(t.rows().get(0).get(fee)).isEmpty();
+            assertThat(t.rows().get(0).get(received)).isEmpty();
+            assertThat(t.rows().get(1).get(fee)).isEqualTo("500");
+            assertThat(t.rows().get(1).get(received)).isEqualTo("1000");
+            assertThat(t.columns().get(fee).kind()).isEqualTo(ExportCellKind.AMOUNT);
+            assertThat(t.columns().get(received).kind()).isEqualTo(ExportCellKind.AMOUNT);
         }
 
         @Test
@@ -512,6 +556,9 @@ class ExportDataServiceTest {
             ExportTable t = sutInSeoul().buildTable(ExportType.EXPENSE, USER_ID, START, END, true);
 
             assertThat(t.rows().get(0).get(4)).isEqualTo("****");
+            // 수수료 · 받는 금액도 금융 금액이라 함께 가린다(빈칸은 빈칸 그대로)
+            assertThat(t.rows().get(0).get(9)).isEqualTo("****");
+            assertThat(t.rows().get(0).get(10)).isEmpty();
         }
 
         @Test
