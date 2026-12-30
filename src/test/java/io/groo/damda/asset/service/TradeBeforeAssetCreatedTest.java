@@ -309,10 +309,10 @@ class TradeBeforeAssetCreatedTest {
         }
     }
 
-    // === 오늘 뒤 =================================================================
+    // === 지금 뒤 =================================================================
 
     @Nested
-    @DisplayName("오늘 뒤 날짜 막기(QA 12-25 결정 6 — 매매 일시는 오늘까지만)")
+    @DisplayName("지금 뒤 시각 막기(QA 12-30 1번 — 매매 일시는 지금까지만)")
     class FutureDate {
 
         private void assertFuture(ThrowingCallable call) {
@@ -336,23 +336,48 @@ class TradeBeforeAssetCreatedTest {
         }
 
         @Test
-        @DisplayName("날짜 단위 — 오늘이면 지금(19:30)보다 늦은 23:59 도 된다")
-        void allowsLaterTimeToday() {
-            sut.createTrade(trade(TradeType.BUY, "1", 151_000L, today(23, 59)));
-            assertThat(sut.previewTrade(trade(TradeType.BUY, "1", 151_000L, today(23, 59)))
+        @DisplayName("QA 재현 — 오늘이라도 지금(19:30)보다 늦은 시각(23:06 · 19:36)은 생성 · 미리보기 모두 400")
+        void rejectsLaterTimeToday() {
+            assertFuture(() -> sut.createTrade(trade(TradeType.BUY, "1", 60_000L, today(23, 6))));
+            assertFuture(() -> sut.createTrade(fx(TradeType.BUY, "1", "100", today(19, 36))));
+            assertFuture(() -> sut.createTrade(trade(TradeType.OPENING, "10", 600_000L, today(23, 59))));
+            assertFuture(() -> sut.previewTrade(trade(TradeType.BUY, "1", 60_000L, today(23, 6))));
+            // 허용 오차(5분)를 1초라도 넘으면 막는다
+            assertFuture(() -> sut.createTrade(trade(TradeType.BUY, "1", 60_000L, NOW.plusMinutes(5).plusSeconds(1))));
+
+            verify(tradeRepository, never()).save(any(AssetTrade.class));
+            verify(balanceHistoryService, never()).recordValuation(any(), anyLong(), any());
+            assertThat(holdings).isEmpty();
+        }
+
+        @Test
+        @DisplayName("기기 시계가 조금 빠르면(5분 안) 지금으로 적는다 — 미리보기도 통과")
+        void clampsSlightlyFastClockToNow() {
+            sut.createTrade(trade(TradeType.BUY, "1", 60_000L, NOW.plusMinutes(2)));
+            sut.createTrade(fx(TradeType.BUY, "1", "100", NOW.plusMinutes(5)));
+            assertThat(sut.previewTrade(trade(TradeType.BUY, "1", 60_000L, NOW.plusMinutes(5)))
                 .earliestTradeAt()).isEqualTo(CREATED);
 
-            assertThat(trades).extracting(AssetTrade::getTradeDate).containsExactly(today(23, 59));
+            assertThat(trades).extracting(AssetTrade::getTradeDate).containsExactly(NOW, NOW);
+        }
+
+        @Test
+        @DisplayName("지금 · 지금보다 이른 시각은 그대로 적는다")
+        void keepsNowAndEarlier() {
+            sut.createTrade(trade(TradeType.BUY, "1", 60_000L, NOW));
+            sut.createTrade(trade(TradeType.BUY, "1", 60_000L, today(19, 29)));
+
+            assertThat(trades).extracting(AssetTrade::getTradeDate).containsExactly(NOW, today(19, 29));
         }
 
         @Test
         @DisplayName("문구(실물 번들) — 한국어 · 영어")
         void messages() {
             assertThat(messageResolver.getMessage(DeskErrorCode.ASSET_TRADE_FUTURE_DATE))
-                .isEqualTo("거래 일시는 오늘까지만 고를 수 있어요");
+                .isEqualTo("거래 일시는 지금까지만 고를 수 있어요");
             LocaleContextHolder.setLocale(Locale.ENGLISH);
             assertThat(messageResolver.getMessage(DeskErrorCode.ASSET_TRADE_FUTURE_DATE))
-                .isEqualTo("You can pick a trade date up to today.");
+                .isEqualTo("You can pick a trade date and time up to now.");
         }
     }
 

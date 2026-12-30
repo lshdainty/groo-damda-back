@@ -205,8 +205,8 @@ public enum DeskErrorCode implements ErrorCodeProvider {
      */
     ASSET_TRADE_BEFORE_ASSET_CREATED("AST_046", "error.asset.trade.before.asset.created", HttpStatus.BAD_REQUEST),
     /**
-     * 오늘(사용자 시간대 날짜) 뒤의 매매 — 매매는 일어난 일만 적는다(QA 12-25 결정 6). 날짜 단위라 오늘이면 지금보다 늦은
-     * 시각도 된다(웹 · 앱 날짜 고르개가 내일부터 막는 것과 같은 선). 기초 보유(OPENING)도 같다.
+     * 지금(사용자 벽시계) 뒤의 매매 — 매매는 일어난 일만 적는다(QA 12-25 결정 6 은 날짜 단위 "오늘까지", 12-30 1번에서
+     * 시각 단위 "지금까지" 로 좁혔다). 기기 시계가 빠른 몫으로 지금 뒤 5분까지는 지금으로 받는다. 기초 보유(OPENING)도 같다.
      */
     ASSET_TRADE_FUTURE_DATE("AST_047", "error.asset.trade.future.date", HttpStatus.BAD_REQUEST),
 

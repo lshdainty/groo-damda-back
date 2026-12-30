@@ -149,6 +149,10 @@ class TradeValuationAnchorTimeTest {
         }).given(balanceHistoryService).recordValuation(any(), anyLong(), any());
         given(balanceHistoryService.balanceAt(any(), any()))
             .willReturn(new AssetBalanceHistoryService.Split(0L, 0L));
+        given(balanceHistoryService.valuationAnchorTimesAfter(any(), any())).willAnswer(inv -> {
+            LocalDateTime after = inv.getArgument(1);
+            return anchors.stream().map(Anchor::at).filter(t -> t.isAfter(after)).distinct().sorted().toList();
+        });
 
         // QA 1단계 — 17:26 에 자산을 편집해 보유(평가액 1,000,000)를 담고 평가 앵커를 남겼다.
         holdings.add(AssetHolding.create(account, HoldingType.STOCK, YNType.N, null, null,
@@ -188,6 +192,27 @@ class TradeValuationAnchorTimeTest {
             .mapToLong(h -> h.getHoldingValue() != null ? h.getHoldingValue()
                 : h.getTotalCost() != null ? h.getTotalCost() : 0L)
             .sum();
+    }
+
+    /**
+     * 그 시각에 맞는 평가 — 편집 보유 + 그 시각 이전(같은 시각 포함)에 일어난 활성 원화 매매의 원가.
+     * 지금보다 늦은 매매가 남아 있으면 지금 보유(실제 평가)와 다르다.
+     */
+    private long valuationAsOf(LocalDateTime at) {
+        return FORM_VALUE + trades.stream()
+            .filter(t -> t.getIsDeleted() == YNType.N && !t.getTradeDate().isAfter(at))
+            .mapToLong(AssetTrade::getCostDelta)
+            .sum();
+    }
+
+    /**
+     * 규칙 전에 저장된 "지금보다 늦은 시각" 매매를 만든다 — 그때는 매매 시각에만 앵커를 찍었다.
+     * 시계를 그 시각으로 잠깐 옮겨 적고(매매 시각 = 지금이라 앵커 한 번) 지금으로 되돌린다.
+     */
+    private void legacyLaterTrade(long amount, LocalDateTime at) {
+        given(userClock.now(USER_ID)).willReturn(at);
+        sut.createTrade(buy("1", amount, at));
+        given(userClock.now(USER_ID)).willReturn(NOW);
     }
 
     private List<LocalDateTime> anchorTimesAfterSetup() {
@@ -237,15 +262,15 @@ class TradeValuationAnchorTimeTest {
         }
 
         @Test
-        @DisplayName("오늘 · 지금 이후 시각 매매 — 매매 시각에만 찍고, 지금 평가는 그 시각이 올 때 바뀐다")
-        void sameDayLaterThanNow() {
+        @DisplayName("규칙 전 나중 시각 매매(18시)가 남은 채 지금 매매를 적으면, 18시가 와도 지금 매매가 빠지지 않는다")
+        void laterLegacyTradeKeepsNewTradeAfterItsTime() {
             LocalDateTime later = today(18);
-            sut.createTrade(buy("1", 100_000L, later));
+            legacyLaterTrade(60_000L, later);
 
-            // 예수금 flow 도 18시에 잡히므로 평가만 지금 앞당기지 않는다(그 사이 순자산이 부풀지 않게)
-            assertThat(anchorTimesAfterSetup()).containsExactly(later);
-            assertThat(holdingBalanceAt(NOW)).isEqualTo(FORM_VALUE);
-            assertThat(holdingBalanceAt(later)).isEqualTo(actualValuation()).isEqualTo(1_100_000L);
+            sut.createTrade(buy("1", 20_100L, NOW));
+
+            // 18시 앵커(규칙 전 매매가 찍은 1,060,000)를 지금 보유로 다시 찍는다
+            assertThat(holdingBalanceAt(today(19))).isEqualTo(valuationAsOf(today(19))).isEqualTo(1_080_100L);
         }
 
         @Test
@@ -293,18 +318,44 @@ class TradeValuationAnchorTimeTest {
         }
 
         @Test
-        @DisplayName("오늘 · 지금 이후 시각 매매 취소 — 그 시각에 남은 앵커가 취소한 매매를 안 품는다")
-        void cancelLaterThanNow() {
+        @DisplayName("규칙 전 나중 시각 매매(18시) 취소 — 지금에도 찍고, 18시가 와도 되살아나지 않는다")
+        void cancelLegacyLaterTrade() {
             LocalDateTime later = today(18);
-            sut.createTrade(buy("1", 100_000L, later));
+            legacyLaterTrade(100_000L, later);
 
             sut.deleteTrade(1L, USER_ID);
 
-            // 지금 평가는 원래대로, 18시가 와도 취소한 매매 값이 되살아나지 않는다
             assertThat(holdingBalanceAt(NOW)).isEqualTo(FORM_VALUE);
             assertThat(holdingBalanceAt(today(19))).isEqualTo(FORM_VALUE).isEqualTo(actualValuation());
-            // 지금보다 늦은 매매라 지금에는 찍지 않는다
-            assertThat(anchorTimesAfterSetup()).containsExactly(later, later);
+            assertThat(anchorTimesAfterSetup()).containsExactly(later, later, NOW);
+        }
+
+        @Test
+        @DisplayName("QA 재현 — 나중 시각 매매(18시)와 지금 매매를 함께 적고 지금 매매 · 나중 매매 순으로 취소 → 순자산이 원래대로")
+        void cancelNowThenLegacyLater() {
+            legacyLaterTrade(60_000L, today(18));
+            sut.createTrade(buy("1", 20_100L, NOW));
+
+            sut.deleteTrade(2L, USER_ID);
+            sut.deleteTrade(1L, USER_ID);
+
+            assertThat(holdingBalanceAt(NOW)).isEqualTo(FORM_VALUE);
+            assertThat(holdingBalanceAt(today(19))).isEqualTo(FORM_VALUE);
+        }
+
+        @Test
+        @DisplayName("QA 재현 — 같은 두 매매를 나중 매매 · 지금 매매 순으로 취소해도 원래대로")
+        void cancelLegacyLaterThenNow() {
+            legacyLaterTrade(60_000L, today(18));
+            sut.createTrade(buy("1", 20_100L, NOW));
+
+            sut.deleteTrade(1L, USER_ID);
+            // 나중 매매만 지운 사이에도 지금 평가는 지금 매매만 품는다
+            assertThat(holdingBalanceAt(NOW)).isEqualTo(valuationAsOf(NOW)).isEqualTo(1_020_100L);
+            sut.deleteTrade(2L, USER_ID);
+
+            assertThat(holdingBalanceAt(NOW)).isEqualTo(FORM_VALUE);
+            assertThat(holdingBalanceAt(today(19))).isEqualTo(FORM_VALUE);
         }
     }
 }
