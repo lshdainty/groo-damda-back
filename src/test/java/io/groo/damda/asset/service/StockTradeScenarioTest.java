@@ -916,6 +916,96 @@ class StockTradeScenarioTest {
     }
 
     @Nested
+    @DisplayName("평가액을 넣어 둔 보유 — 매매를 모두 취소하면 어떤 순서로든 처음 평가로(QA 12-30 #499 후속)")
+    class CancelOrderValuation {
+
+        /** 손으로 넣은 평가액 — 원가(100,000)와 달라야 매수(더하기) · 매도(비율)가 갈라진다. */
+        private static final long FORM_VALUE = 123_456L;
+
+        private long netWorth() {
+            return cash + holdingValuation;
+        }
+
+        /**
+         * QA(dev r13): 평가액 123,456 인 직접 입력 종목에 매수 → 매도 → 매수(②③④). 가운데 매도를 먼저 취소하면
+         * 셋 다 취소해도 평가가 123,162(−294) · 122,872(−290)로 남았다. 예수금 · 수량 · 원가는 맞았다.
+         */
+        private List<Long> buySellBuy() {
+            deposit(200_000L);
+            sut.createTrade(trade(TradeType.BUY, "10", 100_000L, 0L, 3));
+            ReflectionTestUtils.setField(samsung(), "holdingValue", FORM_VALUE);
+            var b1 = sut.createTrade(trade(TradeType.BUY, "2", 20_000L, 0L, 4));
+            var s = sut.createTrade(trade(TradeType.SELL, "3", 40_000L, 0L, 5));
+            var b2 = sut.createTrade(trade(TradeType.BUY, "1", 9_000L, 0L, 6));
+            return List.of(b1.rowId(), s.rowId(), b2.rowId());
+        }
+
+        private void cancelInOrder(List<Long> ids, int... order) {
+            for (int i : order) {
+                sut.deleteTrade(ids.get(i - 1), USER_ID);
+            }
+        }
+
+        /** 처음(평가액 123,456 을 넣은 직후) — 예수금 100,000 · 10주 · 원가 100,000 · 평가 123,456, 지금 평가 앵커도 그 값. */
+        private void assertBackToStart() {
+            assertThat(cash).isEqualTo(100_000L);
+            assertThat(samsung().getQuantity()).isEqualByComparingTo("10");
+            assertThat(samsung().getTotalCost()).isEqualTo(100_000L);
+            assertThat(samsung().getHoldingValue()).isEqualTo(FORM_VALUE);
+            assertThat(holdingValuation).isEqualTo(FORM_VALUE);
+        }
+
+        @Test
+        @DisplayName("QA 재현 — 가운데 매도부터(2 → 3 → 1)")
+        void sellFirstThenLastThenFirst() {
+            List<Long> ids = buySellBuy();
+            cancelInOrder(ids, 2, 3, 1);
+            assertBackToStart();
+        }
+
+        @Test
+        @DisplayName("QA 재현 — 가운데 매도부터(2 → 1 → 3)")
+        void sellFirstThenFirstThenLast() {
+            List<Long> ids = buySellBuy();
+            cancelInOrder(ids, 2, 1, 3);
+            assertBackToStart();
+        }
+
+        @Test
+        @DisplayName("회귀 — 넣은 순서(1 → 2 → 3)")
+        void inOrder() {
+            List<Long> ids = buySellBuy();
+            cancelInOrder(ids, 1, 2, 3);
+            assertBackToStart();
+        }
+
+        @Test
+        @DisplayName("회귀 — 거꾸로(3 → 2 → 1)")
+        void reverse() {
+            List<Long> ids = buySellBuy();
+            cancelInOrder(ids, 3, 2, 1);
+            assertBackToStart();
+        }
+
+        @Test
+        @DisplayName("매도 앞 날짜로 매수를 뒤늦게 넣었다 지워도 처음 평가로")
+        void backdatedBuyRoundTrip() {
+            deposit(200_000L);
+            sut.createTrade(trade(TradeType.BUY, "10", 100_000L, 0L, 3));
+            ReflectionTestUtils.setField(samsung(), "holdingValue", FORM_VALUE);
+            sut.createTrade(trade(TradeType.SELL, "3", 40_000L, 0L, 5));
+            long valueAfterSell = samsung().getHoldingValue();
+            long before = netWorth();
+
+            var late = sut.createTrade(trade(TradeType.BUY, "2", 20_000L, 0L, 4));
+            sut.deleteTrade(late.rowId(), USER_ID);
+
+            assertThat(samsung().getHoldingValue()).isEqualTo(valueAfterSell);
+            assertThat(netWorth()).isEqualTo(before);
+        }
+    }
+
+    @Nested
     @DisplayName("종목 식별자 정규화 — 한 종목이 두 행으로 갈라지지 않게")
     class HoldingKeyNormalization {
 
