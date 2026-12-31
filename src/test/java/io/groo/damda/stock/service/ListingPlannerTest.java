@@ -160,7 +160,7 @@ class ListingPlannerTest {
         }
 
         @Test
-        @DisplayName("호치민 · 하노이 파일에 같은 심볼, 나무는 HNX → HNX 상장 하나만, 호치민 원천은 IGNORED")
+        @DisplayName("호치민 · 하노이 파일에 같은 심볼, 나무는 아직 HNX(거래소를 옮기기 전) → HNX 상장 하나만, 호치민 원천은 IGNORED")
         void nhPicksHnx() {
             SourceFact hsx = kisVn(MasterFile.KIS_HSX, "PVS");
             SourceFact hnx = kisVn(MasterFile.KIS_HNX, "PVS");
@@ -172,6 +172,21 @@ class ListingPlannerTest {
             assertThat(plan.listingsOf(StockMarket.HNX)).hasSize(1);
             assertThat(plan.listingsOf(StockMarket.HNX).get(0).sources()).containsExactly(hnx, nh);
             assertThat(plan.ignored()).containsExactly(hsx);
+        }
+
+        @Test
+        @DisplayName("거래소를 옮긴 뒤 나무가 HSX 를 가리키면 → HSX 상장 하나만, 한투 하노이 파일에 남은 원천은 IGNORED")
+        void nhPicksHsxAfterMove() {
+            SourceFact hsx = kisVn(MasterFile.KIS_HSX, "PVS");
+            SourceFact hnx = kisVn(MasterFile.KIS_HNX, "PVS");
+            SourceFact nh = nhVn("HSX", "PVS");
+
+            ListingPlanner.Plan plan = ListingPlanner.plan(List.of(hsx, hnx, nh));
+
+            assertThat(plan.listingsOf(StockMarket.HNX)).isEmpty();
+            assertThat(plan.listingsOf(StockMarket.HSX)).hasSize(1);
+            assertThat(plan.listingsOf(StockMarket.HSX).get(0).sources()).containsExactly(hsx, nh);
+            assertThat(plan.ignored()).containsExactly(hnx);
         }
 
         @Test

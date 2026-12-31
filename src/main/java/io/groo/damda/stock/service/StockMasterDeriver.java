@@ -4,6 +4,7 @@ import io.groo.damda.stock.repository.StockMasterSourceRepository;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult.MarketResult;
 import io.groo.damda.stock.service.StockMasterDerivationWriter.MarketPlan;
+import io.groo.damda.stock.service.StockMasterDerivationWriter.MarketSummary;
 import io.groo.damda.stock.service.dto.StockMasterSyncContext;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.StockMarket;
@@ -25,12 +26,17 @@ import java.util.Map;
  * <ol>
  *   <li>모든 파일의 활성 원천 행을 읽는다(오늘 받기에 실패한 파일은 어제까지의 원천이 그대로 활성이다)</li>
  *   <li>상장 하나로 묶고 칸별 정본으로 값을 정한다({@link ListingPlanner})</li>
- *   <li>시장마다 계획을 먼저 계산하고, 정기 회차는 기준을 넘은 시장을 보류한다({@link StockMasterHoldJudge})</li>
+ *   <li>시장마다 계획을 먼저 계산하고, 정기 회차는 기준을 넘은 시장과 상장 목록이 빈 시장(활성 행이 남아 있을 때)을
+ *       보류한다({@link StockMasterHoldJudge})</li>
  *   <li>보류 안 된 시장마다 종목 마스터에 반영하고 원천 행에 실제 대사 결과를 적는다({@link StockMasterDerivationWriter}).
  *       어느 소스에든 활성으로 있으면 행을 만들거나 고치고, 활성 원천이 하나도 없는 파일 출처 행은 비활성으로 돌린다.
  *       KRX 금시장은 파일 출처가 아니라 손대지 않는다</li>
  * </ol>
  * 두 소스가 같은 상장을 주면 칸마다 정본 소스를 고른다.
+ *
+ * <p><b>메모리</b> — 시장 계획 하나는 그 시장의 종목 마스터 행을 전부 물고 있다. 17개 시장(4만 7천 행)의 계획을 판정이 끝날 때까지
+ * 함께 들면 GC 뒤에도 남는 힙이 약 45MB 더 든다(실측). 그래서 계획 단계에서는 시장마다 요약({@link MarketSummary})만 남기고,
+ * 보류할 시장의 계획은 보류를 적기 직전에 다시 계산한다.
  */
 @Slf4j
 @Component
@@ -51,6 +57,9 @@ public class StockMasterDeriver {
      * 파생 한 번. 정기 회차는 모든 시장의 계획을 먼저 계산하고({@link StockMasterDerivationWriter#planMarket}), 보류 기준을
      * 넘은 시장은 반영하지 않고 보류로 남긴 뒤({@link StockMasterSyncHoldService}) 나머지만 반영한다.
      * 백필 · 승인 회차는 기준을 보지 않는다. 합계는 실제로 반영한 것만 센다.
+     *
+     * <p>상장 목록이 빈 시장은 저절로 반영하지 않는다 — 보류가 걸리는 회차에 활성 행이 남아 있으면 보류하고, 그 밖에는
+     * 손대지 않는다(SKIPPED_EMPTY).
      */
     public StockMasterDeriveResult derive(StockMasterSyncContext context) {
         Snapshot snapshot = snapshot();
@@ -61,21 +70,21 @@ public class StockMasterDeriver {
         }
         ListingPlanner.Plan plan = snapshot.plan();
 
-        // ① 시장마다 계획만 계산한다 — 아직 쓰지 않는다.
+        // ① 시장마다 계획만 계산한다 — 아직 쓰지 않는다. 계획은 요약만 남기고 바로 버린다(클래스 설명의 메모리).
+        boolean holdActive = judge.isActive(context.appliesHold());
         Map<StockMarket, MarketResult> results = new EnumMap<>(StockMarket.class);
-        Map<StockMarket, MarketPlan> plans = new EnumMap<>(StockMarket.class);
+        Map<StockMarket, MarketSummary> summaries = new EnumMap<>(StockMarket.class);
         for (StockMarket market : StockMarket.values()) {
             if (!market.isFileSourced()) {
                 continue;
             }
             List<ListingPlanner.Listing> listings = plan.listingsOf(market);
-            if (listings.isEmpty()) {
-                log.warn("종목 마스터 파생 - 활성 원천이 없는 시장은 건너뛴다: market={}", market);
-                results.put(market, MarketResult.skippedEmpty(market));
+            if (listings.isEmpty() && !holdActive) {
+                results.put(market, skipEmpty(market));
                 continue;
             }
             try {
-                plans.put(market, writer.planMarket(market, listings));
+                summaries.put(market, writer.planMarket(market, listings).summary());
             } catch (RuntimeException e) {
                 // 한 시장의 오류가 나머지 시장까지 막지 않게 삼킨다.
                 log.error("종목 마스터 파생 중 오류(계획): market={}", market, e);
@@ -84,16 +93,20 @@ public class StockMasterDeriver {
         }
 
         // ② 보류할 시장을 정한다.
-        StockMasterHoldJudge.Judgement judgement = judge.judge(plans.values(), context.appliesHold());
+        StockMasterHoldJudge.Judgement judgement = judge.judge(summaries.values(), context.appliesHold());
 
         // ③ 보류 안 된 시장은 반영하고, 보류된 시장은 보류를 남긴다.
         int ignored = plan.ignored().size();
         int unchanged = 0;
-        for (MarketPlan marketPlan : plans.values()) {
-            StockMarket market = marketPlan.market();
+        for (MarketSummary summary : summaries.values()) {
+            StockMarket market = summary.market();
             StockMasterHoldJudge.Decision decision = judgement.decisionOf(market);
             if (decision != null) {
-                results.put(market, hold(context, marketPlan, decision, judgement));
+                results.put(market, hold(context, summary, plan.listingsOf(market), decision, judgement));
+                continue;
+            }
+            if (summary.emptyListing()) {
+                results.put(market, skipEmpty(market));
                 continue;
             }
             try {
@@ -138,22 +151,40 @@ public class StockMasterDeriver {
         return result;
     }
 
-    /** 보류할 시장 — 반영하지 않는다. 보류 기록에 실패하면 반영도 보류도 없이 FAILED 로 남긴다(다음 회차에 다시 판정). */
-    private MarketResult hold(StockMasterSyncContext context, MarketPlan plan, StockMasterHoldJudge.Decision decision,
+    /** 상장 목록이 비었고 보류하지도 않는 시장 — 손대지 않는다. */
+    private static MarketResult skipEmpty(StockMarket market) {
+        log.warn("종목 마스터 파생 - 상장 목록이 빈 시장은 건너뛴다: market={}", market);
+        return MarketResult.skippedEmpty(market);
+    }
+
+    /**
+     * 보류할 시장 — 반영하지 않는다. 미리보기에 쓸 계획은 여기서 다시 계산하고, 보류에는 그 계획의 숫자와 지문을 남긴다.
+     * 다시 계산하거나 기록하는 데 실패하면 반영도 보류도 없이 FAILED 로 남긴다(다음 회차에 다시 판정).
+     */
+    private MarketResult hold(StockMasterSyncContext context, MarketSummary summary,
+                              List<ListingPlanner.Listing> listings, StockMasterHoldJudge.Decision decision,
                               StockMasterHoldJudge.Judgement judgement) {
-        log.warn("종목 마스터 파생 보류 - 기준을 넘어 반영하지 않는다: market={}, 사유={}, 활성={}, 추가={}(기준 {}), 수정={}, "
-                + "비활성={}(기준 {}), 회차비활성합={}(기준 {})",
-            plan.market(), decision.reasons(), plan.activeBefore(), plan.inserted(), decision.insertLimit(), plan.updated(),
-            plan.deactivated(), decision.deactivateLimit(), judgement.runDeactivatedTotal(), judgement.runDeactivateLimit());
+        StockMarket market = summary.market();
+        if (summary.emptyListing()) {
+            log.warn("종목 마스터 파생 보류 - 상장 목록이 비어 활성 행 전부가 비활성 대상이라 반영하지 않는다: market={}, 사유={}, 활성={}, "
+                    + "비활성={}", market, decision.reasons(), summary.activeBefore(), summary.deactivated());
+        } else {
+            log.warn("종목 마스터 파생 보류 - 기준을 넘어 반영하지 않는다: market={}, 사유={}, 활성={}, 추가={}(기준 {}), 수정={}, "
+                    + "비활성={}(기준 {}), 회차비활성합={}(기준 {})",
+                market, decision.reasons(), summary.activeBefore(), summary.inserted(), decision.insertLimit(),
+                summary.updated(), summary.deactivated(), decision.deactivateLimit(), judgement.runDeactivatedTotal(),
+                judgement.runDeactivateLimit());
+        }
         if (context.runRowId() == null) {
-            log.error("종목 마스터 보류 기록 불가 - 회차 기록이 없어 보류를 남기지 못하고 반영도 하지 않는다: market={}", plan.market());
-            return MarketResult.failed(plan.market(), HOLD_WITHOUT_RUN_MESSAGE);
+            log.error("종목 마스터 보류 기록 불가 - 회차 기록이 없어 보류를 남기지 못하고 반영도 하지 않는다: market={}", market);
+            return MarketResult.failed(market, HOLD_WITHOUT_RUN_MESSAGE);
         }
         try {
-            return MarketResult.held(plan.market(), holdService.hold(context.runRowId(), plan, decision, judgement));
+            MarketPlan plan = writer.planMarket(market, listings);
+            return MarketResult.held(market, holdService.hold(context.runRowId(), plan, decision, judgement));
         } catch (RuntimeException e) {
-            log.error("종목 마스터 보류 기록 실패 - 반영하지 않는다: market={}", plan.market(), e);
-            return MarketResult.failed(plan.market(), describe(e));
+            log.error("종목 마스터 보류 기록 실패 - 반영하지 않는다: market={}", market, e);
+            return MarketResult.failed(market, describe(e));
         }
     }
 

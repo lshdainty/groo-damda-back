@@ -327,9 +327,9 @@ class StockMasterDeriverTest {
     }
 
     @Test
-    @DisplayName("한투 호치민 파일에 섞여 온 하노이 종목 — 나무가 HNX 로 분류하면 활성 HSX 행은 비활성, 원천은 IGNORED")
-    void kisCrossFileDuplicateDeactivatesFakeHsx() {
-        StockMaster fakeHsx = stockMasterRepository.save(StockMasterFixtures.stock(StockMarket.HSX, "PVS", null,
+    @DisplayName("거래소를 옮길 종목이 한투 호치민 파일에 먼저 실린 동안 — 나무가 아직 HNX 면 활성 HSX 행은 비활성, 호치민 원천은 IGNORED")
+    void kisCrossFileDuplicateDeactivatesEarlyHsx() {
+        StockMaster earlyHsx = stockMasterRepository.save(StockMasterFixtures.stock(StockMarket.HSX, "PVS", null,
             "하노이종목", "HANOI CO", StockSecurityType.STOCK, "VND"));
         em.flush();
         loadSources(
@@ -345,7 +345,7 @@ class StockMasterDeriverTest {
         derive();
 
         StockMaster hsxPvs = master(StockMarket.HSX, "PVS");
-        assertThat(hsxPvs.getRowId()).isEqualTo(fakeHsx.getRowId());
+        assertThat(hsxPvs.getRowId()).isEqualTo(earlyHsx.getRowId());
         assertThat(hsxPvs.isActive()).isFalse();
         assertThat(hsxPvs.isDeleted()).isFalse();
         assertThat(master(StockMarket.HSX, "VNM").isActive()).isTrue();

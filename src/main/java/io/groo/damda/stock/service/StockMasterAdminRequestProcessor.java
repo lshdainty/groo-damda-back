@@ -35,7 +35,8 @@ import java.util.Optional;
  *   <li>검증에 실패하면 REJECTED — 허용 목록 · 보류 아이디 · 보류 상태 · 시장 · 메모 · 종류</li>
  *   <li>DISCARD — 보류를 DISCARDED 로 닫고 요청 DONE. 종목 마스터는 그대로</li>
  *   <li>APPROVE — 정기 동기화와 같은 자리({@code running_slot})를 APPROVAL 회차로 잡고, 원천 전체를 다시 읽어 그 시장만 계획해
- *       지문을 비교한다. 같으면 반영(보류 APPROVED · 요청 DONE), 다르면 반영하지 않는다(보류 EXPIRED · 요청 EXPIRED).
+ *       지문을 비교한다. 같으면 반영(보류 APPROVED · 요청 DONE — 상장 목록이 빈 시장도 같다), 다르면 반영하지 않는다
+ *       (보류 EXPIRED · 요청 EXPIRED). 활성 원천이 통째로 없으면 비교하지 않고 요청만 FAILED 로 닫는다.
  *       자리를 못 잡으면(동기화 중) 요청을 PENDING 으로 되돌리고 이번 주기를 끝낸다</li>
  * </ol>
  *
@@ -212,6 +213,10 @@ public class StockMasterAdminRequestProcessor {
         Long runRowId = slot.get();
         try {
             StockMasterDeriver.Snapshot snapshot = deriver.snapshot();
+            if (snapshot.sourceCount() == 0) {
+                // 정기 파생과 같은 가드 — 원천이 통째로 비면 빈 시장의 지문이 우연히 같아질 수 있다. 보류는 열어 둔다.
+                throw new IllegalStateException("활성 원천이 없어 보류를 승인 반영할 수 없다");
+            }
             List<ListingPlanner.Listing> listings = snapshot.plan().listingsOf(approval.market());
             ApprovalApply applied = tx.execute(status -> applyApproval(approval, listings, runRowId));
             runRecorder.recordFinish(runRowId, reportOf(snapshot, approval.market(), applied));

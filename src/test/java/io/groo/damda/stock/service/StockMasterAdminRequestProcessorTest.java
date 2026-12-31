@@ -285,6 +285,22 @@ class StockMasterAdminRequestProcessorTest {
     }
 
     @Test
+    @DisplayName("승인 · 활성 원천이 통째로 없으면 지문을 비교하지 않는다 — 요청 FAILED, 보류는 열어 둔다")
+    void approveWithoutAnySource() {
+        StockMasterSyncHold hold = hold(1L, StockMarket.US);
+        StockMasterAdminRequest r = approve(10L);
+        given(deriver.snapshot()).willReturn(new StockMasterDeriver.Snapshot(0,
+            new ListingPlanner.Plan(Map.of(), List.of())));
+
+        processor.processPending();
+
+        verify(writer, never()).applyMarketIfPlan(any(), anyList(), any());
+        assertThat(r.getStatus()).isEqualTo(StockMasterAdminRequestStatus.FAILED);
+        assertThat(hold.getStatus()).isEqualTo(StockMasterSyncHoldStatus.OPEN);
+        verify(runRecorder).recordFailure(eq(55L), any());
+    }
+
+    @Test
     @DisplayName("승인 · 자리를 잡는 사이 보류가 닫혔다 — 반영하지 않고 거절")
     void holdClosedWhileAcquiring() {
         StockMasterSyncHold hold = hold(1L, StockMarket.US);

@@ -16,6 +16,7 @@ import java.math.BigDecimal;
  *   <li>시장 비활성 기준 = max({@code deactivateMin}, floor(활성 × {@code deactivateRatio})). 비활성이 이 값을 넘으면 보류</li>
  *   <li>회차 전체 비활성 합이 {@code runDeactivateMax} 를 넘으면 비활성이 하나라도 있는 시장을 모두 보류</li>
  * </ul>
+ * 상장 목록이 빈 시장은 기준을 보지 않는다 — 활성 행이 남아 있으면 항상 보류하고, 회차 전체 비활성 합에는 넣지 않는다.
  * 수정만으로는 보류하지 않는다. 비율은 BigDecimal 이다(소수점은 BigDecimal 규칙).
  */
 @Getter
@@ -24,7 +25,7 @@ import java.math.BigDecimal;
 @ConfigurationProperties(prefix = "app.stock.sync.hold")
 public class StockMasterSyncHoldProperties {
 
-    /** 꺼 두면 아무 시장도 보류하지 않는다(예전처럼 전부 반영). */
+    /** 꺼 두면 아무 시장도 보류하지 않는다(예전처럼 전부 반영). 상장 목록이 빈 시장은 손대지 않는다. */
     private boolean enabled = true;
 
     private int insertMin = 50;

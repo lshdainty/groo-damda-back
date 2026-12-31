@@ -87,7 +87,7 @@ public class StockMasterSyncRun extends AuditingFieldsWithIp {
     @Column(name = "failed_market_count")
     private Integer failedMarketCount;
 
-    /** 기준을 넘어 반영하지 않고 보류한 시장 수. 파생을 안 했으면 null. */
+    /** 기준을 넘었거나 상장 목록이 비어 반영하지 않고 보류한 시장 수. 파생을 안 했으면 null. */
     @Column(name = "held_market_count")
     private Integer heldMarketCount;
 

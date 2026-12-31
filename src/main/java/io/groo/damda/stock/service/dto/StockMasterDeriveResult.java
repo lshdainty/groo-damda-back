@@ -16,7 +16,7 @@ import java.util.List;
  * @param unchanged      그대로 둔 행
  * @param ignoredSources 상장으로 묶지 못한 원천 행(모르는 시장 · 이름 · 통화 없음 · 운영자가 지운 행)
  * @param failedMarkets  오류로 건너뛴 시장 수
- * @param heldMarkets    기준을 넘어 반영하지 않고 보류한 시장 수
+ * @param heldMarkets    기준을 넘었거나 상장 목록이 비어 반영하지 않고 보류한 시장 수
  * @param markets        파생이 살핀 시장마다의 결과(변경 없는 시장 포함). 건너뛰었으면 빈 목록
  */
 public record StockMasterDeriveResult(

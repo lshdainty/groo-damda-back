@@ -23,7 +23,8 @@ import java.util.Collection;
 import java.util.stream.Collectors;
 
 /**
- * 종목 마스터 동기화 보류 — 정기 회차가 시장 하나의 계획(추가 · 비활성)이 기준을 넘어 반영하지 않고 멈춘 것 1건.
+ * 종목 마스터 동기화 보류 — 정기 회차가 시장 하나의 계획(추가 · 비활성)이 기준을 넘었거나 상장 목록이 비어
+ * 반영하지 않고 멈춘 것 1건.
  *
  * <p>DB 의 {@code open_slot} 생성 칸({@code status = 'OPEN'} 이면 market_code, 아니면 NULL)에 유니크 키가 걸려
  * 시장당 열린 보류는 하나뿐이다. 그 칸은 DB 가 계산하므로 매핑하지 않는다(스키마 검사는 매핑 → DB 방향만 본다).
@@ -83,7 +84,7 @@ public class StockMasterSyncHold extends AuditingFieldsWithIp {
     @Column(name = "deactivate_limit", nullable = false)
     private Integer deactivateLimit;
 
-    /** 그 회차 전체 비활성 합(보류 전 계획 기준). */
+    /** 그 회차 전체 비활성 합(보류 전 계획 기준). 상장 목록이 빈 시장은 넣지 않는다 — 빈 시장의 보류면 자기 비활성 수도 빠져 있다. */
     @Column(name = "run_deactivated_total", nullable = false)
     private Integer runDeactivatedTotal;
 

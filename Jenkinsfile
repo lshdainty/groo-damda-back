@@ -41,8 +41,9 @@ pipeline {
         // (OOM 뒤 반쯤 살아 응답 없이 버티는 것을 막는다). 전역 변수 BACKEND_JAVA_TOOL_OPTIONS(운영) ·
         // BACKEND_JAVA_TOOL_OPTIONS_DEV(개발) 로 덮어쓴다.
         JVM_TOOL_OPTS_PROD = "${env.BACKEND_JAVA_TOOL_OPTIONS ?: '-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError'}"
-        // 개발은 60%. 한도 1024m 에서 70%면 힙 717 + 힙 밖 239 + 그 밖 약 90 이 한도를 넘어 커널이 먼저 죽인다.
-        JVM_TOOL_OPTS_DEV = "${env.BACKEND_JAVA_TOOL_OPTIONS_DEV ?: '-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError'}"
+        // 개발은 50%. 한도 1024m 에서 힙 512 + 힙 밖 약 257 + 그 밖 네이티브 약 170 = 약 939 로 한도 안이다.
+        // 60%(힙 616)면 힙이 상한까지 찰 때 한도를 넘어 커널이 먼저 죽인다.
+        JVM_TOOL_OPTS_DEV = "${env.BACKEND_JAVA_TOOL_OPTIONS_DEV ?: '-XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError'}"
         CONTAINER_NAME = "desk-backend"
     }
     stages {
