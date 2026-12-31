@@ -61,7 +61,8 @@ class AgentContractTest {
         "/api/v1/calendar/events",
         "/api/v1/assets",
         "/api/v1/card-performance",
-        "/api/v1/expenses/summary/by-asset");
+        "/api/v1/expenses/summary/by-asset",
+        "/api/v1/expenses/summary/by-merchant");
     /** api/errors.py 의 표 전부(코드 → 상태). */
     static final Map<String, Integer> CHATBOT_ERRORS = Map.ofEntries(
         Map.entry("bad_host", 400), Map.entry("bad_json", 400), Map.entry("unknown_field", 400),
@@ -218,7 +219,7 @@ class AgentContractTest {
     }
 
     @Test
-    @DisplayName("대리 표가 열리는 경로 = 챗봇이 부르는 GET 일곱(글자까지)")
+    @DisplayName("대리 표가 열리는 경로 = 챗봇이 부르는 GET 여덟(글자까지)")
     @SuppressWarnings("unchecked")
     void agentPathsMatchChatbotPaths() throws Exception {
         Field field = io.groo.damda.security.filter.JwtAuthenticationFilter.class.getDeclaredField("AGENT_ALLOWED_PATHS");

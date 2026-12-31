@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
@@ -38,7 +39,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * 대리 표(typ=agent, 담다 챗봇 13-②) — GET 일곱에서만 · 머리말로만 인증되고, 부모가 끊기면 같이 막히고,
+ * 대리 표(typ=agent, 담다 챗봇 13-②) — GET 여덟에서만 · 머리말로만 인증되고, 부모가 끊기면 같이 막히고,
  * 쿠키로 승격 · 갱신 · 무음 재인증되지 않는다.
  */
 class JwtAuthenticationFilterAgentTest {
@@ -97,9 +98,10 @@ class JwtAuthenticationFilterAgentTest {
     @ParameterizedTest
     @ValueSource(strings = {
         "/api/v1/expenses/summary/range", "/api/v1/expenses/search", "/api/v1/expense/categories",
-        "/api/v1/calendar/events", "/api/v1/assets", "/api/v1/card-performance", "/api/v1/expenses/summary/by-asset"})
-    @DisplayName("GET 일곱에서는 부모의 사람으로 인증된다")
-    void sevenGetsAuthenticate(String path) throws Exception {
+        "/api/v1/calendar/events", "/api/v1/assets", "/api/v1/card-performance", "/api/v1/expenses/summary/by-asset",
+        "/api/v1/expenses/summary/by-merchant"})
+    @DisplayName("GET 여덟에서는 부모의 사람으로 인증된다")
+    void eightGetsAuthenticate(String path) throws Exception {
         viaHeader("GET", path, agentToken());
 
         assertThat(auth()).isNotNull();
@@ -112,8 +114,10 @@ class JwtAuthenticationFilterAgentTest {
     @ValueSource(strings = {
         "/api/v1/assistant/chat", "/api/v1/users/me/assistant", "/api/v1/users/me/assistant/key",
         "/api/v1/users/me", "/api/v1/expenses", "/api/v1/auth/embed-token", "/api/v1/securities/candles",
-        "/api/v1/assets/", "/api/v1/%61ssets", "/api/v1/assets;x", "//api/v1/assets", "/api/v1/calendar/events/1"})
-    @DisplayName("일곱 밖의 GET(정규화 변형 포함)에서는 인증되지 않는다")
+        "/api/v1/assets/", "/api/v1/%61ssets", "/api/v1/assets;x", "//api/v1/assets", "/api/v1/calendar/events/1",
+        "/api/v1/expenses/summary/by-merchant/", "/api/v1/expenses/summary/by-merchant;x",
+        "/api/v1/expenses/summary/by-%6Derchant", "//api/v1/expenses/summary/by-merchant", "/api/v1/expenses/summary"})
+    @DisplayName("여덟 밖의 GET(정규화 변형 포함)에서는 인증되지 않는다")
     void otherPathsDoNotAuthenticate(String path) throws Exception {
         viaHeader("GET", path, agentToken());
 
@@ -121,18 +125,24 @@ class JwtAuthenticationFilterAgentTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
-    @DisplayName("GET 이 아닌 방법은 일곱 경로에서도 인증되지 않는다")
-    void otherMethodsDoNotAuthenticate(String method) throws Exception {
-        viaHeader(method, "/api/v1/assets", agentToken());
+    @CsvSource({
+        "POST, /api/v1/assets", "PUT, /api/v1/assets", "PATCH, /api/v1/assets",
+        "DELETE, /api/v1/assets", "HEAD, /api/v1/assets", "OPTIONS, /api/v1/assets",
+        "POST, /api/v1/expenses/summary/by-merchant", "PUT, /api/v1/expenses/summary/by-merchant",
+        "PATCH, /api/v1/expenses/summary/by-merchant", "DELETE, /api/v1/expenses/summary/by-merchant",
+        "HEAD, /api/v1/expenses/summary/by-merchant", "OPTIONS, /api/v1/expenses/summary/by-merchant"})
+    @DisplayName("GET 이 아닌 방법은 여덟 경로에서도 인증되지 않는다")
+    void otherMethodsDoNotAuthenticate(String method, String path) throws Exception {
+        viaHeader(method, path, agentToken());
 
         assertThat(auth()).isNull();
     }
 
-    @Test
-    @DisplayName("쿠키로 온 대리 표는 일곱 경로에서도 인증되지 않는다")
-    void cookieBorneAgentTokenIsRejected() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/assets");
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/v1/assets", "/api/v1/expenses/summary/by-merchant"})
+    @DisplayName("쿠키로 온 대리 표는 여덟 경로에서도 인증되지 않는다")
+    void cookieBorneAgentTokenIsRejected(String path) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
         request.setCookies(new Cookie(TokenExchangeController.ACCESS_TOKEN_COOKIE, agentToken()));
 
         sut.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());

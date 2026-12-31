@@ -27,7 +27,7 @@ public record JwtClaimsPrincipal(
 ) {
     public boolean isEmbed() { return "embed".equals(tokenType); }
 
-    /** 챗봇의 대리 표(담다 챗봇 13-②). GET 일곱에서만 · Authorization 머리말로만 인증된다. */
+    /** 챗봇의 대리 표(담다 챗봇 13-②). GET 여덟에서만 · Authorization 머리말로만 인증된다. */
     public boolean isAgent() { return "agent".equals(tokenType); }
 
     /** 로그인 세션의 토큰인가 — 임베드 · 대리 표 · API 토큰이 아니다. 새 표를 만들거나 설정을 바꾸는 문은 이것만 받는다. */

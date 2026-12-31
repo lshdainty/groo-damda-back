@@ -198,7 +198,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 대리 표(typ=agent)가 인증되는 자리 — 챗봇이 사용자의 자료를 읽는 GET 일곱뿐(담다 챗봇 13-②).
+     * 대리 표(typ=agent)가 인증되는 자리 — 챗봇이 사용자의 자료를 읽는 GET 여덟뿐(담다 챗봇 13-②).
      * 챗봇 쪽 {@code tools/backend.py} 의 {@code PATHS} 와 약속 문서({@code notes/13-contract.md} §6)가 짝이다.
      * 경로를 더하면 세 곳을 같이 고친다. 비교는 원문 경로의 정확 일치다 — 퍼센트 인코딩 · {@code ;} · 끝 {@code /}
      * 로 바꾼 요청은 목록에 없으니 인증되지 않는다(열리는 쪽으로 틀리지 않게).
@@ -210,7 +210,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         "/api/v1/calendar/events",
         "/api/v1/assets",
         "/api/v1/card-performance",
-        "/api/v1/expenses/summary/by-asset"
+        "/api/v1/expenses/summary/by-asset",
+        "/api/v1/expenses/summary/by-merchant"
     );
 
     static boolean isAgentAllowed(HttpServletRequest request) {
@@ -227,7 +228,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
      *   <li><b>머리말로 왔다</b> — 쿠키로 온 대리 표는 받지 않는다. 쿠키는 브라우저가 알아서 실어 보내는 자리라,
      *       대리 표가 거기 앉으면 손님의 다른 요청까지 그 표로 인증된다.</li>
      *   <li><b>부모 세션이 있다</b>(jti) — 없으면 폐기 대조를 탈 수 없다. 만드는 쪽이 이미 막지만 여기서 한 번 더.</li>
-     *   <li><b>GET 일곱</b>({@link #AGENT_ALLOWED_PATHS}).</li>
+     *   <li><b>GET 여덟</b>({@link #AGENT_ALLOWED_PATHS}).</li>
      * </ul>
      */
     private static boolean isAgentUsable(JwtClaimsPrincipal claims, ResolvedToken resolved, HttpServletRequest request) {

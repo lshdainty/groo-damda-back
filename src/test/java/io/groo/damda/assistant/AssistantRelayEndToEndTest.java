@@ -59,7 +59,7 @@ import static org.mockito.BDDMockito.given;
 
 /**
  * 중계 한 번을 실제 톰캣 · 실제 필터 사슬 · 실제 로그 필터로(담다 챗봇 13-②). 챗봇은 가짜(127.0.0.1)이고, 가짜 챗봇이
- * 받은 대리 표로 <b>이 백엔드를 되불러</b> 대리 표의 테두리(GET 일곱 · 머리말로만 · 부모 로그아웃)를 진짜 필터에서 본다.
+ * 받은 대리 표로 <b>이 백엔드를 되불러</b> 대리 표의 테두리(GET 여덟 · 머리말로만 · 부모 로그아웃)를 진짜 필터에서 본다.
  * 진짜 챗봇 · 진짜 모델 · 진짜 Anthropic 호출 0번(키 확인은 가짜로 바꿔 끼운다).
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -191,7 +191,7 @@ class AssistantRelayEndToEndTest {
     }
 
     @Test
-    @DisplayName("중계 한 번 — 나가는 머리말은 약속대로 새로 짓고, 손님의 X-Damda-* 는 가지 않으며, 대리 표는 GET 일곱에서만 산다")
+    @DisplayName("중계 한 번 — 나가는 머리말은 약속대로 새로 짓고, 손님의 X-Damda-* 는 가지 않으며, 대리 표는 GET 여덟에서만 산다")
     void oneRelay() throws Exception {
         AGENT.replyChat(FakeAgentServer.Reply.json(200, "{\"answer\":\"" + ANSWER + "\",\"outcome\":\"answered\","
             + "\"conversation\":\"" + CONVERSATION + "\",\"cost\":\"0.01\",\"debug\":\"내부MARK\"}"));
@@ -202,6 +202,8 @@ class AssistantRelayEndToEndTest {
                 callbacks.put("calendar", getWithAgentToken(
                     "/api/v1/calendar/events?startDate=2026-11-01T00:00:00&endDate=2026-11-30T23:59:59", token));
                 callbacks.put("assets", getWithAgentToken("/api/v1/assets", token));
+                callbacks.put("merchants", getWithAgentToken(
+                    "/api/v1/expenses/summary/by-merchant?startDate=2026-11-01&endDate=2026-11-30", token));
                 callbacks.put("status", getWithAgentToken("/api/v1/users/me/assistant", token));
                 callbacks.put("chat-post", http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/assistant/chat"))
                     .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
@@ -256,6 +258,7 @@ class AssistantRelayEndToEndTest {
 
         // 대리 표의 테두리 — 진짜 필터에서
         assertThat(callbacks).containsEntry("calendar", 200).containsEntry("assets", 200)
+            .containsEntry("merchants", 200)
             .containsEntry("status", 401).containsEntry("chat-post", 401).containsEntry("cookie", 401);
 
         // 부모가 로그아웃하면 같이 막힌다
