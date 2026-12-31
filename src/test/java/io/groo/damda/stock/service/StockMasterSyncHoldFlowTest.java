@@ -11,15 +11,20 @@ import io.groo.damda.common.config.database.JpaAuditingConfig;
 import io.groo.damda.common.config.database.LoginUserAuditorAware;
 import io.groo.damda.support.time.UtcClockTestConfig;
 import io.groo.damda.stock.client.dto.SourceRecord;
+import io.groo.damda.stock.config.StockMasterAdminProperties;
 import io.groo.damda.stock.config.StockMasterSyncHoldProperties;
 import io.groo.damda.stock.domain.StockMaster;
+import io.groo.damda.stock.domain.StockMasterAdminRequest;
 import io.groo.damda.stock.domain.StockMasterSyncHold;
 import io.groo.damda.stock.domain.StockMasterSyncHoldItem;
+import io.groo.damda.stock.repository.StockMasterAdminRequestQueryDslRepository;
+import io.groo.damda.stock.repository.StockMasterAdminRequestRepository;
 import io.groo.damda.stock.repository.StockMasterQueryDslRepository;
 import io.groo.damda.stock.repository.StockMasterRepository;
 import io.groo.damda.stock.repository.StockMasterSourceQueryDslRepository;
 import io.groo.damda.stock.repository.StockMasterSourceRepository;
 import io.groo.damda.stock.repository.StockMasterSyncHoldQueryDslRepository;
+import io.groo.damda.stock.repository.StockMasterSyncHoldRepository;
 import io.groo.damda.stock.service.StockMasterDerivationWriter.ApprovalApply;
 import io.groo.damda.stock.service.StockMasterDerivationWriter.MarketPlan;
 import io.groo.damda.stock.service.dto.StockMasterDeriveResult;
@@ -27,6 +32,7 @@ import io.groo.damda.stock.service.dto.StockMasterDeriveResult.MarketResult;
 import io.groo.damda.stock.service.dto.StockMasterSyncContext;
 import io.groo.damda.stock.type.MasterFile;
 import io.groo.damda.stock.type.StockMarket;
+import io.groo.damda.stock.type.StockMasterAdminRequestStatus;
 import io.groo.damda.stock.type.StockMasterSyncHoldCloseReason;
 import io.groo.damda.stock.type.StockMasterSyncHoldItemAction;
 import io.groo.damda.stock.type.StockMasterSyncHoldReason;
@@ -46,14 +52,21 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.test.context.transaction.BeforeTransaction;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import javax.sql.DataSource;
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
 
 /**
  * 보류 흐름 통합 — 원천 → 계획 → 판정 → 반영 · 보류를 H2 실제 SQL 로 본다.
@@ -68,7 +81,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         StockMasterSourceQueryDslRepository.class, StockMasterQueryDslRepository.class,
         StockMasterSyncHoldQueryDslRepository.class, StockMasterSyncHoldProperties.class,
         StockMasterDerivationWriter.class, StockMasterDeriver.class, StockMasterHoldJudge.class,
-        StockMasterSyncHoldService.class})
+        StockMasterSyncHoldService.class, StockMasterAdminRequestQueryDslRepository.class})
 @ActiveProfiles("test")
 class StockMasterSyncHoldFlowTest {
 
@@ -80,6 +93,10 @@ class StockMasterSyncHoldFlowTest {
     @Autowired private StockMasterRepository stockMasterRepository;
     @Autowired private StockMasterDeriver deriver;
     @Autowired private StockMasterDerivationWriter writer;
+    @Autowired private StockMasterSyncHoldProperties holdProperties;
+    @Autowired private StockMasterSyncHoldRepository holdRepository;
+    @Autowired private StockMasterAdminRequestRepository requestRepository;
+    @Autowired private PlatformTransactionManager transactionManager;
 
     private StockMasterSourceSynchronizer synchronizer;
 
@@ -369,5 +386,175 @@ class StockMasterSyncHoldFlowTest {
         assertThat(activeUs()).isEqualTo(60);
 
         assertThat(writer.applyMarketIfPlan(StockMarket.US, List.of(), first.planHash()).outcome()).isEmpty();
+    }
+
+    // ── 상장 목록이 빈 시장 — 하노이(HNX) 종목이 호치민(HSX)으로 옮겨 HNX 가 통째로 빈 경우
+
+    private static final List<String> MOVED = List.of("PVS", "SHS", "IDC");
+
+    /** 옮기기 전 — 한투 · 나무 모두 HNX. HSX 에는 VNM 하나. 백필로 넣어 둔다. */
+    private void listedOnHnx() {
+        syncVn(MasterFile.KIS_HSX, "HSX", List.of("VNM"));
+        syncVn(MasterFile.KIS_HNX, "HNX", MOVED);
+        syncNhVn("HNX");
+        StockMasterDeriveResult backfill = derive(StockMasterSyncTrigger.BACKFILL, null);
+        assertThat(market(backfill, StockMarket.HNX).inserted()).isEqualTo(MOVED.size());
+        assertThat(activeSymbols(StockMarket.HSX)).containsExactly("VNM");
+    }
+
+    /** 옮긴 뒤 — 한투 호치민 파일과 나무가 HSX 로 준다. 한투 하노이 파일은 그대로 남아 있다. */
+    private void moveToHsx() {
+        List<String> hsx = new ArrayList<>(MOVED);
+        hsx.add("VNM");
+        syncVn(MasterFile.KIS_HSX, "HSX", hsx);
+        syncNhVn("HSX");
+    }
+
+    private void syncVn(MasterFile file, String sourceMarket, List<String> symbols) {
+        synchronizer.sync(file, symbols.stream()
+            .map(s -> new SourceRecord(sourceMarket, s, null, "종목" + s, "NAME " + s, "2", "VND", Map.of())).toList());
+        em.flush();
+        em.clear();
+    }
+
+    /** 나무 해외 파일 — VNM 은 늘 HSX, 옮기는 종목은 {@code exchange}. */
+    private void syncNhVn(String exchange) {
+        List<SourceRecord> records = new ArrayList<>();
+        records.add(new SourceRecord("HSX", "VNM", null, "종목VNM", "NAME VNM", "01", "VND", Map.of()));
+        MOVED.forEach(s -> records.add(new SourceRecord(exchange, s, null, "종목" + s, "NAME " + s, "01", "VND", Map.of())));
+        synchronizer.sync(MasterFile.NH_OVERSEAS, records);
+        em.flush();
+        em.clear();
+    }
+
+    private static MarketResult market(StockMasterDeriveResult result, StockMarket market) {
+        return result.markets().stream().filter(m -> m.market() == market).findFirst().orElseThrow();
+    }
+
+    private List<String> activeSymbols(StockMarket market) {
+        return stockMasterRepository.findAllByMarketIncludingInactive(market).stream()
+            .filter(StockMaster::isActive).map(StockMaster::getSymbol).sorted().toList();
+    }
+
+    /** 보류 승인 요청 하나를 실제 처리기로 처리한다 — 회차 기록만 흉내 낸다. */
+    private StockMasterAdminRequest approve(StockMasterSyncHold hold) {
+        StockMasterAdminProperties admin = new StockMasterAdminProperties();
+        admin.setSsoUserIds(List.of(7L));
+        StockMasterSyncRunRecorder recorder = mock(StockMasterSyncRunRecorder.class);
+        given(recorder.acquireExclusive(any())).willReturn(Optional.of(55L));
+        StockMasterAdminRequest request = em.persist(StockMasterAdminRequest.pending("APPROVE", hold.getRowId(),
+            hold.getMarketCode().name(), 7L, "관리자", "이전 확인"));
+        em.flush();
+        em.clear();
+        new StockMasterAdminRequestProcessor(requestRepository, holdRepository, admin, recorder, deriver, writer,
+            Clock.systemUTC(), transactionManager).processPending();
+        em.flush();
+        em.clear();
+        return em.find(StockMasterAdminRequest.class, request.getRowId());
+    }
+
+    @Test
+    @DisplayName("거래소 이전으로 빈 시장 — 옮겨 간 HSX 는 반영, HNX 는 기준 이하여도 보류. 승인하면 HNX 행만 비활성, 다음 회차는 건너뜀")
+    void emptyMarketHeldThenApproved() {
+        listedOnHnx();
+        moveToHsx();
+
+        StockMasterDeriveResult result = derive(StockMasterSyncTrigger.SCHEDULE, 11L);
+
+        assertThat(market(result, StockMarket.HSX).status()).isEqualTo(StockMasterSyncMarketStatus.APPLIED);
+        assertThat(activeSymbols(StockMarket.HSX)).containsExactly("IDC", "PVS", "SHS", "VNM");
+        assertThat(market(result, StockMarket.HNX).status()).isEqualTo(StockMasterSyncMarketStatus.HELD);
+        assertThat(result.deactivated()).isZero();
+        assertThat(activeSymbols(StockMarket.HNX)).containsExactly("IDC", "PVS", "SHS");
+        StockMasterSyncHold hold = holds().getFirst();
+        assertThat(hold.getRowId()).isEqualTo(market(result, StockMarket.HNX).holdRowId());
+        assertThat(hold.getMarketCode()).isEqualTo(StockMarket.HNX);
+        assertThat(hold.getReasons()).isEqualTo(StockMasterSyncHoldReason.MARKET_DEACTIVATE.name());
+        assertThat(hold.getActiveBefore()).isEqualTo(3);
+        assertThat(hold.getDeactivatedCount()).isEqualTo(3);
+        assertThat(hold.getInsertedCount()).isZero();
+        assertThat(hold.getUpdatedCount()).isZero();
+        assertThat(hold.getRunDeactivatedTotal()).isZero();
+        assertThat(items(hold.getRowId())).extracting(StockMasterSyncHoldItem::getSymbol)
+            .containsExactly("IDC", "PVS", "SHS");
+        assertThat(items(hold.getRowId())).extracting(StockMasterSyncHoldItem::getAction)
+            .containsOnly(StockMasterSyncHoldItemAction.DEACTIVATE);
+
+        // 같은 계획이 또 나오면 같은 보류를 유지한다
+        StockMasterDeriveResult again = derive(StockMasterSyncTrigger.SCHEDULE, 12L);
+        assertThat(market(again, StockMarket.HNX).holdRowId()).isEqualTo(hold.getRowId());
+        assertThat(market(again, StockMarket.HSX).status()).isEqualTo(StockMasterSyncMarketStatus.UNCHANGED);
+        assertThat(holds()).singleElement().satisfies(h -> {
+            assertThat(h.getStatus()).isEqualTo(StockMasterSyncHoldStatus.OPEN);
+            assertThat(h.getLastRunRowId()).isEqualTo(12L);
+        });
+
+        // 승인 — HNX 행만 비활성
+        StockMasterAdminRequest request = approve(hold);
+        assertThat(request.getStatus()).isEqualTo(StockMasterAdminRequestStatus.DONE);
+        assertThat(holds()).singleElement()
+            .satisfies(h -> assertThat(h.getStatus()).isEqualTo(StockMasterSyncHoldStatus.APPROVED));
+        assertThat(activeSymbols(StockMarket.HNX)).isEmpty();
+        assertThat(activeSymbols(StockMarket.HSX)).containsExactly("IDC", "PVS", "SHS", "VNM");
+        assertThat(activeUs()).isEqualTo(LISTED);
+
+        // 그다음 회차 — 활성 행이 없어 건너뛰고 새 보류도 없다
+        StockMasterDeriveResult after = derive(StockMasterSyncTrigger.SCHEDULE, 13L);
+        assertThat(market(after, StockMarket.HNX).status()).isEqualTo(StockMasterSyncMarketStatus.SKIPPED_EMPTY);
+        assertThat(market(after, StockMarket.HSX).status()).isEqualTo(StockMasterSyncMarketStatus.UNCHANGED);
+        assertThat(after.heldMarkets()).isZero();
+        assertThat(holds()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("빈 시장 승인도 지문이 달라졌으면 만료 — 아무 행도 비활성으로 돌리지 않는다")
+    void emptyMarketApprovalExpiresWhenPlanChanged() {
+        listedOnHnx();
+        moveToHsx();
+        derive(StockMasterSyncTrigger.SCHEDULE, 11L);
+        StockMasterSyncHold hold = holds().getFirst();
+        // 상장 목록은 여전히 비었지만, 보류 뒤 한 행이 이미 비활성이 되어 계획이 달라졌다
+        stockMasterRepository.findAllByMarketIncludingInactive(StockMarket.HNX).stream()
+            .filter(s -> s.getSymbol().equals("PVS")).findFirst().orElseThrow().deactivate();
+        em.flush();
+        em.clear();
+
+        StockMasterAdminRequest request = approve(hold);
+
+        assertThat(request.getStatus()).isEqualTo(StockMasterAdminRequestStatus.EXPIRED);
+        assertThat(holds()).singleElement().satisfies(h -> {
+            assertThat(h.getStatus()).isEqualTo(StockMasterSyncHoldStatus.EXPIRED);
+            assertThat(h.getCloseReason()).isEqualTo(StockMasterSyncHoldCloseReason.PLAN_CHANGED);
+        });
+        assertThat(activeSymbols(StockMarket.HNX)).containsExactly("IDC", "SHS");
+    }
+
+    @Test
+    @DisplayName("백필 회차나 보류를 꺼 둔 정기 회차는 빈 시장을 손대지 않는다(SKIPPED_EMPTY)")
+    void emptyMarketUntouchedWhenHoldInactive() {
+        listedOnHnx();
+        moveToHsx();
+
+        StockMasterDeriveResult backfill = derive(StockMasterSyncTrigger.BACKFILL, 11L);
+        assertThat(market(backfill, StockMarket.HNX).status()).isEqualTo(StockMasterSyncMarketStatus.SKIPPED_EMPTY);
+
+        holdProperties.setEnabled(false);
+        try {
+            StockMasterDeriveResult disabled = derive(StockMasterSyncTrigger.SCHEDULE, 12L);
+            assertThat(market(disabled, StockMarket.HNX).status()).isEqualTo(StockMasterSyncMarketStatus.SKIPPED_EMPTY);
+        } finally {
+            holdProperties.setEnabled(true);
+        }
+        assertThat(activeSymbols(StockMarket.HNX)).containsExactly("IDC", "PVS", "SHS");
+        assertThat(holds()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("빈 목록의 자동 반영은 아무것도 하지 않는다 — 안전판")
+    void applyMarketIgnoresEmptyListing() {
+        assertThat(writer.applyMarket(StockMarket.US, List.of())).isEqualTo(StockMasterDerivationWriter.MarketOutcome.EMPTY);
+        em.flush();
+        em.clear();
+        assertThat(activeUs()).isEqualTo(LISTED);
     }
 }

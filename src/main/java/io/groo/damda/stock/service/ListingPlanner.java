@@ -43,10 +43,12 @@ import java.util.stream.Collectors;
  *   <li><b>한투 파일 교차 중복은 나무 분류로</b> — 나무 거래소 코드가 있는 시장(SHS · SZS · TSE · HKS · HNX · HSX)의
  *       KIS 파일끼리 같은 나라에서 같은 심볼이 둘 이상의 시장에 나오면, 그 심볼의 NH 원천이 가리키는 시장을 본다.
  *       NH 가 후보 중 정확히 하나를 가리키면 나머지 시장의 KIS 원천은 묶지 않는다(IGNORED). NH 가 없거나 후보 밖이거나
- *       둘 이상을 가리키면 근거가 없어 그대로 둔다. 실측 — 한투가 호치민 파일(hsxmst)에 하노이 종목 299개를 거래소
- *       코드만 HSX 로 바꿔 한 번 더 실어 보내(같은 종목은 hnxmst 에도 있고 나무는 HNX 로 분류) 두 시장에 상장이 하나씩
- *       생겼다. 지수 시장(SHI · SZI)은 NH 코드가 없어 대상이 아니다 — 상해지수 000001 과 선전 000001 은 번호만 같은
- *       다른 상품이다</li>
+ *       둘 이상을 가리키면 근거가 없어 그대로 둔다. 거래소를 옮긴 종목이 한투의 두 파일에 한동안 같이 실리기 때문이다.
+ *       실측 — 베트남이 하노이(HNX) 상장 299종목을 2026-12-28 에 호치민(HSX)으로 옮겼다. 한투 hsxmst 는 12-25 파일부터
+ *       실었는데 hnxmst 도 그대로 남겼고, 나무는 12-29 파일부터 HSX 로 준다. 나무를 따르면 옮기기 전에는 HSX 쪽, 옮긴 뒤에는
+ *       HNX 쪽 한투 원천이 빠져 상장이 늘 하나다. 옮긴 뒤 HNX 처럼 상장 목록이 통째로 비면 정기 회차가 보류한다
+ *       ({@link StockMasterHoldJudge}). 지수 시장(SHI · SZI)은 NH 코드가 없어 대상이 아니다 — 상해지수 000001 과
+ *       선전 000001 은 번호만 같은 다른 상품이다</li>
  *   <li>모르는 원천 시장(NH 의 처음 보는 거래소 · 국내 시장구분)은 묶지 않는다 — IGNORED</li>
  * </ul>
  * 심볼 비교는 대소문자를 가리지 않는다 — DB 콜레이션({@code utf8mb4_unicode_ci})이 유니크 키를 그렇게 본다.
@@ -199,7 +201,7 @@ final class ListingPlanner {
                 .map(e -> e.getKey() + " " + e.getValue().size() + "건 (예: "
                     + String.join(", ", e.getValue().subList(0, Math.min(5, e.getValue().size()))) + ")")
                 .collect(Collectors.joining(" · "));
-            log.warn("종목 대사 - 한투 파일 교차 중복을 나무 분류로 정리해 원천을 묶지 않음: {}", summary);
+            log.warn("종목 대사 - 한투의 두 시장 파일에 같이 실린 심볼은 나무가 가리키는 시장만 묶는다(묶지 않은 시장→남긴 시장): {}", summary);
         }
         return dropped;
     }

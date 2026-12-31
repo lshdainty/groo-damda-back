@@ -26,7 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 정기 회차의 보류 기록 — 기준을 넘은 시장의 보류를 열거나 그대로 두고, 반영된 시장의 열린 보류를 닫는다.
+ * 정기 회차의 보류 기록 — 기준을 넘었거나 상장 목록이 빈 시장의 보류를 열거나 그대로 두고, 반영된 시장의 열린 보류를 닫는다.
  *
  * <ul>
  *   <li>OPEN 보류가 있고 계획 지문이 같으면 그 보류를 유지하고 {@code last_run_row_id} 만 고친다</li>
@@ -47,6 +47,7 @@ public class StockMasterSyncHoldService {
     /**
      * 시장 하나를 보류한다.
      *
+     * @param plan 이 보류를 적기 직전에 계산한 계획 — 숫자 · 지문 · 미리보기가 모두 여기서 나온다
      * @return 그 시장의 OPEN 보류 아이디(유지했거나 새로 연 것)
      */
     @Transactional

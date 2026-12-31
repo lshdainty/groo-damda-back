@@ -28,7 +28,8 @@ import java.util.Set;
  * 새 동기화 경로의 쓰기 — 시장 하나의 상장 목록을 종목 마스터에 반영하고, 원천 행에 실제 대사 결과를 적는다.
  * 시장마다 트랜잭션을 끊어 한 시장의 실패가 다른 시장을 되돌리지 않게 한다.
  *
- * <p>계산과 쓰기가 나뉜다 — {@link #planMarket} 은 쓰지 않고 계획(추가 · 수정 · 비활성)과 그 지문만 낸다(보류 판정용).
+ * <p>계산과 쓰기가 나뉜다 — {@link #planMarket} 은 쓰지 않고 계획(추가 · 수정 · 비활성)과 그 지문만 낸다(보류 판정 · 미리보기용).
+ * 계획은 그 시장의 종목 마스터 행을 전부 물고 있어 크다. 여러 시장의 숫자만 필요하면 {@link MarketPlan#summary()} 만 남기고 버린다.
  * {@link #applyMarket} 은 같은 계산을 자기 트랜잭션 안에서 다시 해 그대로 쓴다. 승인 반영({@link #applyMarketIfPlan})은
  * 트랜잭션 안에서 다시 계산한 지문이 보류 때와 같을 때만 쓴다.
  */
@@ -52,7 +53,8 @@ public class StockMasterDerivationWriter {
      * 시장 하나를 상장 목록과 맞춘다 — 없으면 만들고, 있으면 달라진 칸만 고치고, 목록에 없는 활성 행은 비활성으로 돌린다.
      * 운영자가 지운 행은 되살리지 않고 그 원천을 IGNORED 로 둔다.
      *
-     * <p>상장 목록이 비면 아무것도 하지 않는다 — 시장 전체가 한꺼번에 사라지는 건 원천 쪽 사고일 가능성이 크다.
+     * <p>상장 목록이 비면 아무것도 하지 않는다 — 시장 전체를 비활성으로 돌리는 일은 저절로 하지 않는다. 정기 회차는 빈 시장을
+     * 여기로 보내지 않고 보류하며({@link StockMasterHoldJudge}), 이 가드는 그래도 들어왔을 때의 안전판이다.
      */
     @Transactional
     public MarketOutcome applyMarket(StockMarket market, List<ListingPlanner.Listing> listings) {
@@ -64,7 +66,8 @@ public class StockMasterDerivationWriter {
 
     /**
      * 승인 반영 — 트랜잭션 안에서 계획을 다시 계산해 지문이 {@code expectedHash} 와 같을 때만 쓴다.
-     * 보류 기준은 보지 않는다. 상장 목록이 비면 계획이 사라진 것으로 보고 쓰지 않는다.
+     * 보류 기준은 보지 않는다. 상장 목록이 비어도 지문이 같으면 쓴다 — 빈 시장의 보류(활성 행 전부 비활성)를 관리자가 보고
+     * 승인한 것이다.
      *
      * @return 반영했으면 결과, 지문이 달라 쓰지 않았으면 비어 있다. 어느 쪽이든 다시 계산한 계획을 함께 준다
      */
@@ -72,7 +75,7 @@ public class StockMasterDerivationWriter {
     public ApprovalApply applyMarketIfPlan(StockMarket market, List<ListingPlanner.Listing> listings,
                                            String expectedHash) {
         MarketPlan plan = plan(market, stockMasterRepository.findAllByMarketIncludingInactive(market), listings);
-        if (listings.isEmpty() || !plan.planHash().equals(expectedHash)) {
+        if (!plan.planHash().equals(expectedHash)) {
             return new ApprovalApply(plan, Optional.empty());
         }
         return new ApprovalApply(plan, Optional.of(execute(plan)));
@@ -300,6 +303,13 @@ public class StockMasterDerivationWriter {
             return inserted() > 0 || updated() > 0 || deactivated() > 0;
         }
 
+        /** 판정에 필요한 숫자와 지문만 남긴 요약 — 결정 목록과 종목 마스터 행을 물지 않는다. */
+        public MarketSummary summary() {
+            // 상장마다 결정이 하나씩 나오므로 결정이 없으면 상장 목록이 빈 것이다.
+            return new MarketSummary(market, activeBefore, inserted(), updated(), deactivated(), planHash,
+                decisions.isEmpty());
+        }
+
         List<Decision> of(Kind kind) {
             return decisions.stream().filter(d -> d.kind() == kind).toList();
         }
@@ -307,6 +317,17 @@ public class StockMasterDerivationWriter {
         private int count(Kind kind) {
             return (int) decisions.stream().filter(d -> d.kind() == kind).count();
         }
+    }
+
+    /**
+     * 시장 계획의 요약 — 모든 시장의 판정이 끝날 때까지 들고 있어도 되는 크기다.
+     *
+     * @param activeBefore 계획 전 그 시장의 활성(삭제 아님) 행 수
+     * @param planHash     계획 지문(SHA-256 hex)
+     * @param emptyListing 상장 목록이 비었는가 — 그러면 계획은 활성 행 전부 비활성뿐이다
+     */
+    public record MarketSummary(StockMarket market, int activeBefore, int inserted, int updated, int deactivated,
+                                String planHash, boolean emptyListing) {
     }
 
     /**

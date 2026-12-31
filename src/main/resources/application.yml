@@ -302,6 +302,7 @@ app:
         enabled: ${KIS_MASTER_BACKFILL_ENABLED:true}
     # 정기 동기화(매일 07시)의 보류 기준. 시장 계획이 기준을 넘으면 반영하지 않고 보류(stock_master_sync_hold)로 멈춘다.
     # 기동 백필 · 관리자 승인 반영은 기준을 보지 않는다. 기준과 같으면 통과(넘어야 보류), 수정만으로는 보류하지 않는다.
+    # 상장 목록이 빈 시장은 활성 행이 남아 있으면 기준과 무관하게 보류하고, 회차 전체 비활성 합에는 넣지 않는다.
     sync:
       hold:
         enabled: ${STOCK_SYNC_HOLD_ENABLED:true}

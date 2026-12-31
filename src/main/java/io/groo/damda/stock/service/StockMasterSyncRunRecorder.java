@@ -210,7 +210,7 @@ public class StockMasterSyncRunRecorder {
      * <ul>
      *   <li>FAILED — 오늘 파일을 하나도 반영하지 못했다(파생은 어제까지의 원천으로 돌았을 수 있다)</li>
      *   <li>SUCCEEDED — 파일이 전부 성공했고 파생이 실패 시장 · 보류 시장 없이 돌았다</li>
-     *   <li>HELD — 실패는 없는데 기준을 넘어 보류한 시장이 하나 이상 있다</li>
+     *   <li>HELD — 실패는 없는데 기준을 넘었거나 상장 목록이 비어 보류한 시장이 하나 이상 있다</li>
      *   <li>PARTIAL — 그 밖(파일 · 시장 일부 실패, 파생 실패 · 건너뜀)</li>
      * </ul>
      */

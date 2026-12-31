@@ -18,6 +18,6 @@ public enum StockMasterSyncRunStatus {
     ABANDONED,
     /** 다른 회차가 도는 중이라 자리를 못 잡아 돌지 않았다. */
     SKIPPED,
-    /** 실패 없이 끝났고, 기준을 넘어 반영하지 않고 보류한 시장이 하나 이상 있다 — 관리자 승인 대기({@code stock_master_sync_hold}). */
+    /** 실패 없이 끝났고, 기준을 넘었거나 상장 목록이 비어 반영하지 않고 보류한 시장이 하나 이상 있다 — 관리자 승인 대기({@code stock_master_sync_hold}). */
     HELD
 }
